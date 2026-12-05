@@ -10,9 +10,9 @@ recomputed on every run. No number on this page is hand-maintained.
 | quantity | value | rule |
 |---|---|---|
 | product catalogue | 70 | rows of the pack tables in `docs/NAGAR_70_OPERATIONS_TDD.md` |
-| runtime registry | 94 | `build_runtime_registry()` |
-| overlap | 50 | catalogue ∩ registry |
-| missing | 20 | catalogue − registry |
+| runtime registry | 98 | `build_runtime_registry()` |
+| overlap | 54 | catalogue ∩ registry |
+| missing | 16 | catalogue − registry |
 | runtime-only | 44 | registry − catalogue |
 | universe | 114 | catalogue ∪ registry |
 | surface-reachable | 12 | allow-list ∪ slideshow entrypoint |
@@ -20,10 +20,9 @@ recomputed on every run. No number on this page is hand-maintained.
 
 ## Missing (catalogue rows no registrar ships)
 
-* `portrait` — 10
-* `scene` — 10
+* `portrait` — 9
+* `scene` — 7
 
-* `portrait.background_blur`
 * `portrait.correct_gaze`
 * `portrait.detect_landmarks`
 * `portrait.enhance_eyes`
@@ -34,15 +33,12 @@ recomputed on every run. No number on this page is hand-maintained.
 * `portrait.stabilize_face`
 * `portrait.whiten_teeth`
 * `scene.auto_reframe_subject`
-* `scene.detect_shot_boundaries`
-* `scene.find_subject_moment`
 * `scene.remove_background`
 * `scene.remove_logo`
 * `scene.remove_object`
 * `scene.replace_sky`
 * `scene.segment_subject`
 * `scene.track_face`
-* `scene.track_object`
 
 ## Runtime-only (dispatchable, never catalogued)
 

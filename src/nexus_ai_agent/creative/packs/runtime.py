@@ -138,6 +138,24 @@ def _register_portrait(registry: CapabilityRegistry) -> object:
     return registry
 
 
+def _register_vision_portrait(registry: CapabilityRegistry) -> object:
+    from nexus_ai_agent.creative.packs.vision_portrait.operations import (
+        register_vision_portrait_operations,
+    )
+
+    register_vision_portrait_operations(registry)
+    return registry
+
+
+def _register_vision_scene(registry: CapabilityRegistry) -> object:
+    from nexus_ai_agent.creative.packs.vision_scene.operations import (
+        register_vision_scene_operations,
+    )
+
+    register_vision_scene_operations(registry)
+    return registry
+
+
 def _register_scene(registry: CapabilityRegistry) -> object:
     from nexus_ai_agent.creative.packs.scene.operations import register_scene_operations
 
@@ -221,6 +239,18 @@ COMPOSITION: tuple[PackComposition, ...] = (
         "nexus.analysis.perception",
         _register_perception,
         "measured silence, scene cuts and loudness evidence to timeline edits (harvested #247)",
+    ),
+    PackComposition(
+        "vision_portrait",
+        "nexus.vision.portrait",
+        _register_vision_portrait,
+        "catalogue vision-portrait capability: mask-selective background blur (T19, NEXT wave)",
+    ),
+    PackComposition(
+        "vision_scene",
+        "nexus.vision.scene",
+        _register_vision_scene,
+        "catalogue vision-scene: shot boundaries, subject moments, object tracking (T25/T27/T28)",
     ),
 )
 

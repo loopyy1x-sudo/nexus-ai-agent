@@ -58,6 +58,15 @@ BUILDERS: dict[str, tuple[str, str]] = {
         "nexus_ai_agent.creative.packs.perception.operations",
         "build_perception_registry",
     ),
+    # Phase B (2026-12-05): catalogue vision packs (fail-closed delegates).
+    "vision_portrait": (
+        "nexus_ai_agent.creative.packs.vision_portrait.operations",
+        "build_vision_portrait_registry",
+    ),
+    "vision_scene": (
+        "nexus_ai_agent.creative.packs.vision_scene.operations",
+        "build_vision_scene_registry",
+    ),
 }
 
 

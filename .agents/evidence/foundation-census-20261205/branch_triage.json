@@ -1,0 +1,520 @@
+{
+ "total_no_pr": 85,
+ "counts": {
+  "ABANDONED": 28,
+  "RESCUE": 42,
+  "SUPERSEDED": 15
+ },
+ "branches": [
+  {
+   "branch": "arena/01a0c625-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 2
+  },
+  {
+   "branch": "arena/01a0cb3f-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 4,
+   "files_changed": 16
+  },
+  {
+   "branch": "arena/01a0cb4d-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 12
+  },
+  {
+   "branch": "arena/01a0cca8-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 3,
+   "files_changed": 16
+  },
+  {
+   "branch": "arena/01a0ccab-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0cf27-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0cf29-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 3,
+   "files_changed": 18
+  },
+  {
+   "branch": "arena/01a0d244-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 9,
+   "files_changed": 27
+  },
+  {
+   "branch": "arena/01a0d317-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0d365-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 2,
+   "files_changed": 17
+  },
+  {
+   "branch": "arena/01a0d3a8-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 3,
+   "files_changed": 24
+  },
+  {
+   "branch": "arena/01a0d458-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 19,
+   "files_changed": 122
+  },
+  {
+   "branch": "arena/01a0d547-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0d5a8-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0d6d7-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0d6df-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 2
+  },
+  {
+   "branch": "arena/01a0d703-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0d7e3-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 7,
+   "files_changed": 6
+  },
+  {
+   "branch": "arena/01a0d8d1-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 8,
+   "files_changed": 43
+  },
+  {
+   "branch": "arena/01a0d8de-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 22
+  },
+  {
+   "branch": "arena/01a0d9ef-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0d9f4-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 5,
+   "files_changed": 10
+  },
+  {
+   "branch": "arena/01a0da12-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 2,
+   "files_changed": 4
+  },
+  {
+   "branch": "arena/01a0da2c-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 2,
+   "files_changed": 10
+  },
+  {
+   "branch": "arena/01a0da56-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 4,
+   "files_changed": 23
+  },
+  {
+   "branch": "arena/01a0da61-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0e1cb-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 5,
+   "files_changed": 33
+  },
+  {
+   "branch": "arena/01a0e490-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 3,
+   "files_changed": 3
+  },
+  {
+   "branch": "arena/01a0e500-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 10,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a0e6ca-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 1,
+   "files_changed": 19
+  },
+  {
+   "branch": "arena/01a0eeac-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/01a10329-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 15,
+   "files_changed": 100
+  },
+  {
+   "branch": "arena/01a103a6-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 19,
+   "files_changed": 164
+  },
+  {
+   "branch": "arena/01a1052c-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 4,
+   "files_changed": 15
+  },
+  {
+   "branch": "arena/0592bb47-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 17,
+   "files_changed": 22
+  },
+  {
+   "branch": "arena/0d83aeb9-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/13300da1-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/1ab090a8-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/2ea9b40b-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 12,
+   "files_changed": 17
+  },
+  {
+   "branch": "arena/5a54ea23-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 1,
+   "files_changed": 15
+  },
+  {
+   "branch": "arena/5a8952b7-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 5,
+   "files_changed": 39
+  },
+  {
+   "branch": "arena/5e264428-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 1,
+   "files_changed": 11
+  },
+  {
+   "branch": "arena/5faf8704-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 2,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/6d8c86fb-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 6
+  },
+  {
+   "branch": "arena/795e6ca2-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 3,
+   "files_changed": 44
+  },
+  {
+   "branch": "arena/948924cb-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/98256240-colour-fix",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/98256240-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/9dbc6f1e-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 1,
+   "files_changed": 4
+  },
+  {
+   "branch": "arena/a74ff8ec-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 2,
+   "files_changed": 17
+  },
+  {
+   "branch": "arena/a7525e89-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/ad22cc3c-nexus-ai-agent",
+   "verdict": "RESCUE",
+   "unique_commits": 24,
+   "files_changed": 148
+  },
+  {
+   "branch": "arena/adr-0008-successor-main",
+   "verdict": "RESCUE",
+   "unique_commits": 2,
+   "files_changed": 3
+  },
+  {
+   "branch": "arena/atlas-physical-render-jonswap",
+   "verdict": "RESCUE",
+   "unique_commits": 12,
+   "files_changed": 23
+  },
+  {
+   "branch": "arena/b5b924fd-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/c0f0bd81-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/cognition-boundary-gate-b",
+   "verdict": "RESCUE",
+   "unique_commits": 4,
+   "files_changed": 9
+  },
+  {
+   "branch": "arena/cognition-boundary-gate-b-r1",
+   "verdict": "RESCUE",
+   "unique_commits": 7,
+   "files_changed": 12
+  },
+  {
+   "branch": "arena/d35f5df7-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 2,
+   "files_changed": 3
+  },
+  {
+   "branch": "arena/e5e05d7c-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/f6713d82-nexus-ai-agent",
+   "verdict": "ABANDONED",
+   "unique_commits": 2,
+   "files_changed": 4
+  },
+  {
+   "branch": "arena/fdd5b094-nexus-ai-agent",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/forensic-lockstep-post162",
+   "verdict": "RESCUE",
+   "unique_commits": 4,
+   "files_changed": 2
+  },
+  {
+   "branch": "arena/foundation-census-l1-20261205",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/local-cache-p0-remote-key",
+   "verdict": "RESCUE",
+   "unique_commits": 1,
+   "files_changed": 2
+  },
+  {
+   "branch": "arena/m16-board-reconciliation",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 2
+  },
+  {
+   "branch": "arena/m17-open-pr-repair",
+   "verdict": "ABANDONED",
+   "unique_commits": 7,
+   "files_changed": 3
+  },
+  {
+   "branch": "arena/morpheus-3dgs-cranial-rig",
+   "verdict": "RESCUE",
+   "unique_commits": 4,
+   "files_changed": 3
+  },
+  {
+   "branch": "arena/nagar-phase1-hyper-compiler",
+   "verdict": "RESCUE",
+   "unique_commits": 1,
+   "files_changed": 12
+  },
+  {
+   "branch": "arena/nexus-superagent-asset-recovery-20261013",
+   "verdict": "RESCUE",
+   "unique_commits": 17,
+   "files_changed": 35
+  },
+  {
+   "branch": "arena/omni-integration-304-307-308",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 8
+  },
+  {
+   "branch": "arena/pr-repair-124-20261028",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "arena/shell-p0-failclosed",
+   "verdict": "RESCUE",
+   "unique_commits": 1,
+   "files_changed": 2
+  },
+  {
+   "branch": "arena/skills-suite",
+   "verdict": "RESCUE",
+   "unique_commits": 10,
+   "files_changed": 24
+  },
+  {
+   "branch": "arena/stabilization-20261031",
+   "verdict": "ABANDONED",
+   "unique_commits": 2,
+   "files_changed": 1
+  },
+  {
+   "branch": "arena/stop-b-video-edit-410",
+   "verdict": "RESCUE",
+   "unique_commits": 3,
+   "files_changed": 2
+  },
+  {
+   "branch": "arena/veritas-neuro-physical-cinema",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "base44/rescue/base44-setup-64859e65-03267b9",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 4
+  },
+  {
+   "branch": "board-reconcile-282-epic-model",
+   "verdict": "SUPERSEDED",
+   "unique_commits": 0,
+   "files_changed": 0
+  },
+  {
+   "branch": "circleci-project-setup",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 1
+  },
+  {
+   "branch": "integrations/hatchet-execution-fabric",
+   "verdict": "RESCUE",
+   "unique_commits": 3,
+   "files_changed": 18
+  },
+  {
+   "branch": "safe-campaign-worktree",
+   "verdict": "ABANDONED",
+   "unique_commits": 1,
+   "files_changed": 3
+  },
+  {
+   "branch": "sync/nagar-gatec-20261005",
+   "verdict": "RESCUE",
+   "unique_commits": 35,
+   "files_changed": 45
+  },
+  {
+   "branch": "trae/agent-CCO4Fr",
+   "verdict": "RESCUE",
+   "unique_commits": 6,
+   "files_changed": 17
+  },
+  {
+   "branch": "trae/agent-Ig0p0A",
+   "verdict": "ABANDONED",
+   "unique_commits": 5,
+   "files_changed": 4
+  }
+ ]
+}

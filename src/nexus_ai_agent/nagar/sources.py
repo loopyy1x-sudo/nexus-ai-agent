@@ -99,6 +99,11 @@ _PACK_MODULES = (
     # operations adapter, so the declaration scan sees the same ids.
     "nexus_ai_agent.creative.packs.portrait.operations",
     "nexus_ai_agent.creative.packs.scene.operations",
+    # Phase B (2026-12-05): the catalogue *vision* portrait/scene packs. Their
+    # OPERATION_* constants are re-exported by operations.py so the declaration
+    # scan and the registry stay bidirectionally pinned.
+    "nexus_ai_agent.creative.packs.vision_portrait.operations",
+    "nexus_ai_agent.creative.packs.vision_scene.operations",
     # Harvested #247: the perception pack declares OPERATION_* in its models and
     # re-exports them, so the declaration scan and the registry stay pinned.
     "nexus_ai_agent.creative.packs.perception.operations",

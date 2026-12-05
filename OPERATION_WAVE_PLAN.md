@@ -31,16 +31,11 @@ blocker named — it is never quietly moved earlier by a documentation edit.
 
 _No operation currently computes into this wave._
 
-## NEXT (4 operations)
+## NEXT (0 operations)
 
 **NEXT** — no model required, but the pack itself does not ship yet: manifest + registrar composition come before any operation work (pack-before-operation is the composition rule the runtime enforces).
 
-| operation | pack | dependency | lane | test requirement | locality | security | complexity | prerequisites |
-|---|---|---|---|---|---|---|---|---|
-| `portrait.background_blur` | nexus.vision.portrait | pack_registration | preview (WebGPU/WebCodecs) + master fallback | `tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py` | LOCAL_ONLY | permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold) | reducer or filtergraph-level (no model) | contract -> runtime -> verifier -> surface -> E2E; IMPLEMENTATION-BLOCKED: pack nexus.vision.portrait must ship first |
-| `scene.detect_shot_boundaries` | nexus.vision.scene | pack_registration | pure reducer / typed domain handler | `tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py` | LOCAL_ONLY | permission level A per catalogue | reducer or filtergraph-level (no model) | contract -> runtime -> verifier -> surface -> E2E; IMPLEMENTATION-BLOCKED: pack nexus.vision.scene must ship first |
-| `scene.find_subject_moment` | nexus.vision.scene | pack_registration | pure reducer / typed domain handler | `tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py` | LOCAL_ONLY | permission level A per catalogue | reducer or filtergraph-level (no model) | contract -> runtime -> verifier -> surface -> E2E; IMPLEMENTATION-BLOCKED: pack nexus.vision.scene must ship first |
-| `scene.track_object` | nexus.vision.scene | pack_registration | pure reducer / typed domain handler | `tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py` | LOCAL_ONLY | permission level A per catalogue | reducer or filtergraph-level (no model) | contract -> runtime -> verifier -> surface -> E2E; IMPLEMENTATION-BLOCKED: pack nexus.vision.scene must ship first |
+_No operation currently computes into this wave._
 
 ## AFTER_VERTICAL_SLICE (5 operations)
 
@@ -49,7 +44,7 @@ _No operation currently computes into this wave._
 | operation | pack | dependency | lane | test requirement | locality | security | complexity | prerequisites |
 |---|---|---|---|---|---|---|---|---|
 | `portrait.detect_landmarks` | nexus.vision.portrait | model_runtime | analysis (ONNX/local model runtime) | `tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py` | LOCAL_PREFERRED | permission level A per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold) | model-dependent (needs a local model lane: fetch/hash/license/cache) | contract -> runtime -> verifier -> surface -> E2E; IMPLEMENTATION-BLOCKED: model lane (fetch/hash/license/cache) |
-| `portrait.enhance_eyes` | nexus.vision.portrait | pack_registration | pure reducer / typed domain handler | `tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py` | LOCAL_ONLY | permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold) | reducer or filtergraph-level (no model) | contract -> runtime -> verifier -> surface -> E2E; IMPLEMENTATION-BLOCKED: pack nexus.vision.portrait must ship first |
+| `portrait.enhance_eyes` | nexus.vision.portrait | operation_registration | pure reducer / typed domain handler | `tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py` | LOCAL_ONLY | permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold) | reducer or filtergraph-level (no model) | contract -> runtime -> verifier -> surface -> E2E; |
 | `portrait.mask_hair` | nexus.vision.portrait | model_runtime | analysis (ONNX/local model runtime) | `tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py` | LOCAL_PREFERRED | permission level A per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold) | model-dependent (needs a local model lane: fetch/hash/license/cache) | contract -> runtime -> verifier -> surface -> E2E; IMPLEMENTATION-BLOCKED: model lane (fetch/hash/license/cache) |
 | `scene.segment_subject` | nexus.vision.scene | model_runtime | analysis (ONNX/local model runtime) | `tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py` | LOCAL_PREFERRED | permission level A per catalogue | model-dependent (needs a local model lane: fetch/hash/license/cache) | contract -> runtime -> verifier -> surface -> E2E; IMPLEMENTATION-BLOCKED: model lane (fetch/hash/license/cache) |
 | `scene.track_face` | nexus.vision.scene | model_runtime | pure reducer / typed domain handler | `tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py` | LOCAL_PREFERRED | permission level A per catalogue | model-dependent (needs a local model lane: fetch/hash/license/cache) | contract -> runtime -> verifier -> surface -> E2E; IMPLEMENTATION-BLOCKED: model lane (fetch/hash/license/cache) |
