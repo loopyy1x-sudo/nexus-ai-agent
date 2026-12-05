@@ -3185,3 +3185,26 @@ Compose's dashboard service runs the full `nexus_ai_agent.api.app:app` in a sepa
 
 **Evidence.** `koyeb.yaml:32`; `src/nexus_ai_agent/api/app.py:397-398, 521-522, 83-110, 116-160, 699`; `src/nexus_ai_agent/worker.py:17-23`; `src/nexus_ai_agent/api/studio.py:261-303`; `docker-compose.yml` (bot volume, no dashboard volume); `.github/workflows/maintenance.yml:57-59, 124-150, 194-249`; `docs/ops/DEPLOY_RUNBOOK.md`; `docs/ops/deployment-koyeb.md`. Compose config could not be validated because `docker` is not installed; no compose change is made.
 
+## D-0045 — The loudness correction re-roots the W5 and W6 pipelines; stored approvals of the old roots are not evidence about the new artifacts
+
+**Date:** 2026-12-04. **Status:** accepted; compatibility event, no action required from this branch.
+
+**Decision.** The federation loudness adapter keeps its corrected K-weighting numerator (`8187ecb`), and the two end-to-end pipelines that hash their outputs into an RFC 6962 Merkle root — `NAGAR-GOLDEN-MEDIA-PIPELINE-V1` (W5) and `NAGAR-CINEMATIC-PRODUCTION-V2` (W6) — therefore produce **different content roots than before the correction**. Both roots are recorded here so a verifier can tell "this artifact predates the fix" from "this artifact is wrong". An artifact whose content root changed must be **re-verified and re-approved under the applicable policy**; a signature over the old root is evidence about the old artifact only and must not be read as approval of the new one. No historical passport, approval token or attestation is overwritten, deleted or reinterpreted by this entry.
+
+**Cause.** `creative/federation/adapters.py` scaled the K-weighting filter numerator by `1/a0`. That made the federation adapter read a mastered program about **0.043 LU low at 48 kHz** (and 0.047 LU at 44.1 kHz) against `audio_engine/loudness_bs1770.py`. The numerators are `(1, -2, 1)` at every sample rate, as BS.1770 Table 1 specifies; only the shelf stage legitimately divides by `a0`. The correction is `8187ecb`, proven by the pair test `tests/unit/creative/federation/test_loudness_pair.py` (adapter vs engine ≤ 1e-9 LU; measured 1.95e-14 after the fix), with the pre-fix gap reproduced at −0.04327714626072776 LU (48 kHz) and −0.0470992178864833 LU (44.1 kHz).
+
+**Measured roots.** Both sides were re-measured on this tree rather than carried forward from the earlier report. Invocation, identical for both: `python -u scripts/benchmark_nef_federation.py --trials 1 --json <out>`; each run reports `worktree_dirty: false`. These are **content-identity measurements (N=1)**, not performance benchmarks, and they say nothing about tail latency or production throughput.
+
+| Workload | Pre-fix root at `1ffc3f9c1920d4294fc2281a90c071a23e9bf051` | Post-fix root at `333646ac4e4a5c286b57244329810cae15c53a02` |
+|---|---|---|
+| W5 `NAGAR-GOLDEN-MEDIA-PIPELINE-V1` | `be459fffbae6b5515bbdfe6380f71b64a168c83a43f39627ea59ea461b3abc90` | `f692e6c285493b70c26de09e20555fe539888d180dd30ca7cebe968b1acd5c44` |
+| W6 `NAGAR-CINEMATIC-PRODUCTION-V2` | `94dd93681480b00ebcc5218b30dd55de6e32d162ab0b25281739c51bb82a4482` | `21d7408d0057c1587d8710153bb058fa79974593a83e7054dbe6caca1be2d633` |
+
+Supporting measurement on the same pair of trees: W3 (`OMEGA BS.1770-4 mastering + CHRONOS CIEDE2000`) reads `lufs = -9.11927` before and `-9.075993` after — a **+0.043277** shift, the same correction seen from the other end. Every other W1–W4 detail field is byte-identical between the two runs, so the correction moved measured loudness and the two roots, and nothing else.
+
+**Unchanged.** The federation **DAG digest** does not move — it covers structure and declared configuration, not measured audio: `c0137e284ce3f21711d59b150849bcaf22a12a5a19dc7647acbb85cc2d06a4a7`.
+
+**Not the cause.** The v3.13.0 media-delivery work (`bot/media_result.py`; the `/image` and `/tts` handlers, PR #387) does **not** touch either root: measured at `2e979fe0aae90d9fb63384940a574c085da12760` and again at `333646ac…` after it, both roots are unchanged from the post-fix values above. Any future root change should be attributed to the pipeline content, not assumed to follow from a bot-surface change.
+
+**Evidence.** `scripts/benchmark_nef_federation.py` (`_workload_golden_v1` / `_workload_cinematic_v2` return `result.report.merkle_root`); `src/nexus_ai_agent/creative/federation/adapters.py`; `tests/unit/creative/federation/test_loudness_pair.py`; commit `8187ecb`. Raw runs: pre-fix at `1ffc3f9c` and post-fix at `333646ac`, both `--trials 1`, both with `worktree_dirty: false`. The pre-fix object is `1ffc3f9c`, an ancestor of this branch, so the baseline is reproducible from git history rather than from a saved file.
+
