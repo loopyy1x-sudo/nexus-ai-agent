@@ -1,6 +1,6 @@
 # Wave 9 real-media vertical slice — benchmarks
 
-- Superseded by: `5dd110eb80d0b70994db1c923ecac9bffe441d5b`
+- Superseded by: `3656eeee701acfd7fbc9aa73a6b7e3a848e6565f`
 - source_revision: `bcff9fa700a535b4734710892e0f670ce1e9177c` (HEAD, dirty=False)
 - Truth level: single-host local real-media execution; not a production measurement; not L4 evidence
 - Python: 3.11.2 · platform: Linux-6.1.158+-x86_64-with-glibc2.36
