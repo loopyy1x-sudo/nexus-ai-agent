@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Coroutine
 from typing import Any, Literal, cast
 
 from langgraph.graph import END, START, StateGraph
@@ -8,11 +9,25 @@ from nexus_ai_agent.agents.gemma_agent import GemmaAgent
 from nexus_ai_agent.agents.phi_agent import PhiAgent
 from nexus_ai_agent.agents.qwen_agent import QwenAgent
 from nexus_ai_agent.config.settings import get_settings
+from nexus_ai_agent.llm.fake_llm import FakeLLMProvider
 from nexus_ai_agent.llm.provider import LLMProvider
 from nexus_ai_agent.memory.long_term import LongTermMemory, is_private_audience, memory_scope_id
 from nexus_ai_agent.orchestration.router import classify_intent, select_persona
 from nexus_ai_agent.orchestration.state import NexusState
 from nexus_ai_agent.tools.registry import ToolRegistry
+
+#: What the user is told when the deployment has no LLM provider configured.
+#:
+#: A deployment with no provider key runs on ``FakeLLMProvider``, whose answer
+#: (``"[FAKE] Response to: ..."``) cannot be parsed as a JSON safety verdict, so
+#: moderation fails closed -- correctly -- and the user used to be told
+#: "I cannot respond to that.", a *content* refusal for a *configuration* fault.
+#: This message names the real cause and asks for nothing from the user.
+CONFIGURATION_MESSAGE = "⚙️ سرویس هوش مصنوعی پیکربندی نشده است. لطفاً بعداً تلاش کنید."
+
+#: The reason string handed to moderation when a deployment is offline.  Not a
+#: policy verdict: it records that no model was available to *be* moderated.
+OFFLINE_PROVIDER_REASON = "offline provider: FakeLLMProvider is the active model"
 
 
 async def _router_node(state: NexusState) -> NexusState:
@@ -249,6 +264,85 @@ async def _memory_writer(
     return state
 
 
+def offline_reason(llm: LLMProvider) -> str | None:
+    """Return why ``llm`` can only answer as the offline fake, else ``None``.
+
+    The rule, stated once so no caller re-derives it: **a deployment is offline
+    only when no real model exists anywhere in the provider it was built with.**
+
+    ``build_llm_provider`` composes two shapes:
+
+    * ``FakeLLMProvider()`` -- nothing configured, no model at all;
+    * ``FallbackProvider(primary=<real chain>, fallback=FakeLLMProvider())`` --
+      the *normal* production topology.  Every configured deployment carries a
+      fake in its wrapper graph so the router has somewhere to degrade to.
+
+    So a fake in the fallback slot proves nothing.  This function looks through
+    ``FallbackProvider`` to its ``primary`` and asks the same question there;
+    only a fake in the *primary* seat -- with no real model behind it -- means
+    the deployment is unconfigured.  Anything else is reported as configured:
+
+    * a real, possibly busy or rate-limited provider is still a configured one,
+      and a transient outage must not be relabelled a permanent misconfiguration;
+    * an unrecognised provider type is *not* assumed to be a fake.  Guessing
+      "offline" there would skip moderation for a provider nobody inspected, so
+      the unknown case takes the moderating path.
+
+    The check is a property of the object graph, never a probe request: asking
+    the provider would spend quota and could itself fail.
+    """
+    seen: set[int] = set()
+    current: object | None = llm
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, FakeLLMProvider):
+            return OFFLINE_PROVIDER_REASON
+        # ``FallbackProvider`` exposes ``primary``; anything else ends the walk.
+        current = getattr(current, "primary", None)
+    return None
+
+
+def build_moderation_node(
+    llm: LLMProvider,
+) -> Callable[[NexusState], Coroutine[Any, Any, NexusState]]:
+    """The moderation step for ``llm``, extracted so it is testable on its own.
+
+    Behaviour per provider state:
+
+    * **empty response** -- nothing was generated, nothing to moderate.  The
+      state passes through untouched (no ``moderation_skipped_reason``).
+    * **offline deployment** -- there is no model output to moderate: the
+      ``[FAKE]`` string is not user-generated content, so no policy question is
+      being asked.  The user is shown :data:`CONFIGURATION_MESSAGE` and the
+      state records *why* moderation did not run.  ``moderation_passed`` is True
+      because no policy objection exists -- the separate
+      ``moderation_skipped_reason`` field is what distinguishes "nothing to
+      moderate" from "moderated and passed".
+    * **anything else** -- real moderation runs, unchanged, and fails closed
+      exactly as before.
+    """
+
+    async def moderation_node(state: NexusState) -> NexusState:
+        resp = state.get("response", "")
+        if not resp:
+            return {**state, "moderation_passed": True}
+        reason = offline_reason(llm)
+        if reason is not None:
+            return {
+                **state,
+                "response": CONFIGURATION_MESSAGE,
+                "moderation_passed": True,
+                "moderation_skipped_reason": reason,
+            }
+        phi = PhiAgent(llm)
+        result = await phi.moderate(resp, user_id=state.get("user_id") or None)
+        if not result.get("safe", True):
+            return {**state, "response": "I cannot respond to that.", "moderation_passed": False}
+        return {**state, "moderation_passed": True}
+
+    return moderation_node
+
+
 def compile_graph(
     llm: LLMProvider,
     checkpointer: Any,
@@ -261,6 +355,10 @@ def compile_graph(
     phi = PhiAgent(llm)
     qwen = QwenAgent(llm)
     gemma = GemmaAgent(llm)
+
+    # Built once per graph: the classifier walks the provider object graph, so
+    # the answer cannot change between requests, and no probe call is made.
+    _moderation_node = build_moderation_node(llm)
 
     graph: StateGraph[NexusState] = StateGraph(NexusState)
 
@@ -283,13 +381,7 @@ def compile_graph(
         return await gemma.run(state)
 
     async def moderation_node(state: NexusState) -> NexusState:
-        resp = state.get("response", "")
-        if not resp:
-            return {**state, "moderation_passed": True}
-        result = await phi.moderate(resp, user_id=state.get("user_id") or None)
-        if not result.get("safe", True):
-            return {**state, "response": "I cannot respond to that.", "moderation_passed": False}
-        return {**state, "moderation_passed": True}
+        return await _moderation_node(state)
 
     def route_intent(state: NexusState) -> str:
         intent = state.get("intent", "chat")
