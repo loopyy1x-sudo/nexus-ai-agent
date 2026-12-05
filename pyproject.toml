@@ -60,6 +60,15 @@ dependencies = [
     "soupsieve>=4.1.1; python_full_version >= '3.11.5'",
     "psutil>=5.9",
     "litellm>=1.74,<2",  # multi-provider routing chain (Ollama/Groq/Gemini/OpenRouter)
+    # filelock comes in through litellm.  litellm 1.112.x relaxed its cap from
+    # `filelock<4.0` to `<5`, so every advisory filed against 3.32.7 is now
+    # resolvable and the 40 `transitive-cap` acceptances in the dependency gate
+    # are stale by the gate's own rule.  The watch is replaced by a real floor:
+    # 4.3.0 is the highest published fix, and it needs Python >= 3.11, so the
+    # 3.10 leg takes the newest fix that interpreter can install (4.0.9) and the
+    # advisories fixed after it are accepted there through `package_floors`.
+    "filelock>=4.0.9",
+    "filelock>=4.3.0; python_full_version >= '3.11'",
     "boto3==1.43.98",  # pinned: Cloudflare R2 blob tier (v3.9.0, latest on PyPI 2026-09-20)
     # Wave 4 (PR #333/#334): RFC 8785 canonicalization authority and the
     # AES-GCM credential envelopes of NAGAR CONNECT. No hand-rolled primitives
@@ -221,7 +230,18 @@ DEP004 = ["imageio_ffmpeg"]
 #   soupsieve → declared only as a *security floor* on beautifulsoup4's selector
 #   engine (CVE-2026-126190 / -126191 / -126193). Nothing imports it directly;
 #   the floor exists so the vulnerable 2.x builds cannot be resolved back in.
-DEP002 = ["asyncpg", "python-multipart", "duckduckgo-search", "langsmith", "soupsieve"]
+#   filelock  → the same kind of floor, on litellm's transitive filelock
+#   (CVE-2026-1443xx/1444xx, fixed in 4.3.0). litellm 1.112.x relaxed its cap
+#   from `<4.0` to `<5`, so the floor can finally be satisfied; nothing in the
+#   package imports filelock itself.
+DEP002 = [
+    "asyncpg",
+    "python-multipart",
+    "duckduckgo-search",
+    "langsmith",
+    "soupsieve",
+    "filelock",
+]
 # DEP003 — transitive packages imported directly, each owned by a declared
 # dependency: starlette (fastapi), httpcore (httpx), botocore (boto3),
 # psycopg_pool (psycopg[pool]).
