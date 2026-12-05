@@ -108,7 +108,7 @@ def _module_dotted(rel_path: str) -> str:
     """Map ``src/nexus_ai_agent/a/b.py`` -> ``nexus_ai_agent.a.b`` (``__init__`` drops)."""
     rel = rel_path
     if rel.startswith("src/"):
-        rel = rel[len("src/"):]
+        rel = rel[len("src/") :]
     if rel.endswith(".py"):
         rel = rel[:-3]
     parts = rel.split("/")
@@ -295,8 +295,7 @@ def classify_modules() -> tuple[list[dict], dict]:
             [
                 u
                 for u in units
-                if u["status"] == "REGISTERED_NOT_REACHABLE"
-                and "src_island" in u["imported_by"]
+                if u["status"] == "REGISTERED_NOT_REACHABLE" and "src_island" in u["imported_by"]
             ]
         ),
         "dynamic_ref_suspected": sorted(unreachable_dynamic),
@@ -608,7 +607,7 @@ def classify_docs() -> tuple[list[dict], dict]:
     for f in git_ls_files("docs/**/*.md"):
         if f == "docs/README.md":
             continue
-        rel_to_docs = f[len("docs/"):]
+        rel_to_docs = f[len("docs/") :]
         indexed = rel_to_docs in index_text or Path(f).name in index_text
         units.append(
             {
