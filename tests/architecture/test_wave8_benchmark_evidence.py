@@ -14,8 +14,15 @@ Defect **EV-1** (remediation v3.13.0).  ``scripts/benchmark_wave8_l4_and_allen.p
 The runner now mirrors the Wave 9 contract: a bare 40-hex ``source_revision``,
 ``git.dirty`` false, one execution tier per row, an explicit
 ``truth = {production: false, l4: false}``, and refusal (exit 2) on a dirty
-worktree.  Every committed artifact carries the same fields; the rebinding is
-declared as *provenance only* — those numbers were not re-measured.
+worktree.
+
+Nothing is rewritten in the process.  The artifacts committed **before** this
+round predate that contract, and the repository's rule is that old evidence is
+history: they stay byte-identical and are pinned here by name.  A past run is
+therefore held to what it actually recorded — a 40-hex ``head_sha`` (the old
+runner appended ``-dirty`` when the tree was dirty, so a bare SHA *is* the
+clean-tree proof), its "Worktree dirty: `False`" line, and its numbers — while
+every artifact from this round on must satisfy the full contract.
 """
 
 from __future__ import annotations
@@ -34,6 +41,19 @@ ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 SCRIPT: Final[Path] = ROOT / "scripts" / "benchmark_wave8_l4_and_allen.py"
 ARTIFACT_DIR: Final[Path] = ROOT / "docs" / "benchmarks"
 REVISION: Final[str] = "0123456789abcdef0123456789abcdef01234567"
+
+#: Artifacts written before the EV-1 contract.  Pinned exactly, like the
+#: grandfathered sets in ``tests/unit/benchmarks/test_committed_artifacts_
+#: state_their_limits.py``: history is not rewritten to look conformant, and a
+#: new artifact cannot join this set by accident.
+HISTORICAL: Final[frozenset[str]] = frozenset(
+    {
+        "wave8_l4_and_allen_0a445869fb1b.json",
+        "wave8_l4_and_allen_afbcb37c8b4d.json",
+        "wave8_l4_and_allen_c17ed163720f.json",
+        "wave8_l4_and_allen_e07ac716364c.json",
+    }
+)
 
 
 def _load_script() -> ModuleType:
@@ -120,8 +140,52 @@ def test_the_runner_refuses_a_dirty_worktree_before_measuring(
     assert list(tmp_path.iterdir()) == [], "no artifact may be written"
 
 
+def test_the_historical_set_is_pinned_and_really_is_historical() -> None:
+    """The exemption list may only name artifacts that predate the contract."""
+    by_name = {path.name: path for path in _artifacts()}
+    missing = sorted(HISTORICAL - set(by_name))
+    assert missing == [], f"grandfathered artifact is gone: {missing}"
+    for name in sorted(HISTORICAL):
+        report = json.loads(by_name[name].read_text(encoding="utf-8"))
+        assert "source_revision" not in report, (
+            f"{name} now carries the EV-1 fields; it belongs to the conformant set, "
+            "so remove it from HISTORICAL rather than leaving a dead exemption"
+        )
+
+
+def test_every_artifact_written_this_round_is_head_bound_evidence(
+    runner: ModuleType,
+) -> None:
+    current = [path for path in _artifacts() if path.name not in HISTORICAL]
+    assert current, "this round must ship at least one conformant artifact"
+    for path in current:
+        _assert_conformant(runner, path)
+
+
 @pytest.mark.parametrize("path", _artifacts(), ids=lambda path: path.name)
 def test_every_committed_artifact_is_head_bound_evidence(runner: ModuleType, path: Path) -> None:
+    if path.name in HISTORICAL:
+        _assert_historical(runner, path)
+        return
+    _assert_conformant(runner, path)
+
+
+def _assert_historical(runner: ModuleType, path: Path) -> None:
+    """A past run is held to what it actually recorded, and to nothing more."""
+    report = json.loads(path.read_text(encoding="utf-8"))
+    revision = str(report["head_sha"])
+    assert runner.REVISION_RE.fullmatch(revision), f"{path.name}: {revision!r}"
+    assert report["workloads"], f"{path.name}: no workload rows"
+    markdown = path.with_suffix(".md").read_text(encoding="utf-8")
+    assert revision in markdown
+    assert "Worktree dirty: `False`" in markdown, (
+        f"{path.name}: the run must record that the tree was clean; the old runner "
+        "stamped '-dirty' into head_sha otherwise"
+    )
+    assert "production" not in json.loads(path.read_text(encoding="utf-8")).get("truth", {})
+
+
+def _assert_conformant(runner: ModuleType, path: Path) -> None:
     report = json.loads(path.read_text(encoding="utf-8"))
     assert runner.validate_artifact(report) == []
     revision = report["source_revision"]

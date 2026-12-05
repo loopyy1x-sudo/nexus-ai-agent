@@ -516,7 +516,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--require-clean",
         action="store_true",
-        help="fail closed if git status --porcelain is non-empty before writing artifacts",
+        help=(
+            "accepted for compatibility with recorded run commands; a dirty worktree is "
+            "always refused now (EV-1), so the flag no longer changes the behaviour"
+        ),
     )
     args = parser.parse_args(argv)
 
