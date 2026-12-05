@@ -203,6 +203,25 @@ composition, activation, orphan, import boundaries, reachability, coverage, capa
 were each run and are green. The full suite should be run in CI (which installs system-wide and is
 not subject to this sandbox's `-I`/user-site quirk).
 
+### 5.1 CI result on the PR (pre-existing red, not this PR)
+
+PR #390 head `171a76d7`: `merge-base-guard` ✓. The required `test` job fails **before pytest runs**
+at its `dependency audit` step:
+
+```
+UNACCEPTED CVE-2026-144333 in filelock 3.32.7
+UNACCEPTED CVE-2026-144334 in filelock 3.32.7
+UNACCEPTED CVE-2026-144335 in filelock 3.32.7
+UNACCEPTED CVE-2026-144336 in filelock 3.32.7
+```
+
+This is **not caused by this PR** (it adds no dependencies): `main` @ `c2bf7c32` — the base — is
+already red on the same run (`47570941047`) with the identical `dependency-audit` failure (and a
+`python-parity (3.10)` failure). The only honest fixes are to bump `filelock` to a patched release
+and/or extend the *reviewed* allow-list in `.github/dependency-audit.json`; the latter is a
+**security-baseline loosening (forbidden, R3)** and `.github/` is **not writable with a `public_repo`
+token (R8)**. Left to the owner (see §8).
+
 ## 6. Deviations from the brief's expectations
 
 - Brief said `L0=20 … L1=82`; that matched the live baseline exactly. After Phase B: L0=16, L1=86.
@@ -228,6 +247,11 @@ not subject to this sandbox's `-I`/user-site quirk).
 
 ## 8. Blockers / smallest owner action
 
+0. **`filelock 3.32.7` advisories (CVE-2026-144333..144336)** — red the required `test` job's
+   dependency-audit step **on `main` already**; the required `test` check cannot go green until the
+   dependency is bumped to a patched release (or the reviewed allow-list in
+   `.github/dependency-audit.json` is extended — a baseline loosening that is out of scope). Smallest
+   action: bump `filelock` and re-run; this needs no code change from this PR.
 1. **Board ownership** — `.agents/board.json` is held by `task-nagar-app-first-owner-20261205`;
    the owner should reconcile `pr-repair-33/57/58` (closed PRs, `queued` tasks) and the expired
    `task-181` security item.
