@@ -75,16 +75,34 @@ production readiness: `OPERATION_TRUTH.json` keeps `L4 = 0`.
 
 ## How this register was verified
 
-* **T0 rows marked `ALREADY-FIXED-ON-MAIN`** were verified by reading the merged
-  code and its tests on `main` after the forward-merge, and by the CI run on the
-  head of this PR (see the report comment: 28/28 jobs, including
-  `test`, `python-parity (3.10/3.11/3.12)`, `execution-core-mutations` and
-  `wave9-real-media-mutations`).
-* **EV-1** has a RED-then-GREEN record: the runner wrote `<sha>-dirty` before the
-  change and now refuses a dirty tree before measuring; the artifact and its
-  validator are re-checked by `tests/architecture/test_wave8_benchmark_evidence.py`.
-* **L4-1 (remainder)** has a RED-then-GREEN record: the four parametrised cases
-  fail on the pre-change module (`detail == str(exc)`) and pass here, and an AST
-  guard fails if any `detail=` interpolates an exception again.
-* **TY-1 (remainder)** has a source-level guard: the two `import psutil` lines
-  carried a bare `# type: ignore` before, and any new bare suppression fails.
+Everything below is reproducible from the tree; nothing depends on a CI run that
+a reader cannot re-trigger.
+
+* **T0 rows marked `ALREADY-FIXED-ON-MAIN`** — read the merged code and its
+  tests on `main` (`api/auth_first_route.py`, `api/safe_errors.py`,
+  `creative/real_media_vertical_slice/media_source_staging.py`,
+  `.github/workflows/maintenance.yml`, `timeout-minutes` in
+  `.github/workflows/ci.yml`) after the forward-merge. The PR's own CI run on its
+  final head is linked in the remediation report comment; it is not quoted here
+  because a job list goes stale the moment the head moves.
+* **EV-1** — RED then GREEN, both re-runnable: `validate_artifact()` rejects the
+  pre-change report shape (`<sha>-dirty`, no tier, no truth) and the runner now
+  refuses a dirty tree before measuring; `tests/architecture/
+  test_wave8_benchmark_evidence.py` re-validates every artifact, including the
+  old ones, which are held to what they actually recorded rather than rewritten.
+* **L4-1 (remainder)** — RED then GREEN: the four parametrised cases in
+  `tests/verification/l4_canary_and_replay/test_l4_1_fixed_codes.py` compare the
+  body against `{"code": "INVALID_REQUEST"}` and fail on the pre-change module
+  (`detail == str(exc)`); an AST guard fails if any `detail=` interpolates an
+  exception again.
+* **TY-1 (remainder)** — `tests/unit/test_type_suppression_contracts.py` scans
+  `src/`; the two `import psutil` lines carried a bare `# type: ignore` before,
+  and mypy (not just the test) reports an unused code if the suppression stops
+  matching reality.
+* **CI-1 extension (filelock)** — `scripts/dependency_audit.py` is the oracle:
+  with 3.32.7 installed on a 3.11 interpreter it reports the advisories as STALE
+  and demands 4.3.0; with 4.3.3 installed it reports zero blocking advisories. The
+  acceptance that remains removes itself as soon as a fixed release supports
+  Python 3.10.
+* **Not claimed** — L4 maturity, multi-region behaviour, production readiness, or
+  a green badge for any job whose result this tree cannot reproduce.
