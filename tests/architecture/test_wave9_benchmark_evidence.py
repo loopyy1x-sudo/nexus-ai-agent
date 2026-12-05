@@ -88,6 +88,21 @@ def _ensure_history(revision: str) -> bool:
     """
     if _has_commit(revision):
         return True
+    # A pull-request checkout is a synthetic merge commit, and `--deepen` walks
+    # only the refs the checkout tracks: a revision that exists solely on the PR
+    # branch is then never reached, so the chain of a *correct* artifact fails to
+    # resolve.  Asking for the object by SHA keeps the check executable without
+    # relaxing it — the commit must still exist on the server and still be an
+    # ancestor before the artifact is accepted.
+    subprocess.run(
+        ["git", "fetch", "--quiet", "origin", revision],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if _has_commit(revision):
+        return True
     for depth in (5, 25, 100):
         subprocess.run(
             ["git", "fetch", "--quiet", f"--deepen={depth}", "origin"],
