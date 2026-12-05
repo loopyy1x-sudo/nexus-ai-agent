@@ -46,6 +46,13 @@ from nexus_ai_agent.tools.registry import ToolRegistry
 # ── fixtures ────────────────────────────────────────────────────────────────
 
 
+PHI_MARKER = "You analyze and reason logically"  # PhiAgent's own system prompt
+
+
+def _phi_marker(system: str) -> bool:
+    return PHI_MARKER in system
+
+
 def _state(**over: Any) -> NexusState:
     base: dict[str, Any] = {
         "messages": [{"role": "user", "content": "hello there"}],
@@ -189,6 +196,11 @@ def test_a_guarded_tool_without_confirmation_is_refused_and_never_runs() -> None
     assert out["tool_results"][0]["success"] is False  # type: ignore[index]
     assert out["tool_results"][0]["error_code"] == "confirmation_required"  # type: ignore[index]
     assert "did not run" in out["response"]
+    # The step must be recorded as failed and the turn as an error: a refused
+    # tool is the opposite of a completed one, and the caller distinguishes them
+    # by these two fields.
+    assert out["current_task"]["steps"][0]["status"] == "failed"  # type: ignore[index]
+    assert out["error"].startswith("confirmation_required:")  # type: ignore[union-attr]
     assert out["current_task"]["steps"][0]["status"] == "failed"  # type: ignore[index]
 
 
@@ -415,18 +427,38 @@ def test_the_qwen_persona_runs_and_sets_the_persona() -> None:
 
 
 def test_the_phi_persona_is_routable() -> None:
+    """``active_persona="phi"`` must reach PhiAgent, not merely *some* agent.
+
+    Asserting only "the model was asked" cannot tell phi from gemma -- both call
+    ``generate``.  A mutation that routed ``phi`` to the gemma node survived
+    exactly that weak assertion, so this asserts on the system prompt, which is
+    the only thing that distinguishes the two personas.
+    """
     llm = _ScriptedLLM()
     graph = compile_graph(llm, MemorySaver(), _RecordingMemory(), ToolRegistry())  # type: ignore[arg-type]
 
+    # ``_router_node`` RE-DERIVES active_persona from the message text on every
+    # turn (select_persona); a caller-supplied persona does not survive into the
+    # graph. So phi is reached the way production reaches it: with a logic
+    # request.  An earlier version of this test set active_persona="phi" and
+    # "hi", was answered by the gemma agent, and passed because it only checked
+    # that *a* model was asked.
     out = asyncio.run(
         graph.ainvoke(
-            _state(messages=[{"role": "user", "content": "hi"}], active_persona="phi"),
+            _state(messages=[{"role": "user", "content": "analyze this logic"}]),
             config={"configurable": {"thread_id": "phi-1"}},
         )
     )
 
     assert out["response"] == "scripted reply"
-    assert llm.prompts, "the phi agent must ask the model"
+    systems = [system for _prompt, system in llm.prompts]
+    assert any(_phi_marker(s) for s in systems), (
+        "the phi persona must ask the model with the phi system prompt; "
+        f"system prompts seen: {systems}"
+    )
+    assert not any("warm, empathetic" in s for s in systems), (
+        f"phi must not be served by the gemma agent; system prompts seen: {systems}"
+    )
 
 
 def test_no_write_when_the_turn_carries_no_user_message() -> None:
@@ -538,3 +570,38 @@ def test_the_memory_writer_does_not_append_an_empty_assistant_message() -> None:
         out = asyncio.run(_memory_writer(state, long_term_memory=memory))  # type: ignore[arg-type]
     assert len(out["messages"]) == before, "an empty response must not be appended"
     assert memory.stored == []
+
+
+def test_a_registry_with_no_tools_selects_no_tool() -> None:
+    """A registry that exists but is empty is not the same as no registry.
+
+    The ``if tool_registry:`` guard is truthiness only -- a ToolRegistry object
+    is always truthy even with zero tools -- so the distinction has to live in
+    the loop: with nothing registered, ``selected_tool`` stays None and the
+    executor later refuses with ``unsupported_operation``.
+    """
+    empty = ToolRegistry()
+    state = asyncio.run(
+        _planner_agent(
+            FakeLLMProvider(),
+            _state(messages=[{"role": "user", "content": "run something"}]),
+            tool_registry=empty,
+        )
+    )
+    assert state["current_task"]["steps"][0]["tool"] is None  # type: ignore[index]
+
+
+def test_an_unsupported_operation_never_reports_a_completed_step() -> None:
+    """The refusal must leave the step failed and the turn in error.
+
+    ``unsupported_operation`` is a refusal to execute, so ``status`` must not be
+    ``done`` and ``error`` must name the code -- otherwise a caller that only
+    reads those two fields cannot tell a refusal from a success.
+    """
+    state = _state(current_task={"steps": [{"id": 9, "tool": None, "status": "pending"}]})
+    out = asyncio.run(_executor_agent(state, tool_registry=ToolRegistry()))
+
+    assert out["current_task"]["steps"][0]["status"] == "failed"  # type: ignore[index]
+    assert out["tool_results"][0]["success"] is False  # type: ignore[index]
+    assert out["error"].startswith("unsupported_operation:")  # type: ignore[union-attr]
+    assert out["response"] == out["tool_results"][0]["output"]  # type: ignore[index]
