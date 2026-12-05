@@ -116,6 +116,38 @@ def _ensure_history(revision: str) -> bool:
     return False
 
 
+def _is_ancestor(revision: str, descendant: str) -> bool:
+    """Whether *revision* really is an ancestor of *descendant*, in a shallow clone.
+
+    A depth-1 checkout grafts the history at the tip, so ``git merge-base
+    --is-ancestor`` answers "no" for a genuine ancestor whose linking commits were
+    never fetched — even when the object itself was.  The probe is therefore
+    retried after bounded deepening, and a *false* ancestor is still refused: if
+    no amount of history connects the two commits, this returns False.
+    """
+    for depth in (0, 5, 25, 100, 400):
+        if depth:
+            subprocess.run(
+                ["git", "fetch", "--quiet", f"--deepen={depth}", "origin"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        answer = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", revision, descendant],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if answer.returncode == 0:
+            return True
+        if not _has_commit(revision):  # nothing will connect what is not there
+            return False
+    return False
+
+
 def _report(
     *,
     revision: str = REVISION,
@@ -233,14 +265,9 @@ def test_committed_artifacts_are_clean_tiered_and_head_bound() -> None:
             f"{artifact.name}: {revision} is not available in this checkout; "
             "the clone is too shallow to verify the revision it names"
         )
-        ancestor = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", revision, head],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
+        assert _is_ancestor(revision, head), (
+            f"{artifact.name}: {revision} is not an ancestor of HEAD"
         )
-        assert ancestor.returncode == 0, f"{artifact.name}: {revision} is not an ancestor of HEAD"
         if revision == head:
             continue
         unexpected = _code_changed_since(revision, head)
@@ -291,16 +318,7 @@ def _reaches_head_bound_evidence(
         return False
     if BENCHMARK.validate_artifact(json.loads(successor.read_text(encoding="utf-8"))) != []:
         return False
-    if (
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", revision, successor_revision],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).returncode
-        != 0
-    ):
+    if not _is_ancestor(revision, successor_revision):
         return False
     return _reaches_head_bound_evidence(successor, artifacts, head, _depth + 1)
 
