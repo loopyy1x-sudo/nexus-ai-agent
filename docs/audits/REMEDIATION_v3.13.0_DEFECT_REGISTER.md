@@ -2,14 +2,18 @@
 
 Status vocabulary: `FIXED` · `ALREADY-FIXED-ON-MAIN` · `DEFERRED` · `BLOCKED-DESIGN` · `BLOCKED-ENV`.
 
-**Read this first.** While this remediation was being written, `main` received a
-parallel remediation of the same register (PR #386, merge `7404bd7`). That merge
-already ships ID-1, FS-1, AF-1, LK-1, KY-1, BK-1 and CI-1 — with its own tests,
-its own mutation re-anchors and its own Wave 9 artifacts. Rather than land a
-second implementation of every fix, this branch was forward-merged into `main`
-and every conflict was resolved **in favour of `main`**. The rows below
-therefore distinguish what `main` already holds from the small set of gaps that
-were still open and are closed here.
+**Read this first.** While this remediation was being written, `main` received
+**two** other remediations of the same register: PR #386 (merge `7404bd7`) and
+PR #388 (merge `c2bf7c3`). Between them they already ship ID-1, FS-1, AF-1,
+LK-1, KY-1, BK-1 and CI-1 — with their own tests, their own mutation re-anchors,
+their own Wave 9 artifacts and their own studio/storage hardening. Landing a
+second implementation of each fix would have left two mechanisms for one rule,
+so this branch was forward-merged into `main` twice and every conflict was
+resolved **in favour of `main`**: `api/auth_first.py`, `api/error_codes.py` and
+the duplicated BK-1 workflow step are gone, and the Wave 9 evidence chain is
+main's own artifact with a single re-measurement on top. The rows below therefore
+distinguish what `main` already holds from the few gaps that were still open and
+are closed here.
 
 Nothing in this document claims L4 maturity, a multi-region deployment, or
 production readiness: `OPERATION_TRUTH.json` keeps `L4 = 0`.
@@ -23,7 +27,7 @@ production readiness: `OPERATION_TRUTH.json` keeps `L4 = 0`.
 | KY-1 | T0 | ALREADY-FIXED-ON-MAIN | The signing key was stored as hex in the database; only a fingerprint is stored now. | `creative/real_media_vertical_slice/vertical_slice_orchestrator.py` (main), `tests/unit/creative/real_media_vertical_slice/test_key_material_never_reaches_the_database.py` |
 | BK-1 | T0 | ALREADY-FIXED-ON-MAIN | `backup-db` finished green with no backup (issue #85). It now writes `BACKUP NOT EXECUTED …` to the summary and can fail the job. | `.github/workflows/maintenance.yml` (main) |
 | CI-1 | T0 | ALREADY-FIXED-ON-MAIN | `test` and `python-parity` were cancelled at the 75-minute cap; both are 110 now. | `.github/workflows/ci.yml` (main) |
-| EV-1 | T0 | FIXED | Benchmark provenance: `head_sha` could be `<sha>-dirty` (a string that names no commit), there was no `source_revision`, no per-row execution tier and no truth statement, and the artifact was written unvalidated. | `scripts/benchmark_wave8_l4_and_allen.py`, `tests/architecture/test_wave8_benchmark_evidence.py` |
+| EV-1 | T0 | FIXED | Benchmark provenance: `head_sha` could be `<sha>-dirty` (a string that names no commit), there was no `source_revision`, no per-row execution tier and no truth statement, the artifact was written unvalidated, and `--require-clean` was the only thing standing between a dirty tree and a published number. The runner now refuses a dirty worktree outright, validates before writing, and states its own limit in the report. The four artifacts written before the contract are **not** rewritten: they are pinned as history and held to what they actually recorded. | `scripts/benchmark_wave8_l4_and_allen.py`, `tests/architecture/test_wave8_benchmark_evidence.py` |
 | L4-1 | T1 | FIXED (remainder) | #382 residuals. `main` had converted `GET /readiness`; three sites still interpolated the exception: `GET /surface-contracts` (500), `GET /bundles/{id}` (409), `_raise_http_for_cert_error` (401/403/409/400), plus the keyring-colocation 503 that echoed both paths. All now answer `safe_detail(...)` and log via `log_api_failure`. | `api/studio_l4_certification_api.py`, `tests/verification/l4_canary_and_replay/test_l4_1_fixed_codes.py` |
 | ID-2 | T1 | DEFERRED | Identity convergence for the L4 API. | see below |
 | MS-1 | T1 | DEFERRED | F-11 oracle, F-13 fingerprint, F-14 parent-directory fsync. | see below |
