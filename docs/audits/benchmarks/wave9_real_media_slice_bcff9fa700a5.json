@@ -74,7 +74,7 @@
   "python": "3.11.2",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "bcff9fa700a535b4734710892e0f670ce1e9177c",
-  "superseded_by": "cab2e3b9ba7e552235068fa5c9bd1ee8a5e989aa",
+  "superseded_by": "5dd110eb80d0b70994db1c923ecac9bffe441d5b",
   "superseded_reason": "superseded on the remediation branch: the L4-1 fixed-code bodies and the EV-1 review changed code after this revision, and the run was repeated unchanged on the new head",
   "trials": 3,
   "truth": {
