@@ -25,8 +25,8 @@
       }
     ],
     "generation_command": "python -m nexus_ai_agent.nagar",
-    "source_revision": "44e9d6d91dab4e00b0ede4d60d4dd3bb5cbd8935",
-    "generated_at": "2026-12-06T06:33:14Z",
+    "source_revision": "a440a2a6fd436be5e20ebe1d64d50422d85d0029",
+    "generated_at": "2026-12-06T08:35:34Z",
     "deterministic_fields": [
       "reconciliation",
       "operations[*].pipeline",
@@ -1190,7 +1190,11 @@
     "suite_referenced_only": [
       "color.deband_denoise",
       "color.hdr_tonemap",
-      "color.white_balance"
+      "color.white_balance",
+      "portrait.background_blur",
+      "scene.detect_shot_boundaries",
+      "scene.find_subject_moment",
+      "scene.track_object"
     ],
     "recorded_registry": {
       "path": "docs/audits/OPERATION_PROOF_REGISTRY.json",
@@ -5030,7 +5034,7 @@
         "command": "MISSING",
         "execution": "MISSING",
         "artifact": "MISSING",
-        "proof": "MISSING"
+        "proof": "PARTIAL"
       },
       "maturity": {
         "level": 1,
@@ -5039,7 +5043,9 @@
       },
       "evidence": {
         "suite_execution_kinds": [],
-        "suite_reference_files": [],
+        "suite_reference_files": [
+          "tests/unit/test_vision_portrait_pack.py"
+        ],
         "recorded_execution_proof": false,
         "recorded_artifact_proof": false,
         "recorded_proofs": [],
@@ -6198,7 +6204,7 @@
         "command": "MISSING",
         "execution": "MISSING",
         "artifact": "MISSING",
-        "proof": "MISSING"
+        "proof": "PARTIAL"
       },
       "maturity": {
         "level": 1,
@@ -6207,7 +6213,9 @@
       },
       "evidence": {
         "suite_execution_kinds": [],
-        "suite_reference_files": [],
+        "suite_reference_files": [
+          "tests/unit/test_vision_scene_pack.py"
+        ],
         "recorded_execution_proof": false,
         "recorded_artifact_proof": false,
         "recorded_proofs": [],
@@ -6302,7 +6310,7 @@
         "command": "MISSING",
         "execution": "MISSING",
         "artifact": "MISSING",
-        "proof": "MISSING"
+        "proof": "PARTIAL"
       },
       "maturity": {
         "level": 1,
@@ -6311,7 +6319,9 @@
       },
       "evidence": {
         "suite_execution_kinds": [],
-        "suite_reference_files": [],
+        "suite_reference_files": [
+          "tests/unit/test_vision_scene_pack.py"
+        ],
         "recorded_execution_proof": false,
         "recorded_artifact_proof": false,
         "recorded_proofs": [],
@@ -7228,7 +7238,7 @@
         "command": "MISSING",
         "execution": "MISSING",
         "artifact": "MISSING",
-        "proof": "MISSING"
+        "proof": "PARTIAL"
       },
       "maturity": {
         "level": 1,
@@ -7237,7 +7247,9 @@
       },
       "evidence": {
         "suite_execution_kinds": [],
-        "suite_reference_files": [],
+        "suite_reference_files": [
+          "tests/unit/test_vision_scene_pack.py"
+        ],
         "recorded_execution_proof": false,
         "recorded_artifact_proof": false,
         "recorded_proofs": [],
