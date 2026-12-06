@@ -8,6 +8,7 @@ cannot quietly turn the inventory into a hand-maintained number.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import subprocess
@@ -72,7 +73,6 @@ def test_operations_reconcile_with_truth(payload: dict) -> None:
     ops = payload["categories"]["operations"]["units"]
     assert len(ops) == universe
     assert payload["reconciliation"]["match"] is True
-    # Every operation id appears exactly once in the ledger.
     ids = [u["id"] for u in ops]
     assert len(ids) == len(set(ids))
 
@@ -82,7 +82,6 @@ def test_unreachable_modules_report_dynamic_ref_flag(census: ModuleType, payload
     for unit in payload["categories"]["modules"]["units"]:
         assert isinstance(unit["dynamic_ref_suspected"], bool)
         if unit["status"] == "ORPHAN_UNKNOWN":
-            # The flag is the honest hedge for static-analysis blindness.
             assert unit["dynamic_ref_suspected"] in (True, False)
 
 
@@ -109,8 +108,77 @@ def test_cli_json_and_markdown(census: ModuleType, tmp_path: Path) -> None:
     assert "Foundation Census" in md_out.read_text(encoding="utf-8")
 
 
-def test_script_imports_no_project_code() -> None:
-    """The census must stay dependency-free: it may not import the project."""
-    source = SCRIPT.read_text(encoding="utf-8")
-    assert "import nexus_ai_agent" not in source
-    assert "from nexus_ai_agent" not in source
+def test_cli_default_out_is_markdown_as_documented(census: ModuleType, tmp_path: Path) -> None:
+    """``--out`` with no format flag must be Markdown, exactly as the help says."""
+    out = tmp_path / "census_default.md"
+    assert census.main(["--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert text.lstrip().startswith("# Foundation Census")
+
+
+def test_atomic_write_leaves_no_temp_files_and_replaces(census: ModuleType, tmp_path: Path) -> None:
+    target = tmp_path / "census.json"
+    census._atomic_write(target, "first")
+    census._atomic_write(target, "second")
+    assert target.read_text(encoding="utf-8") == "second"
+    leftovers = [p.name for p in tmp_path.iterdir() if p.name.startswith(".census.json.")]
+    assert leftovers == []
+
+
+def test_snapshot_is_pinned_to_a_git_state(payload: dict) -> None:
+    snap = payload["snapshot"]
+    assert isinstance(snap["commit"], str) and len(snap["commit"]) == 40
+    assert isinstance(snap["tree"], str) and len(snap["tree"]) == 40
+    assert isinstance(snap["working_tree_dirty"], bool)
+    assert "concurrent_change_detected" in snap
+
+
+def test_routes_never_overclaim_reachability(payload: dict) -> None:
+    """Every route carries a basis; reachable ⇒ module-reachable AND mounted."""
+    for unit in payload["categories"]["api_routes"]["units"]:
+        assert unit["reachability_basis"] in {
+            "module_reachable+router_mounted",
+            "unreachable_module",
+            "router_mount_unverified",
+        }
+        if unit["status"] == "REGISTERED_AND_REACHABLE":
+            assert unit["reachability_basis"] == "module_reachable+router_mounted"
+
+
+def test_routes_include_add_api_route_registrations(payload: dict) -> None:
+    vias = {u.get("via") for u in payload["categories"]["api_routes"]["units"]}
+    assert "add_api_route" in vias
+
+
+def test_telegram_commands_include_dynamic_builders(payload: dict) -> None:
+    ids = {u["id"] for u in payload["categories"]["telegram_commands"]["units"]}
+    # Registered via build_creative_handlers' returned dict, not a literal call.
+    assert {"edit", "caption", "grade"} <= ids
+
+
+def test_tests_are_an_inventoried_category(payload: dict) -> None:
+    cat = payload["categories"]["tests"]
+    assert cat["summary"]["count"] > 0
+    assert cat["summary"]["runner"] == "pytest"
+    assert all(u["category"] == "test" for u in cat["units"])
+
+
+def test_script_does_not_import_project_code() -> None:
+    """No static AND no dynamic (importlib/__import__) import of the project."""
+    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith("nexus_ai_agent"), alias.name
+        elif isinstance(node, ast.ImportFrom):
+            assert not (node.module or "").startswith("nexus_ai_agent"), node.module
+        elif isinstance(node, ast.Call):
+            func = node.func
+            fname = getattr(func, "id", None) or getattr(func, "attr", None)
+            if fname in ("import_module", "__import__") and node.args:
+                arg = node.args[0]
+                assert not (
+                    isinstance(arg, ast.Constant)
+                    and isinstance(arg.value, str)
+                    and arg.value.startswith("nexus_ai_agent")
+                ), "dynamic project import detected"

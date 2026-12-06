@@ -9,6 +9,7 @@ domain-ready); execution proof (L3) requires a real kernel and is not claimed.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 from pydantic import BaseModel
@@ -26,13 +27,19 @@ from nexus_ai_agent.creative.studio.capabilities import (
     OperationSpec,
 )
 from nexus_ai_agent.creative.studio.models import (
-    CommandValidationError,
     PermissionLevel,
     Project,
+    UnknownOperationError,
+    VisionKernelRequiredError,
 )
 
-#: Failure code recorded when no native vision kernel is composed.
+#: Failure code recorded when no native vision kernel is composed. The handler
+#: raises :class:`VisionKernelRequiredError`, which ``error_code_of`` exposes as
+#: exactly this code; the message repeats it for human logs only.
 CODE_REQUIRES_VISION_KERNEL = "VISION_KERNEL_REQUIRED"
+
+#: Serializes check-and-register so concurrent callers cannot race a duplicate.
+_REGISTER_LOCK = threading.Lock()
 
 #: Local name (after ``portrait.``) -> (input model, human description).
 VISION_PORTRAIT_SPECS: dict[str, tuple[type[BaseModel], str]] = {
@@ -45,7 +52,7 @@ VISION_PORTRAIT_SPECS: dict[str, tuple[type[BaseModel], str]] = {
 
 def _delegate(operation_id: str) -> Callable[[Project, OperationContext], OperationOutcome]:
     def handler(project: Project, context: OperationContext) -> OperationOutcome:
-        raise CommandValidationError(
+        raise VisionKernelRequiredError(
             f"{operation_id} requires the native vision kernel; none was composed into "
             f"this command bus (code {CODE_REQUIRES_VISION_KERNEL}). The operation is not "
             "simulated: inject a vision kernel to execute it."
@@ -58,26 +65,27 @@ def _delegate(operation_id: str) -> Callable[[Project, OperationContext], Operat
 
 def register_vision_portrait_operations(registry: CapabilityRegistry) -> CapabilityRegistry:
     """Register the ``portrait.background_blur`` operation on ``registry`` (idempotent)."""
-    for name, (model, description) in VISION_PORTRAIT_SPECS.items():
-        operation_id = f"{DOMAIN}.{name}"
-        try:
-            registry.get_spec(operation_id)
-            continue
-        except Exception:  # noqa: BLE001 - absent spec is the normal path
-            pass
-        registry.register_operation(
-            DOMAIN,
-            name,
-            OperationSpec(
-                operation_id=operation_id,
-                description=description,
-                permission_level=PermissionLevel.REVERSIBLE,
-                input_model=model,
-                handler=_delegate(operation_id),
-                required_packs=(PACKAGE_ID,),
-                deterministic=True,
-            ),
-        )
+    with _REGISTER_LOCK:
+        for name, (model, description) in VISION_PORTRAIT_SPECS.items():
+            operation_id = f"{DOMAIN}.{name}"
+            try:
+                registry.get_spec(operation_id)
+                continue
+            except UnknownOperationError:
+                pass
+            registry.register_operation(
+                DOMAIN,
+                name,
+                OperationSpec(
+                    operation_id=operation_id,
+                    description=description,
+                    permission_level=PermissionLevel.REVERSIBLE,
+                    input_model=model,
+                    handler=_delegate(operation_id),
+                    required_packs=(PACKAGE_ID,),
+                    deterministic=True,
+                ),
+            )
     return registry
 
 

@@ -8,6 +8,7 @@ analysis. Registering the typed contract raises each operation L0 -> L1; L3
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 from pydantic import BaseModel
@@ -29,13 +30,19 @@ from nexus_ai_agent.creative.studio.capabilities import (
     OperationSpec,
 )
 from nexus_ai_agent.creative.studio.models import (
-    CommandValidationError,
     PermissionLevel,
     Project,
+    UnknownOperationError,
+    VisionKernelRequiredError,
 )
 
-#: Failure code recorded when no native vision kernel is composed.
+#: Failure code recorded when no native vision kernel is composed. The handler
+#: raises :class:`VisionKernelRequiredError`, which ``error_code_of`` exposes as
+#: exactly this code; the message repeats it for human logs only.
 CODE_REQUIRES_VISION_KERNEL = "VISION_KERNEL_REQUIRED"
+
+#: Serializes check-and-register so concurrent callers cannot race a duplicate.
+_REGISTER_LOCK = threading.Lock()
 
 #: Local name (after ``scene.``) -> (input model, description, permission level).
 VISION_SCENE_SPECS: dict[str, tuple[type[BaseModel], str, PermissionLevel]] = {
@@ -59,7 +66,7 @@ VISION_SCENE_SPECS: dict[str, tuple[type[BaseModel], str, PermissionLevel]] = {
 
 def _delegate(operation_id: str) -> Callable[[Project, OperationContext], OperationOutcome]:
     def handler(project: Project, context: OperationContext) -> OperationOutcome:
-        raise CommandValidationError(
+        raise VisionKernelRequiredError(
             f"{operation_id} requires the native vision kernel; none was composed into "
             f"this command bus (code {CODE_REQUIRES_VISION_KERNEL}). The operation is not "
             "simulated: inject a vision kernel to execute it."
@@ -72,26 +79,27 @@ def _delegate(operation_id: str) -> Callable[[Project, OperationContext], Operat
 
 def register_vision_scene_operations(registry: CapabilityRegistry) -> CapabilityRegistry:
     """Register the ``scene.*`` vision operations on ``registry`` (idempotent)."""
-    for name, (model, description, permission) in VISION_SCENE_SPECS.items():
-        operation_id = f"{DOMAIN}.{name}"
-        try:
-            registry.get_spec(operation_id)
-            continue
-        except Exception:  # noqa: BLE001 - absent spec is the normal path
-            pass
-        registry.register_operation(
-            DOMAIN,
-            name,
-            OperationSpec(
-                operation_id=operation_id,
-                description=description,
-                permission_level=permission,
-                input_model=model,
-                handler=_delegate(operation_id),
-                required_packs=(PACKAGE_ID,),
-                deterministic=True,
-            ),
-        )
+    with _REGISTER_LOCK:
+        for name, (model, description, permission) in VISION_SCENE_SPECS.items():
+            operation_id = f"{DOMAIN}.{name}"
+            try:
+                registry.get_spec(operation_id)
+                continue
+            except UnknownOperationError:
+                pass
+            registry.register_operation(
+                DOMAIN,
+                name,
+                OperationSpec(
+                    operation_id=operation_id,
+                    description=description,
+                    permission_level=permission,
+                    input_model=model,
+                    handler=_delegate(operation_id),
+                    required_packs=(PACKAGE_ID,),
+                    deterministic=True,
+                ),
+            )
     return registry
 
 

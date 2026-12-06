@@ -1,0 +1,287 @@
+[
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcYt",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "src/nexus_ai_agent/creative/packs/runtime.py",
+     "body": "**\ud83d\udfe0 High \u00b7 Vision operations have no app entrypoint**\n\nWhen the four vision operations are registered without a non-Telegram surface mapping, the new registrations add these operations to the runtime registry, but the generated truth marks all four `surface` and `command` as `MISSING`; no non-Telegram entrypoint exposes them, so users cannot invoke them through the app.\n\nExpose the new operations through a non-Telegram app entrypoint and its dispatcher.\n\nAlso at `src/nexus_ai_agent/creative/packs/runtime.py:250-253`.\n\nFrom [`AGENTS.md` L11](https://github.com/bot523h/nexus-ai-agent/blob/c2bf7c32874d9c6625c9fffea1d0a4861af25e6a/AGENTS.md?plain=1#L11):\n```markdown\n> **Product frame (read first).** NEXUS is an *application* (web/mobile) with a living core; the Telegram bot is **one channel adapter**, not the product. Zero `telegram` imports in the core is the F1 target (five legacy importers outside `bot/` are frozen, and `tests/architecture/test_import_boundaries.py` rejects only *new* ones); canonical identity becomes a `Principal` once F1 lands (target, not yet on `main`); and a new capability must be reachable without Telegram (review-enforced until a gate exists). Details, evidence and the migration ladder: [`docs/architecture/PRODUCT_FRAME.md`](docs/architecture/PRODUCT_FRAME.md).\n```\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fruntime.py%22%20line_range%3D%22244-247%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-64a72b333e6f4a9492c8720d75019aa9e4fe3b6707be66ef15d479703d31dbdeR244-247%22%2F%3E%0A%3Ccode_context%3E%0A%20%20%20%20%20%20%20%20%20%22measured%20silence%2C%20scene%20cuts%20and%20loudness%20evidence%20to%20timeline%20edits%20%28harvested%20%23247%29%22%2C%0A%20%20%20%20%20%29%2C%0A%2B%20%20%20%20PackComposition%28%0A%2B%20%20%20%20%20%20%20%20%22vision_portrait%22%2C%0A%2B%20%20%20%20%20%20%20%20%22nexus.vision.portrait%22%2C%0A%2B%20%20%20%20%20%20%20%20_register_vision_portrait%2C%0A%2B%20%20%20%20%20%20%20%20%22catalogue%20vision-portrait%20capability%3A%20mask-selective%20background%20blur%20%28T19%2C%20NEXT%20wave%29%22%2C%0A%2B%20%20%20%20%29%2C%0A%2B%20%20%20%20PackComposition%28%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2AVision%20operations%20have%20no%20app%20entrypoint%2A%2A%0A%0AWhen%20the%20four%20vision%20operations%20are%20registered%20without%20a%20non-Telegram%20surface%20mapping%2C%20the%20new%20registrations%20add%20these%20operations%20to%20the%20runtime%20registry%2C%20but%20the%20generated%20truth%20marks%20all%20four%20%60surface%60%20and%20%60command%60%20as%20%60MISSING%60%3B%20no%20non-Telegram%20entrypoint%20exposes%20them%2C%20so%20users%20cannot%20invoke%20them%20through%20the%20app.%0A%0AExpose%20the%20new%20operations%20through%20a%20non-Telegram%20app%20entrypoint%20and%20its%20dispatcher.%0A%0AAlso%20at%20%60src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fruntime.py%3A250-253%60.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcY6",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "src/nexus_ai_agent/creative/packs/vision_portrait/operations.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Callers cannot identify missing kernels**\n\nWhen a caller handles a vision operation that has no composed kernel, `_delegate` raises `CommandValidationError`, and `error_code_of` maps it to `command_validation` rather than `VISION_KERNEL_REQUIRED`, so callers cannot distinguish missing-kernel refusals without parsing the message.\n\nRaise an exception or provide a structured code that `error_code_of` exposes as `VISION_KERNEL_REQUIRED`.\n\nAlso at `src/nexus_ai_agent/creative/packs/vision_scene/operations.py:62-65`, `src/nexus_ai_agent/creative/packs/vision_portrait/operations.py:49-51`.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fvision_portrait%2Foperations.py%22%20line_range%3D%2248%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-b4d6d03a6d079532a90cf8e7a8ff8e371019d6f01f0e50afcaf57dcbe48cb6e2R48%22%2F%3E%0A%3Ccode_context%3E%0A%2B%0A%2Bdef%20_delegate%28operation_id%3A%20str%29%20-%3E%20Callable%5B%5BProject%2C%20OperationContext%5D%2C%20OperationOutcome%5D%3A%0A%2B%20%20%20%20def%20handler%28project%3A%20Project%2C%20context%3A%20OperationContext%29%20-%3E%20OperationOutcome%3A%0A%2B%20%20%20%20%20%20%20%20raise%20CommandValidationError%28%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20f%22%7Boperation_id%7D%20requires%20the%20native%20vision%20kernel%3B%20none%20was%20composed%20into%20%22%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20f%22this%20command%20bus%20%28code%20%7BCODE_REQUIRES_VISION_KERNEL%7D%29.%20The%20operation%20is%20not%20%22%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ACallers%20cannot%20identify%20missing%20kernels%2A%2A%0A%0AWhen%20a%20caller%20handles%20a%20vision%20operation%20that%20has%20no%20composed%20kernel%2C%20%60_delegate%60%20raises%20%60CommandValidationError%60%2C%20and%20%60error_code_of%60%20maps%20it%20to%20%60command_validation%60%20rather%20than%20%60VISION_KERNEL_REQUIRED%60%2C%20so%20callers%20cannot%20distinguish%20missing-kernel%20refusals%20without%20parsing%20the%20message.%0A%0ARaise%20an%20exception%20or%20provide%20a%20structured%20code%20that%20%60error_code_of%60%20exposes%20as%20%60VISION_KERNEL_REQUIRED%60.%0A%0AAlso%20at%20%60src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fvision_scene%2Foperations.py%3A62-65%60%2C%20%60src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fvision_portrait%2Foperations.py%3A49-51%60.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZA",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "src/nexus_ai_agent/creative/packs/vision_portrait/operations.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Concurrent registration can fail**\n\nWhen two threads call either registrar on the same `CapabilityRegistry` at the same time, both callers can observe the operation as absent before either calls `register_operation`; the second registration then races with the first and can raise a duplicate-operation `ValueError`, so one caller fails despite registration being described as idempotent.\n\nMake check-and-register atomic, or synchronize registration on the shared registry.\n\nAlso at `src/nexus_ai_agent/creative/packs/vision_scene/operations.py:78-82`.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fvision_portrait%2Foperations.py%22%20line_range%3D%2264-68%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-b4d6d03a6d079532a90cf8e7a8ff8e371019d6f01f0e50afcaf57dcbe48cb6e2R64-68%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20for%20name%2C%20%28model%2C%20description%29%20in%20VISION_PORTRAIT_SPECS.items%28%29%3A%0A%2B%20%20%20%20%20%20%20%20operation_id%20%3D%20f%22%7BDOMAIN%7D.%7Bname%7D%22%0A%2B%20%20%20%20%20%20%20%20try%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20registry.get_spec%28operation_id%29%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20continue%0A%2B%20%20%20%20%20%20%20%20except%20Exception%3A%20%20%23%20noqa%3A%20BLE001%20-%20absent%20spec%20is%20the%20normal%20path%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20pass%0A%2B%20%20%20%20%20%20%20%20registry.register_operation%28%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20DOMAIN%2C%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20name%2C%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2AConcurrent%20registration%20can%20fail%2A%2A%0A%0AWhen%20two%20threads%20call%20either%20registrar%20on%20the%20same%20%60CapabilityRegistry%60%20at%20the%20same%20time%2C%20both%20callers%20can%20observe%20the%20operation%20as%20absent%20before%20either%20calls%20%60register_operation%60%3B%20the%20second%20registration%20then%20races%20with%20the%20first%20and%20can%20raise%20a%20duplicate-operation%20%60ValueError%60%2C%20so%20one%20caller%20fails%20despite%20registration%20being%20described%20as%20idempotent.%0A%0AMake%20check-and-register%20atomic%2C%20or%20synchronize%20registration%20on%20the%20shared%20registry.%0A%0AAlso%20at%20%60src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fvision_scene%2Foperations.py%3A78-82%60.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZI",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "src/nexus_ai_agent/creative/packs/vision_portrait/operations.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Unexpected lookup errors are swallowed**\n\nWhen a `get_spec` implementation or registry subclass raises an exception other than `UnknownOperationError`, the registrar treats every exception from `registry.get_spec` as \u201coperation absent\u201d and proceeds to register it. A registry failure unrelated to a missing operation is replaced by a registration error or hidden, so callers lose the original failure and its cause.\n\nCatch only `UnknownOperationError` for the expected absent-spec path and let other failures propagate.\n\nAlso at `src/nexus_ai_agent/creative/packs/vision_scene/operations.py:80`.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fvision_portrait%2Foperations.py%22%20line_range%3D%2266%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-b4d6d03a6d079532a90cf8e7a8ff8e371019d6f01f0e50afcaf57dcbe48cb6e2R66%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20%20%20%20%20try%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20registry.get_spec%28operation_id%29%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20continue%0A%2B%20%20%20%20%20%20%20%20except%20Exception%3A%20%20%23%20noqa%3A%20BLE001%20-%20absent%20spec%20is%20the%20normal%20path%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20pass%0A%2B%20%20%20%20%20%20%20%20registry.register_operation%28%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2AUnexpected%20lookup%20errors%20are%20swallowed%2A%2A%0A%0AWhen%20a%20%60get_spec%60%20implementation%20or%20registry%20subclass%20raises%20an%20exception%20other%20than%20%60UnknownOperationError%60%2C%20the%20registrar%20treats%20every%20exception%20from%20%60registry.get_spec%60%20as%20%E2%80%9Coperation%20absent%E2%80%9D%20and%20proceeds%20to%20register%20it.%20A%20registry%20failure%20unrelated%20to%20a%20missing%20operation%20is%20replaced%20by%20a%20registration%20error%20or%20hidden%2C%20so%20callers%20lose%20the%20original%20failure%20and%20its%20cause.%0A%0ACatch%20only%20%60UnknownOperationError%60%20for%20the%20expected%20absent-spec%20path%20and%20let%20other%20failures%20propagate.%0A%0AAlso%20at%20%60src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fvision_scene%2Foperations.py%3A80%60.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZM",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "scripts/foundation_census.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Failed writes destroy the existing census**\n\nWhen writing to an existing `--out` path fails or the process is interrupted, `Path.write_text` truncates the destination before writing, leaving an existing census empty or partial and unreadable.\n\nWrite the output to a temporary file and replace the destination only after the write succeeds.\n\nAlso at `scripts/foundation_census.py:750`.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22scripts%2Ffoundation_census.py%22%20line_range%3D%22749%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1f6bb42eecaa961e4d2f10f668aa86c18b89c133070b5b13eb835a245fa6c89bR749%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20%20%20%20%20output%20%3D%20payload_text%0A%2B%0A%2B%20%20%20%20if%20args.out%3A%0A%2B%20%20%20%20%20%20%20%20Path%28args.out%29.write_text%28output%2C%20encoding%3D%22utf-8%22%29%0A%2B%20%20%20%20%20%20%20%20print%28f%22wrote%20%7Bargs.out%7D%20sha256%3D%7B_sha256%28output%29%7D%22%29%0A%2B%20%20%20%20else%3A%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2AFailed%20writes%20destroy%20the%20existing%20census%2A%2A%0A%0AWhen%20writing%20to%20an%20existing%20%60--out%60%20path%20fails%20or%20the%20process%20is%20interrupted%2C%20%60Path.write_text%60%20truncates%20the%20destination%20before%20writing%2C%20leaving%20an%20existing%20census%20empty%20or%20partial%20and%20unreadable.%0A%0AWrite%20the%20output%20to%20a%20temporary%20file%20and%20replace%20the%20destination%20only%20after%20the%20write%20succeeds.%0A%0AAlso%20at%20%60scripts%2Ffoundation_census.py%3A750%60.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZP",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "scripts/foundation_census.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Unreachable routes marked reachable**\n\nWhen a route decorator occurs in a module that is not loaded by an entrypoint or on a router that is not mounted, `classify_routes` assigns `REGISTERED_AND_REACHABLE` based only on finding a route-shaped decorator in the AST. Routes in an unreachable module or an unmounted router therefore appear reachable in the census, overstating the reachable API inventory.\n\nDerive route reachability from the module graph and router composition, or use a status that does not claim reachability when those facts are not established.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22scripts%2Ffoundation_census.py%22%20line_range%3D%22470%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1f6bb42eecaa961e4d2f10f668aa86c18b89c133070b5b13eb835a245fa6c89bR470%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%7B%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22id%22%3A%20name%2C%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22category%22%3A%20%22module%22%2C%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22path%22%3A%20f%2C%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22status%22%3A%20status%2C%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22dynamic_ref_suspected%22%3A%20dyn%2C%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2AUnreachable%20routes%20marked%20reachable%2A%2A%0A%0AWhen%20a%20route%20decorator%20occurs%20in%20a%20module%20that%20is%20not%20loaded%20by%20an%20entrypoint%20or%20on%20a%20router%20that%20is%20not%20mounted%2C%20%60classify_routes%60%20assigns%20%60REGISTERED_AND_REACHABLE%60%20based%20only%20on%20finding%20a%20route-shaped%20decorator%20in%20the%20AST.%20Routes%20in%20an%20unreachable%20module%20or%20an%20unmounted%20router%20therefore%20appear%20reachable%20in%20the%20census%2C%20overstating%20the%20reachable%20API%20inventory.%0A%0ADerive%20route%20reachability%20from%20the%20module%20graph%20and%20router%20composition%2C%20or%20use%20a%20status%20that%20does%20not%20claim%20reachability%20when%20those%20facts%20are%20not%20established.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZY",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "scripts/foundation_census.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Dynamically registered routes go missing**\n\nWhen the repo registers an API endpoint with `add_api_route` rather than a route decorator, `classify_routes` examines only function decorators, so it omits routes registered through `add_api_route`, including the studio helpers, and the census route inventory is incomplete.\n\nExtend `classify_routes` to recognize `add_api_route` registrations as well as decorator-based routes.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22scripts%2Ffoundation_census.py%22%20line_range%3D%22452%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1f6bb42eecaa961e4d2f10f668aa86c18b89c133070b5b13eb835a245fa6c89bR452%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20%20%20%20%20for%20node%20in%20ast.walk%28tree%29%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20if%20not%20isinstance%28node%2C%20%28ast.FunctionDef%2C%20ast.AsyncFunctionDef%29%29%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20continue%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20for%20dec%20in%20node.decorator_list%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20if%20not%20isinstance%28dec%2C%20ast.Call%29%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20continue%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ADynamically%20registered%20routes%20go%20missing%2A%2A%0A%0AWhen%20the%20repo%20registers%20an%20API%20endpoint%20with%20%60add_api_route%60%20rather%20than%20a%20route%20decorator%2C%20%60classify_routes%60%20examines%20only%20function%20decorators%2C%20so%20it%20omits%20routes%20registered%20through%20%60add_api_route%60%2C%20including%20the%20studio%20helpers%2C%20and%20the%20census%20route%20inventory%20is%20incomplete.%0A%0AExtend%20%60classify_routes%60%20to%20recognize%20%60add_api_route%60%20registrations%20as%20well%20as%20decorator-based%20routes.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZf",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "scripts/foundation_census.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Non-table models counted as tables**\n\nWhen the source tree contains an SQLModel-derived schema class that is not a database table, `classify_tables` treats every class directly based on `SQLModel` or `SQLModelBase` as a table, even when it is a non-table schema model without `table=True`. Those models appear in the table inventory and inflate its count.\n\nRequire table-specific evidence, such as `table=True` or a declared `__tablename__`, before classifying a class as a table.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22scripts%2Ffoundation_census.py%22%20line_range%3D%22498-504%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1f6bb42eecaa961e4d2f10f668aa86c18b89c133070b5b13eb835a245fa6c89bR498-504%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20and%20any%28getattr%28t%2C%20%22id%22%2C%20%22%22%29%20%3D%3D%20%22__tablename__%22%20for%20t%20in%20stmt.targets%29%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20for%20stmt%20in%20node.body%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%29%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20is_sqlmodel%20%3D%20%22SQLModel%22%20in%20base_names%20or%20%22SQLModelBase%22%20in%20base_names%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20if%20is_sqlmodel%20or%20has_tablename%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20units.append%28%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%7B%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22id%22%3A%20node.name%2C%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22category%22%3A%20%22table%22%2C%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22status%22%3A%20%22REGISTERED_AND_REACHABLE%22%2C%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22path%22%3A%20f%2C%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%22line%22%3A%20node.lineno%2C%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ANon-table%20models%20counted%20as%20tables%2A%2A%0A%0AWhen%20the%20source%20tree%20contains%20an%20SQLModel-derived%20schema%20class%20that%20is%20not%20a%20database%20table%2C%20%60classify_tables%60%20treats%20every%20class%20directly%20based%20on%20%60SQLModel%60%20or%20%60SQLModelBase%60%20as%20a%20table%2C%20even%20when%20it%20is%20a%20non-table%20schema%20model%20without%20%60table%3DTrue%60.%20Those%20models%20appear%20in%20the%20table%20inventory%20and%20inflate%20its%20count.%0A%0ARequire%20table-specific%20evidence%2C%20such%20as%20%60table%3DTrue%60%20or%20a%20declared%20%60__tablename__%60%2C%20before%20classifying%20a%20class%20as%20a%20table.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZk",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "scripts/foundation_census.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Dynamic bot commands omitted**\n\nWhen the census runs against the current bot registration code, `classify_telegram_commands` only recognizes calls whose callee is literally named `CommandHandler` and whose command is a string literal. The bot also registers handlers through the `_CommandHandler` alias using names returned by `build_creative_handlers`, so those commands are absent from the census.\n\nInclude aliased handler constructors and statically resolvable names returned by `build_creative_handlers` in the command inventory.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22scripts%2Ffoundation_census.py%22%20line_range%3D%22422-424%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1f6bb42eecaa961e4d2f10f668aa86c18b89c133070b5b13eb835a245fa6c89bR422-424%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20if%20isinstance%28node%2C%20ast.Call%29%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20func%20%3D%20node.func%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20fname%20%3D%20getattr%28func%2C%20%22id%22%2C%20None%29%20or%20getattr%28func%2C%20%22attr%22%2C%20None%29%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20if%20fname%20%3D%3D%20%22CommandHandler%22%20and%20node.args%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20arg%20%3D%20node.args%5B0%5D%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20if%20isinstance%28arg%2C%20ast.Constant%29%20and%20isinstance%28arg.value%2C%20str%29%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20units.append%28%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%7B%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ADynamic%20bot%20commands%20omitted%2A%2A%0A%0AWhen%20the%20census%20runs%20against%20the%20current%20bot%20registration%20code%2C%20%60classify_telegram_commands%60%20only%20recognizes%20calls%20whose%20callee%20is%20literally%20named%20%60CommandHandler%60%20and%20whose%20command%20is%20a%20string%20literal.%20The%20bot%20also%20registers%20handlers%20through%20the%20%60_CommandHandler%60%20alias%20using%20names%20returned%20by%20%60build_creative_handlers%60%2C%20so%20those%20commands%20are%20absent%20from%20the%20census.%0A%0AInclude%20aliased%20handler%20constructors%20and%20statically%20resolvable%20names%20returned%20by%20%60build_creative_handlers%60%20in%20the%20command%20inventory.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZn",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "scripts/foundation_census.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Census mixes repository states**\n\nWhen a checkout or generated-file update changes the repository while `build_payload` is running, the category scans read tracked-file lists and file contents at different times; a concurrent checkout or regeneration can therefore make the ledger combine units and operation truth from different repository states, so its totals and classifications do not describe any single snapshot.\n\nPin the census to one Git tree and read all inputs from that snapshot, or detect concurrent changes and abort or retry the scan.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22scripts%2Ffoundation_census.py%22%20line_range%3D%22630-637%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1f6bb42eecaa961e4d2f10f668aa86c18b89c133070b5b13eb835a245fa6c89bR630-637%22%2F%3E%0A%3Ccode_context%3E%0A%2B%23%20---------------------------------------------------------------------------%20%23%0A%2Bdef%20build_payload%28%29%20-%3E%20dict%3A%0A%2B%20%20%20%20ops%2C%20ops_summary%20%3D%20classify_operations%28%29%0A%2B%20%20%20%20modules%2C%20mod_summary%20%3D%20classify_modules%28%29%0A%2B%20%20%20%20cmds%2C%20cmd_summary%20%3D%20classify_telegram_commands%28%29%0A%2B%20%20%20%20routes%2C%20route_summary%20%3D%20classify_routes%28%29%0A%2B%20%20%20%20tables%2C%20table_summary%20%3D%20classify_tables%28%29%0A%2B%20%20%20%20migrations%2C%20migration_summary%20%3D%20classify_migrations%28%29%0A%2B%20%20%20%20scripts%2C%20script_summary%20%3D%20classify_scripts%28%29%0A%2B%20%20%20%20jobs%2C%20job_summary%20%3D%20classify_ci_jobs%28%29%0A%2B%20%20%20%20docs%2C%20doc_summary%20%3D%20classify_docs%28%29%0A%2B%0A%2B%20%20%20%20categories%20%3D%20%7B%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ACensus%20mixes%20repository%20states%2A%2A%0A%0AWhen%20a%20checkout%20or%20generated-file%20update%20changes%20the%20repository%20while%20%60build_payload%60%20is%20running%2C%20the%20category%20scans%20read%20tracked-file%20lists%20and%20file%20contents%20at%20different%20times%3B%20a%20concurrent%20checkout%20or%20regeneration%20can%20therefore%20make%20the%20ledger%20combine%20units%20and%20operation%20truth%20from%20different%20repository%20states%2C%20so%20its%20totals%20and%20classifications%20do%20not%20describe%20any%20single%20snapshot.%0A%0APin%20the%20census%20to%20one%20Git%20tree%20and%20read%20all%20inputs%20from%20that%20snapshot%2C%20or%20detect%20concurrent%20changes%20and%20abort%20or%20retry%20the%20scan.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZr",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "scripts/foundation_census.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Package initializer reported unreachable**\n\nWhen an entrypoint imports a submodule without any reachable source module explicitly importing `nexus_ai_agent`, the traversal omits the top-level package from an entrypoint\u2019s ancestors, so `nexus_ai_agent/__init__.py` is not counted as reachable unless another source file explicitly imports the package. The census can therefore report a package initializer as orphaned even though Python executes it when importing an entrypoint.\n\nInclude the top-level package among the entrypoint ancestors when building the reachability graph.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22scripts%2Ffoundation_census.py%22%20line_range%3D%22221%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1f6bb42eecaa961e4d2f10f668aa86c18b89c133070b5b13eb835a245fa6c89bR221%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20%20%20%20%20%23%20A%20package%20is%20reachable%20when%20one%20of%20its%20sub-modules%20is%20%28the%20no_orphan%0A%2B%20%20%20%20%20%20%20%20%23%20rule%29%3A%20enqueue%20the%20ancestor%20packages%20so%20their%20__init__%20imports%20are%20seen.%0A%2B%20%20%20%20%20%20%20%20parts%20%3D%20cur.split%28%22.%22%29%0A%2B%20%20%20%20%20%20%20%20for%20end%20in%20range%282%2C%20len%28parts%29%29%3A%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20ancestor%20%3D%20%22.%22.join%28parts%5B%3Aend%5D%29%0A%2B%20%20%20%20%20%20%20%20%20%20%20%20if%20ancestor%20in%20known%20and%20ancestor%20not%20in%20reachable%3A%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2APackage%20initializer%20reported%20unreachable%2A%2A%0A%0AWhen%20an%20entrypoint%20imports%20a%20submodule%20without%20any%20reachable%20source%20module%20explicitly%20importing%20%60nexus_ai_agent%60%2C%20the%20traversal%20omits%20the%20top-level%20package%20from%20an%20entrypoint%E2%80%99s%20ancestors%2C%20so%20%60nexus_ai_agent%2F__init__.py%60%20is%20not%20counted%20as%20reachable%20unless%20another%20source%20file%20explicitly%20imports%20the%20package.%20The%20census%20can%20therefore%20report%20a%20package%20initializer%20as%20orphaned%20even%20though%20Python%20executes%20it%20when%20importing%20an%20entrypoint.%0A%0AInclude%20the%20top-level%20package%20among%20the%20entrypoint%20ancestors%20when%20building%20the%20reachability%20graph.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZw",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "scripts/foundation_census.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Test modules are absent from census**\n\nWhen the claim that the census inventories every executable repository unit is relied on, `build_payload` counts only the nine listed categories; it uses test imports to classify source modules but never emits test files as units. The claimed census of every executable unit therefore excludes the repository\u2019s executable test modules, so its totals are not a complete executable-unit inventory.\n\nAdd test files as an inventoried category with statuses, or narrow the census claim to the categories it actually records.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22scripts%2Ffoundation_census.py%22%20line_range%3D%22640-649%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1f6bb42eecaa961e4d2f10f668aa86c18b89c133070b5b13eb835a245fa6c89bR640-649%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20docs%2C%20doc_summary%20%3D%20classify_docs%28%29%0A%2B%0A%2B%20%20%20%20categories%20%3D%20%7B%0A%2B%20%20%20%20%20%20%20%20%22operations%22%3A%20%7B%22summary%22%3A%20ops_summary%2C%20%22units%22%3A%20ops%7D%2C%0A%2B%20%20%20%20%20%20%20%20%22modules%22%3A%20%7B%22summary%22%3A%20mod_summary%2C%20%22units%22%3A%20modules%7D%2C%0A%2B%20%20%20%20%20%20%20%20%22telegram_commands%22%3A%20%7B%22summary%22%3A%20cmd_summary%2C%20%22units%22%3A%20cmds%7D%2C%0A%2B%20%20%20%20%20%20%20%20%22api_routes%22%3A%20%7B%22summary%22%3A%20route_summary%2C%20%22units%22%3A%20routes%7D%2C%0A%2B%20%20%20%20%20%20%20%20%22tables%22%3A%20%7B%22summary%22%3A%20table_summary%2C%20%22units%22%3A%20tables%7D%2C%0A%2B%20%20%20%20%20%20%20%20%22migrations%22%3A%20%7B%22summary%22%3A%20migration_summary%2C%20%22units%22%3A%20migrations%7D%2C%0A%2B%20%20%20%20%20%20%20%20%22scripts%22%3A%20%7B%22summary%22%3A%20script_summary%2C%20%22units%22%3A%20scripts%7D%2C%0A%2B%20%20%20%20%20%20%20%20%22ci_jobs%22%3A%20%7B%22summary%22%3A%20job_summary%2C%20%22units%22%3A%20jobs%7D%2C%0A%2B%20%20%20%20%20%20%20%20%22docs%22%3A%20%7B%22summary%22%3A%20doc_summary%2C%20%22units%22%3A%20docs%7D%2C%0A%2B%20%20%20%20%7D%0A%2B%0A%2B%20%20%20%20by_status%3A%20dict%5Bstr%2C%20int%5D%20%3D%20%7Bs%3A%200%20for%20s%20in%20STATUSES%7D%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ATest%20modules%20are%20absent%20from%20census%2A%2A%0A%0AWhen%20the%20claim%20that%20the%20census%20inventories%20every%20executable%20repository%20unit%20is%20relied%20on%2C%20%60build_payload%60%20counts%20only%20the%20nine%20listed%20categories%3B%20it%20uses%20test%20imports%20to%20classify%20source%20modules%20but%20never%20emits%20test%20files%20as%20units.%20The%20claimed%20census%20of%20every%20executable%20unit%20therefore%20excludes%20the%20repository%E2%80%99s%20executable%20test%20modules%2C%20so%20its%20totals%20are%20not%20a%20complete%20executable-unit%20inventory.%0A%0AAdd%20test%20files%20as%20an%20inventoried%20category%20with%20statuses%2C%20or%20narrow%20the%20census%20claim%20to%20the%20categories%20it%20actually%20records.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZz",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "scripts/foundation_census.py",
+     "body": "**\u26aa Low \u00b7 Default census output contradicts help**\n\nWhen the census CLI is run with `--out` and neither format flag, `main` selects JSON whenever `--json` is absent unless `--markdown` is explicitly set. The `--out` help promises Markdown when `--json` is not supplied, so a caller following that help gets JSON instead.\n\nMake the default format Markdown as documented, or change the help text to describe the JSON default.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22scripts%2Ffoundation_census.py%22%20line_range%3D%22744-747%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1f6bb42eecaa961e4d2f10f668aa86c18b89c133070b5b13eb835a245fa6c89bR744-747%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20payload_text%20%3D%20json.dumps%28payload%2C%20indent%3D2%2C%20ensure_ascii%3DFalse%2C%20sort_keys%3DTrue%29%20%2B%20%22%5Cn%22%0A%2B%0A%2B%20%20%20%20if%20args.markdown%20and%20not%20args.json%3A%0A%2B%20%20%20%20%20%20%20%20output%20%3D%20render_markdown%28payload%29%0A%2B%20%20%20%20else%3A%0A%2B%20%20%20%20%20%20%20%20output%20%3D%20payload_text%0A%2B%0A%2B%20%20%20%20if%20args.out%3A%0A%2B%20%20%20%20%20%20%20%20Path%28args.out%29.write_text%28output%2C%20encoding%3D%22utf-8%22%29%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ADefault%20census%20output%20contradicts%20help%2A%2A%0A%0AWhen%20the%20census%20CLI%20is%20run%20with%20%60--out%60%20and%20neither%20format%20flag%2C%20%60main%60%20selects%20JSON%20whenever%20%60--json%60%20is%20absent%20unless%20%60--markdown%60%20is%20explicitly%20set.%20The%20%60--out%60%20help%20promises%20Markdown%20when%20%60--json%60%20is%20not%20supplied%2C%20so%20a%20caller%20following%20that%20help%20gets%20JSON%20instead.%0A%0AMake%20the%20default%20format%20Markdown%20as%20documented%2C%20or%20change%20the%20help%20text%20to%20describe%20the%20JSON%20default.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZ4",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "tests/unit/test_foundation_census.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Dynamic imports evade dependency test**\n\nWhen the census imports project code through `importlib` or another indirect mechanism, the substring checks in `test_script_imports_no_project_code` do not catch an indirect import such as `importlib.import_module(\"nexus_ai_agent\")`, so the test passes while the census imports project code.\n\nCheck imports with AST analysis that covers dynamic import calls, or run the script while tracing imports and assert that no project modules are loaded.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22tests%2Funit%2Ftest_foundation_census.py%22%20line_range%3D%22115-116%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-ca91dee3127e3fbd3edcc5312247833e591350f1f01121a6c49069dd8eca1fffR115-116%22%2F%3E%0A%3Ccode_context%3E%0A%2Bdef%20test_script_imports_no_project_code%28%29%20-%3E%20None%3A%0A%2B%20%20%20%20%22%22%22The%20census%20must%20stay%20dependency-free%3A%20it%20may%20not%20import%20the%20project.%22%22%22%0A%2B%20%20%20%20source%20%3D%20SCRIPT.read_text%28encoding%3D%22utf-8%22%29%0A%2B%20%20%20%20assert%20%22import%20nexus_ai_agent%22%20not%20in%20source%0A%2B%20%20%20%20assert%20%22from%20nexus_ai_agent%22%20not%20in%20source%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ADynamic%20imports%20evade%20dependency%20test%2A%2A%0A%0AWhen%20the%20census%20imports%20project%20code%20through%20%60importlib%60%20or%20another%20indirect%20mechanism%2C%20the%20substring%20checks%20in%20%60test_script_imports_no_project_code%60%20do%20not%20catch%20an%20indirect%20import%20such%20as%20%60importlib.import_module%28%22nexus_ai_agent%22%29%60%2C%20so%20the%20test%20passes%20while%20the%20census%20imports%20project%20code.%0A%0ACheck%20imports%20with%20AST%20analysis%20that%20covers%20dynamic%20import%20calls%2C%20or%20run%20the%20script%20while%20tracing%20imports%20and%20assert%20that%20no%20project%20modules%20are%20loaded.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZ5",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "tests/unit/test_vision_portrait_pack.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Manifest omissions go undetected**\n\nWhen a vision-pack manifest drops one of its registered operations, the subset assertion only proves that advertised capabilities exist in the registry. If a manifest omits a capability the pack registers, it still passes, leaving that operation unadvertised by the pack.\n\nAssert that the manifest capabilities equal the operations provided by that pack, rather than merely being a subset of the full registry.\n\nAlso at `tests/unit/test_vision_scene_pack.py:38`.\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22tests%2Funit%2Ftest_vision_portrait_pack.py%22%20line_range%3D%2237%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-08ee6f2ef376f2d8c9618798e8d7e973ca3dacc3c671e9e154a4fc16b9724e99R37%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%20%20manifest%20%3D%20load_manifest%28PACKS_DIR%20%2F%20%22vision_portrait%22%20%2F%20%22pack.manifest.json%22%29%0A%2B%20%20%20%20assert%20manifest.package_id%20%3D%3D%20PACKAGE_ID%0A%2B%20%20%20%20registry%20%3D%20build_vision_portrait_registry%28%29%0A%2B%20%20%20%20assert%20set%28manifest.capabilities%29%20%3C%3D%20set%28registry.list_operations%28%29%29%0A%2B%0A%2B%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2AManifest%20omissions%20go%20undetected%2A%2A%0A%0AWhen%20a%20vision-pack%20manifest%20drops%20one%20of%20its%20registered%20operations%2C%20the%20subset%20assertion%20only%20proves%20that%20advertised%20capabilities%20exist%20in%20the%20registry.%20If%20a%20manifest%20omits%20a%20capability%20the%20pack%20registers%2C%20it%20still%20passes%2C%20leaving%20that%20operation%20unadvertised%20by%20the%20pack.%0A%0AAssert%20that%20the%20manifest%20capabilities%20equal%20the%20operations%20provided%20by%20that%20pack%2C%20rather%20than%20merely%20being%20a%20subset%20of%20the%20full%20registry.%0A%0AAlso%20at%20%60tests%2Funit%2Ftest_vision_scene_pack.py%3A38%60.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcZ8",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "src/nexus_ai_agent/creative/packs/runtime.py",
+     "body": "**\ud83d\udfe1 Medium \u00b7 Creative Studio inventory is stale**\n\nWhen the new vision packs are composed into the runtime, these compositions add two builtin packs and four runtime operations, but the living architecture document still gives the old inventory of 9 packs and 94 runtime operations. Readers following it get obsolete counts and pack information.\n\nUpdate `docs/architecture/CREATIVE_STUDIO.md` to reflect the new pack inventory and runtime counts.\n\nAlso at `src/nexus_ai_agent/creative/packs/runtime.py:250-254`.\n\nFrom [`AGENTS.md` L135\\-136](https://github.com/bot523h/nexus-ai-agent/blob/c2bf7c32874d9c6625c9fffea1d0a4861af25e6a/AGENTS.md?plain=1#L135-L136):\n```markdown\n- `docs/architecture/*` are **living views** \u2014 update them in the same PR as the code that invalidated\n  them; `docs/audits/` and `docs/history/` are dated records, never sources of truth.\n```\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fruntime.py%22%20line_range%3D%22244-248%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-64a72b333e6f4a9492c8720d75019aa9e4fe3b6707be66ef15d479703d31dbdeR244-248%22%2F%3E%0A%3Ccode_context%3E%0A%20%20%20%20%20%20%20%20%20%22measured%20silence%2C%20scene%20cuts%20and%20loudness%20evidence%20to%20timeline%20edits%20%28harvested%20%23247%29%22%2C%0A%20%20%20%20%20%29%2C%0A%2B%20%20%20%20PackComposition%28%0A%2B%20%20%20%20%20%20%20%20%22vision_portrait%22%2C%0A%2B%20%20%20%20%20%20%20%20%22nexus.vision.portrait%22%2C%0A%2B%20%20%20%20%20%20%20%20_register_vision_portrait%2C%0A%2B%20%20%20%20%20%20%20%20%22catalogue%20vision-portrait%20capability%3A%20mask-selective%20background%20blur%20%28T19%2C%20NEXT%20wave%29%22%2C%0A%2B%20%20%20%20%29%2C%0A%2B%20%20%20%20PackComposition%28%0A%2B%20%20%20%20%20%20%20%20%22vision_scene%22%2C%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ACreative%20Studio%20inventory%20is%20stale%2A%2A%0A%0AWhen%20the%20new%20vision%20packs%20are%20composed%20into%20the%20runtime%2C%20these%20compositions%20add%20two%20builtin%20packs%20and%20four%20runtime%20operations%2C%20but%20the%20living%20architecture%20document%20still%20gives%20the%20old%20inventory%20of%209%20packs%20and%2094%20runtime%20operations.%20Readers%20following%20it%20get%20obsolete%20counts%20and%20pack%20information.%0A%0AUpdate%20%60docs%2Farchitecture%2FCREATIVE_STUDIO.md%60%20to%20reflect%20the%20new%20pack%20inventory%20and%20runtime%20counts.%0A%0AAlso%20at%20%60src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fruntime.py%3A250-254%60.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcaC",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "FOUNDATION_CENSUS_2026-12-05.md",
+     "body": "**\u26aa Low \u00b7 Census report is missing from index**\n\nWhen the new mission report is added, the new Markdown mission report is not listed in `docs/README.md`, so it is absent from the required documentation index and readers cannot discover it there.\n\nAdd the report to `docs/README.md` with a resolving relative link.\n\nFrom [`AGENTS.md` L137\\-138](https://github.com/bot523h/nexus-ai-agent/blob/c2bf7c32874d9c6625c9fffea1d0a4861af25e6a/AGENTS.md?plain=1#L137-L138):\n```markdown\nEvery document must be indexed in `docs/README.md`\n```\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22FOUNDATION_CENSUS_2026-12-05.md%22%20line_range%3D%221%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-3b81db53d2b588a5dea27f3d135ed9b164c5a858bbc7f730330a54edf39c7a38R1%22%2F%3E%0A%3Ccode_context%3E%0A%2B%23%20Foundation%20Census%20%2B%20NEXT-wave%20L1%20%E2%80%94%20Mission%20Report%20%282026-12-05%29%0A%2B%0A%2B%3E%20Two-phase%2C%20evidence-first%20mission%20on%20%60bot523h%2Fnexus-ai-agent%60.%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2ACensus%20report%20is%20missing%20from%20index%2A%2A%0A%0AWhen%20the%20new%20mission%20report%20is%20added%2C%20the%20new%20Markdown%20mission%20report%20is%20not%20listed%20in%20%60docs%2FREADME.md%60%2C%20so%20it%20is%20absent%20from%20the%20required%20documentation%20index%20and%20readers%20cannot%20discover%20it%20there.%0A%0AAdd%20the%20report%20to%20%60docs%2FREADME.md%60%20with%20a%20resolving%20relative%20link.%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcaJ",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "src/nexus_ai_agent/creative/packs/vision_portrait/pack.manifest.json",
+     "body": "**issue (review_instructions):** This placeholder signature cannot authenticate this pack, but the manifest presents it as an Ed25519-signed pack.\n\nIf this manifest is consumed by pack trust or installation flows, verification should reject it (or the pack cannot be installed), while any permissive handling risks allowing an unauthenticated capability. Use a valid signature over the canonical manifest from the trusted publisher, or mark the manifest explicitly non-installable until signed.\n\n<details>\n<summary>Review instructions:</summary>\n\n**Path patterns:** `**`\n\n**Instructions:**\nPrioritize correctness, security, and production reliability; review unsafe trust configuration and concrete security failures.\n\n[Edit this rule](https://app.sourcery.ai/dashboard/review-settings?connection=github&owner=bot523h&from_surface=github_bot&intent=review_rules&placement=comment&activeTab=review-rules&rule=9ec37b15-83f9-4568-9b55-cac4e04bd3fe)\n\n</details>\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fvision_portrait%2Fpack.manifest.json%22%20line_range%3D%2255%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-1a4884aca13c2c13c0c01358994b6e853afb8ff07b647f69b27f20088767574bR55%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%7D%2C%0A%2B%20%20%22security%22%3A%20%7B%0A%2B%20%20%20%20%22signature_algorithm%22%3A%20%22ed25519%22%2C%0A%2B%20%20%20%20%22signature%22%3A%20%22base64%3Aplaceholder-vision-portrait-signature%22%2C%0A%2B%20%20%20%20%22trusted_publisher%22%3A%20%22nagar-core%22%2C%0A%2B%20%20%20%20%22allow_arbitrary_native_code%22%3A%20false%2C%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2Aissue%20%28review_instructions%29%3A%2A%2A%20This%20placeholder%20signature%20cannot%20authenticate%20this%20pack%2C%20but%20the%20manifest%20presents%20it%20as%20an%20Ed25519-signed%20pack.%0A%0AIf%20this%20manifest%20is%20consumed%20by%20pack%20trust%20or%20installation%20flows%2C%20verification%20should%20reject%20it%20%28or%20the%20pack%20cannot%20be%20installed%29%2C%20while%20any%20permissive%20handling%20risks%20allowing%20an%20unauthenticated%20capability.%20Use%20a%20valid%20signature%20over%20the%20canonical%20manifest%20from%20the%20trusted%20publisher%2C%20or%20mark%20the%20manifest%20explicitly%20non-installable%20until%20signed.%0A%0A%3Cdetails%3E%0A%3Csummary%3EReview%20instructions%3A%3C%2Fsummary%3E%0A%0A%2A%2APath%20patterns%3A%2A%2A%20%60%2A%2A%60%0A%0A%2A%2AInstructions%3A%2A%2A%0APrioritize%20correctness%2C%20security%2C%20and%20production%20reliability%3B%20review%20unsafe%20trust%20configuration%20and%20concrete%20security%20failures.%0A%0A%5BEdit%20this%20rule%5D%28https%3A%2F%2Fapp.sourcery.ai%2Fdashboard%2Freview-settings%3Fconnection%3Dgithub%26owner%3Dbot523h%26from_surface%3Dgithub_bot%26intent%3Dreview_rules%26placement%3Dcomment%26activeTab%3Dreview-rules%26rule%3D9ec37b15-83f9-4568-9b55-cac4e04bd3fe%29%0A%0A%3C%2Fdetails%3E%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "PRRT_kwDOSnvGCM7AMcaM",
+  "isResolved": false,
+  "comments": {
+   "nodes": [
+    {
+     "author": {
+      "login": "sourcery-ai"
+     },
+     "path": "src/nexus_ai_agent/creative/packs/vision_scene/pack.manifest.json",
+     "body": "**issue (review_instructions):** This placeholder signature cannot authenticate this pack, but the manifest presents it as an Ed25519-signed pack.\n\nIf this manifest is consumed by pack trust or installation flows, verification should reject it (or the pack cannot be installed), while any permissive handling risks allowing an unauthenticated capability. Use a valid signature over the canonical manifest from the trusted publisher, or mark the manifest explicitly non-installable until signed.\n\n<details>\n<summary>Review instructions:</summary>\n\n**Path patterns:** `**`\n\n**Instructions:**\nPrioritize correctness, security, and production reliability; review unsafe trust configuration and concrete security failures.\n\n[Edit this rule](https://app.sourcery.ai/dashboard/review-settings?connection=github&owner=bot523h&from_surface=github_bot&intent=review_rules&placement=comment&activeTab=review-rules&rule=9ec37b15-83f9-4568-9b55-cac4e04bd3fe)\n\n</details>\n\n[Fix in Cursor](https://cursor.com/link/prompt?text=Please%20address%20the%20following%20code%20review%20comment%3A%0A%0A%3Clocation%20path%3D%22src%2Fnexus_ai_agent%2Fcreative%2Fpacks%2Fvision_scene%2Fpack.manifest.json%22%20line_range%3D%2257%22%20link%3D%22https%3A%2F%2Fgithub.com%2Fbot523h%2Fnexus-ai-agent%2Fpull%2F390%2Ffiles%23diff-878eb760026576d80f816de40566cdefa25da573db47444130934b7798f4c719R57%22%2F%3E%0A%3Ccode_context%3E%0A%2B%20%20%7D%2C%0A%2B%20%20%22security%22%3A%20%7B%0A%2B%20%20%20%20%22signature_algorithm%22%3A%20%22ed25519%22%2C%0A%2B%20%20%20%20%22signature%22%3A%20%22base64%3Aplaceholder-vision-scene-signature%22%2C%0A%2B%20%20%20%20%22trusted_publisher%22%3A%20%22nagar-core%22%2C%0A%2B%20%20%20%20%22allow_arbitrary_native_code%22%3A%20false%2C%0A%3C%2Fcode_context%3E%0A%3Cissue_to_address%3E%0A%2A%2Aissue%20%28review_instructions%29%3A%2A%2A%20This%20placeholder%20signature%20cannot%20authenticate%20this%20pack%2C%20but%20the%20manifest%20presents%20it%20as%20an%20Ed25519-signed%20pack.%0A%0AIf%20this%20manifest%20is%20consumed%20by%20pack%20trust%20or%20installation%20flows%2C%20verification%20should%20reject%20it%20%28or%20the%20pack%20cannot%20be%20installed%29%2C%20while%20any%20permissive%20handling%20risks%20allowing%20an%20unauthenticated%20capability.%20Use%20a%20valid%20signature%20over%20the%20canonical%20manifest%20from%20the%20trusted%20publisher%2C%20or%20mark%20the%20manifest%20explicitly%20non-installable%20until%20signed.%0A%0A%3Cdetails%3E%0A%3Csummary%3EReview%20instructions%3A%3C%2Fsummary%3E%0A%0A%2A%2APath%20patterns%3A%2A%2A%20%60%2A%2A%60%0A%0A%2A%2AInstructions%3A%2A%2A%0APrioritize%20correctness%2C%20security%2C%20and%20production%20reliability%3B%20review%20unsafe%20trust%20configuration%20and%20concrete%20security%20failures.%0A%0A%5BEdit%20this%20rule%5D%28https%3A%2F%2Fapp.sourcery.ai%2Fdashboard%2Freview-settings%3Fconnection%3Dgithub%26owner%3Dbot523h%26from_surface%3Dgithub_bot%26intent%3Dreview_rules%26placement%3Dcomment%26activeTab%3Dreview-rules%26rule%3D9ec37b15-83f9-4568-9b55-cac4e04bd3fe%29%0A%0A%3C%2Fdetails%3E%0A%3C%2Fissue_to_address%3E)"
+    }
+   ]
+  }
+ }
+]

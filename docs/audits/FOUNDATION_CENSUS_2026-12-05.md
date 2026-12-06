@@ -46,25 +46,26 @@ dynamic imports. Deterministic (sha256 `1dcae9b3…` on the committed tree). **T
 
 **Ledger** `FOUNDATION_CENSUS.json` — one row per unit, one status per row.
 
-### 2.1 Inventory (Σ = 1374 units)
+### 2.1 Inventory (Σ = 2244 units)
 
 | category | units |
 |---|---|
 | modules (`src/nexus_ai_agent/**/*.py`) | 749 |
 | operations (catalogue ∪ runtime) | 114 |
-| telegram_commands (real `CommandHandler`) | 112 |
-| api_routes (route decorators) | 71 |
+| telegram_commands (literal + `build_creative_handlers` keys) | 115 |
+| api_routes (decorators + `add_api_route`, reachability-gated) | 89 |
 | scripts (`scripts/**/*.py`) | 80 |
-| tables (SQLModel) | 43 |
+| tables (`table=True` / `__tablename__`) | 43 |
 | ci_jobs (`.github/workflows`) | 27 |
 | docs (`docs/**/*.md`) | 165 |
 | migrations (Alembic) | 13 |
+| tests (`tests/**/*.py`, collected by pytest) | 849 |
 
-### 2.2 Status distribution (Σ = 1374, no unit without a status)
+### 2.2 Status distribution (Σ = 2244, no unit without a status)
 
 | status | count |
 |---|---|
-| REGISTERED_AND_REACHABLE | 1129 |
+| REGISTERED_AND_REACHABLE | 1999 |
 | REGISTERED_NOT_REACHABLE | 102 |
 | TEST_ONLY | 83 |
 | ORPHAN_UNKNOWN | 44 |
@@ -260,3 +261,30 @@ token (R8)**. Left to the owner (see §8).
    workflow change must be handed to the owner as exact text.
 4. **Model lane** — the 15 model-blocked catalogue ops need a local model lane
    (fetch/hash/license/cache) before their contracts can honestly start.
+
+## 9. Review triage — 19 Sourcery findings on PR #390 (round 2)
+
+Each finding is triaged as **FIX** (code + regression test), **DEFER** (out of scope,
+documented), or **REJECT** (with proof). Reproduced evidence lives per thread.
+
+| # | severity | finding | verdict | evidence |
+|---|---|---|---|---|
+| 1 | High | vision operations have no app entrypoint | **DEFER** | Operations are **L1-only / no surface** by design: this mission forbids adding a user surface (L2) and forbids L2 without a real kernel. Documented in the PR body + thread reply. |
+| 2 | Med | missing-kernel refusal not a structured code | **FIX** | `VisionKernelRequiredError` mapped to `VISION_KERNEL_REQUIRED` in `ERROR_CONTRACT`; `error_code_of` returns it. Tests: `test_missing_kernel_has_a_structured_error_code`. |
+| 3 | Med | concurrent registration can fail | **FIX** | module `_REGISTER_LOCK` makes check+register atomic; `test_concurrent_registration_is_atomic_and_idempotent` (8 threads). |
+| 4 | Med | unexpected lookup errors swallowed | **FIX** | registrar catches only `UnknownOperationError`; other errors propagate. |
+| 5 | Med | failed census writes destroy the file | **FIX** | `_atomic_write` (temp + `fsync` + `os.replace`); `test_atomic_write_leaves_no_temp_files_and_replaces`. |
+| 6 | Med | unreachable routes marked reachable | **FIX** | route reachability gated on module-reachability **and** `include_router` mount; explicit `reachability_basis`; `test_routes_never_overclaim_reachability`. |
+| 7 | Med | `add_api_route` routes omitted | **FIX** | `classify_routes` detects `add_api_route`; `test_routes_include_add_api_route_registrations`. |
+| 8 | Med | non-table SQLModel models counted | **FIX** | require `table=True` (or `__tablename__`). |
+| 9 | Med | dynamic bot commands omitted | **FIX** | `_CommandHandler` alias + literal keys of `build_creative_handlers`; `test_telegram_commands_include_dynamic_builders`; unresolved runtime names counted. |
+| 10 | Med | census mixes repository states | **FIX** | payload pins `commit` + `tree` + `working_tree_dirty` + `concurrent_change_detected`; `test_snapshot_is_pinned_to_a_git_state`. |
+| 11 | Med | package initializer reported unreachable | **FIX** | ancestor walk includes the top-level package (end=1). |
+| 12 | Med | test modules absent from census | **FIX** | new `tests` category (849 units, `run_by=pytest`); `test_tests_are_an_inventoried_category`. |
+| 13 | Low | default `--out` format contradicts help | **FIX** | `--out` without `--json` is Markdown; `test_cli_default_out_is_markdown_as_documented`. |
+| 14 | Med | dynamic imports evade the no-project-import test | **FIX** | AST check covers `importlib.import_module`/`__import__`. |
+| 15 | Med | manifest omissions go undetected | **FIX** | manifest capabilities asserted **equal** to the pack's operations (not a subset), both packs. |
+| 16 | Med | Creative Studio inventory stale | **FIX** | `docs/architecture/CREATIVE_STUDIO.md`: 11 packs / 87 pack ops / 98 runtime ops. |
+| 17 | Low | census report missing from the docs index | **FIX** | report moved to `docs/audits/` and indexed in `docs/README.md`. |
+| 18 | Med | placeholder signature presented as Ed25519-signed | **FIX** | manifest signature set to the recognised unsigned sentinel `base64:placeholder-signed-manifest`; `test_manifest_is_an_explicit_unsigned_placeholder` (builtin packs are not external-installable). |
+| 19 | Med | (same, scene manifest) | **FIX** | as #18. |

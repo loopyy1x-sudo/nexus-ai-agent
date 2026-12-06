@@ -52,7 +52,7 @@
   },
   "security": {
     "signature_algorithm": "ed25519",
-    "signature": "base64:placeholder-vision-portrait-signature",
+    "signature": "base64:placeholder-signed-manifest",
     "trusted_publisher": "nagar-core",
     "allow_arbitrary_native_code": false,
     "allow_arbitrary_wasm_imports": false

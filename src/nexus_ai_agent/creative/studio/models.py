@@ -58,6 +58,17 @@ class UnknownOperationError(CommandValidationError):
     """The operation id is not present in the CapabilityRegistry."""
 
 
+class VisionKernelRequiredError(CommandValidationError):
+    """The operation needs a native vision kernel that was not composed.
+
+    Raised by the vision packs' fail-closed delegates.  It subclasses
+    :class:`CommandValidationError` so existing dispatch handling is unchanged,
+    and is mapped to the stable contract code ``VISION_KERNEL_REQUIRED`` by
+    :func:`~nexus_ai_agent.creative.studio.discovery.error_code_of` so callers
+    never parse the message text.
+    """
+
+
 class PermissionDeniedError(NagarError):
     """The actor, operation permissions or A/B/C/D gate rejected the command."""
 

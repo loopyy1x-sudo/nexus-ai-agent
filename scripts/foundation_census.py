@@ -43,9 +43,11 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import warnings
 from collections import deque
 from pathlib import Path
@@ -218,7 +220,9 @@ def classify_modules() -> tuple[list[dict], dict]:
         # A package is reachable when one of its sub-modules is (the no_orphan
         # rule): enqueue the ancestor packages so their __init__ imports are seen.
         parts = cur.split(".")
-        for end in range(2, len(parts)):
+        # Include the top-level package (end=1) so ``nexus_ai_agent/__init__.py``
+        # is reachable whenever any sub-module is (Python executes it on import).
+        for end in range(1, len(parts)):
             ancestor = ".".join(parts[:end])
             if ancestor in known and ancestor not in reachable:
                 queue.append(ancestor)
@@ -408,8 +412,26 @@ def classify_operations() -> tuple[list[dict], dict]:
 # --------------------------------------------------------------------------- #
 # telegram commands (AST: CommandHandler("name", ...))
 # --------------------------------------------------------------------------- #
+def _literal_str_keys_of_returns(func: ast.FunctionDef) -> set[str]:
+    keys: set[str] = set()
+    for node in ast.walk(func):
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict):
+            for key in node.value.keys:
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    keys.add(key.value)
+    return keys
+
+
 def classify_telegram_commands() -> tuple[list[dict], dict]:
-    units: list[dict] = []
+    """Bot command registrations (literal ``CommandHandler`` + dynamic builders).
+
+    Recognises ``CommandHandler``/``_CommandHandler`` (the alias used by
+    ``bot/app.py``) with a string-literal command, and statically resolves the
+    command keys of ``build_creative_handlers``'s returned dict. Invocations
+    whose command name is only known at runtime are counted, not silently lost.
+    """
+    found: dict[str, dict] = {}
+    unresolved = 0
     for f in git_ls_files("src/nexus_ai_agent/bot/**/*.py", "src/nexus_ai_agent/bot/*.py"):
         tree = _parse(REPO_ROOT / f)
         if tree is None:
@@ -418,27 +440,51 @@ def classify_telegram_commands() -> tuple[list[dict], dict]:
             if isinstance(node, ast.Call):
                 func = node.func
                 fname = getattr(func, "id", None) or getattr(func, "attr", None)
-                if fname == "CommandHandler" and node.args:
+                if fname in ("CommandHandler", "_CommandHandler") and node.args:
                     arg = node.args[0]
                     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                        units.append(
+                        found.setdefault(
+                            arg.value,
                             {
                                 "id": arg.value,
                                 "category": "telegram_command",
                                 "status": "REGISTERED_AND_REACHABLE",
                                 "path": f,
                                 "line": node.lineno,
-                            }
+                                "via": "literal",
+                            },
                         )
-    units.sort(key=lambda u: (u["id"], u["path"], u["line"]))
-    return units, {"count": len(units)}
+                    else:
+                        unresolved += 1
+        # A command builder returns ``{name: handler}``; its literal keys ARE
+        # the public commands even though the registration call uses a loop var.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name in (
+                "build_creative_handlers",
+                "build_command_handlers",
+            ):
+                for name in _literal_str_keys_of_returns(node):
+                    found.setdefault(
+                        name,
+                        {
+                            "id": name,
+                            "category": "telegram_command",
+                            "status": "REGISTERED_AND_REACHABLE",
+                            "path": f,
+                            "line": node.lineno,
+                            "via": node.name,
+                        },
+                    )
+    units = sorted(found.values(), key=lambda u: (u["id"], u["path"], u["line"]))
+    return units, {"count": len(units), "dynamic_invocations_unresolved": unresolved}
 
 
 # --------------------------------------------------------------------------- #
-# API routes (AST: @<app|router|api>.<method>("..."))
+# API routes (AST decorators AND imperative ``add_api_route`` registrations)
 # --------------------------------------------------------------------------- #
-def classify_routes() -> tuple[list[dict], dict]:
-    units: list[dict] = []
+def _collect_mounted_router_names() -> set[str]:
+    """Router object names passed to any ``.include_router(...)`` (mount evidence)."""
+    names: set[str] = set()
     for f in git_ls_files("src/nexus_ai_agent/**/*.py", "src/nexus_ai_agent/*.py"):
         if ".egg-info" in f:
             continue
@@ -446,32 +492,107 @@ def classify_routes() -> tuple[list[dict], dict]:
         if tree is None:
             continue
         for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            for dec in node.decorator_list:
-                if not isinstance(dec, ast.Call):
-                    continue
-                func = dec.func
-                if not isinstance(func, ast.Attribute) or func.attr not in ROUTE_METHODS:
-                    continue
-                owner = func.value
-                owner_name = getattr(owner, "id", None) or getattr(owner, "attr", None)
-                if owner_name not in ("app", "router", "api"):
-                    continue
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "include_router":
+                if node.args:
+                    owner = node.args[0]
+                    name = getattr(owner, "id", None) or getattr(owner, "attr", None)
+                    if name:
+                        names.add(name)
+    return names
+
+
+def classify_routes(reachable_modules: set[str] | None = None) -> tuple[list[dict], dict]:
+    """Route decorators AND ``add_api_route`` registrations under ``src/``.
+
+    Reachability is never inferred from a decorator alone: a route is
+    ``REGISTERED_AND_REACHABLE`` only if its defining module is reachable from an
+    entrypoint **and** its router is mounted (an ``include_router`` call names it)
+    or it sits on the ``app`` object. Otherwise it is ``REGISTERED_NOT_REACHABLE``
+    with an explicit ``reachability_basis`` so the census never overclaims a live
+    route. ``add_api_route`` registrations are inventoried alongside decorators.
+    """
+    mounted = _collect_mounted_router_names()
+    units: list[dict] = []
+
+    def _status(owner_name: str | None, module: str) -> tuple[str, str]:
+        module_reachable = reachable_modules is None or module in reachable_modules
+        mount_ok = owner_name == "app" or (owner_name or "") in mounted
+        if not module_reachable:
+            return "REGISTERED_NOT_REACHABLE", "unreachable_module"
+        if not mount_ok:
+            return "REGISTERED_NOT_REACHABLE", "router_mount_unverified"
+        return "REGISTERED_AND_REACHABLE", "module_reachable+router_mounted"
+
+    for f in git_ls_files("src/nexus_ai_agent/**/*.py", "src/nexus_ai_agent/*.py"):
+        if ".egg-info" in f:
+            continue
+        tree = _parse(REPO_ROOT / f)
+        if tree is None:
+            continue
+        module = _module_dotted(f)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in node.decorator_list:
+                    if not isinstance(dec, ast.Call):
+                        continue
+                    func = dec.func
+                    if not isinstance(func, ast.Attribute) or func.attr not in ROUTE_METHODS:
+                        continue
+                    owner_name = getattr(func.value, "id", None) or getattr(
+                        func.value, "attr", None
+                    )
+                    path = ""
+                    if dec.args and isinstance(dec.args[0], ast.Constant):
+                        path = str(dec.args[0].value)
+                    status, basis = _status(owner_name, module)
+                    units.append(
+                        {
+                            "id": f"{func.attr.upper()} {path}",
+                            "category": "api_route",
+                            "status": status,
+                            "path": f,
+                            "line": node.lineno,
+                            "module": module,
+                            "reachability_basis": basis,
+                            "via": "decorator",
+                        }
+                    )
+            elif isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "add_api_route":
+                owner_name = getattr(node.func.value, "id", None) or getattr(
+                    node.func.value, "attr", None
+                )
                 path = ""
-                if dec.args and isinstance(dec.args[0], ast.Constant):
-                    path = str(dec.args[0].value)
+                if node.args and isinstance(node.args[0], ast.Constant):
+                    path = str(node.args[0].value)
+                methods: list[str] = []
+                for kw in node.keywords:
+                    if kw.arg == "methods" and isinstance(kw.value, (ast.List, ast.Tuple)):
+                        methods = [
+                            str(e.value).upper()
+                            for e in kw.value.elts
+                            if isinstance(e, ast.Constant) and isinstance(e.value, str)
+                        ]
+                verb = "/".join(methods) if methods else "GET"
+                status, basis = _status(owner_name, module)
                 units.append(
                     {
-                        "id": f"{func.attr.upper()} {path}",
+                        "id": f"{verb} {path}",
                         "category": "api_route",
-                        "status": "REGISTERED_AND_REACHABLE",
+                        "status": status,
                         "path": f,
                         "line": node.lineno,
+                        "module": module,
+                        "reachability_basis": basis,
+                        "via": "add_api_route",
                     }
                 )
     units.sort(key=lambda u: (u["path"], u["line"], u["id"]))
-    return units, {"count": len(units)}
+    reachable = sum(1 for u in units if u["status"] == "REGISTERED_AND_REACHABLE")
+    return units, {
+        "count": len(units),
+        "reachable_count": reachable,
+        "basis": "module-reachability + include_router mount (static)",
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -495,7 +616,17 @@ def classify_tables() -> tuple[list[dict], dict]:
                 for stmt in node.body
             )
             is_sqlmodel = "SQLModel" in base_names or "SQLModelBase" in base_names
-            if is_sqlmodel or has_tablename:
+            # A SQLModel subclass is only a *table* when it opts in with
+            # ``table=True`` (or declares ``__tablename__``); schema-only models
+            # are not tables and must not inflate the inventory.
+            declares_table = any(
+                isinstance(kw, ast.keyword)
+                and kw.arg == "table"
+                and isinstance(kw.value, ast.Constant)
+                and kw.value.value is True
+                for kw in node.keywords
+            )
+            if (is_sqlmodel and declares_table) or has_tablename:
                 units.append(
                     {
                         "id": node.name,
@@ -622,18 +753,70 @@ def classify_docs() -> tuple[list[dict], dict]:
 
 
 # --------------------------------------------------------------------------- #
+# test modules (executable units collected by pytest)
+# --------------------------------------------------------------------------- #
+def classify_tests() -> tuple[list[dict], dict]:
+    """Every executable test module under ``tests/`` (run by the pytest runner).
+
+    These are inventoried as first-class units; their ``run_by`` field records
+    that "reachable" here means *collected by pytest discovery*, not reachable
+    from an application entrypoint.
+    """
+    units: list[dict] = []
+    for f in git_ls_files("tests/**/*.py", "tests/*.py"):
+        units.append(
+            {
+                "id": f,
+                "category": "test",
+                "status": "REGISTERED_AND_REACHABLE",
+                "run_by": "pytest",
+            }
+        )
+    units.sort(key=lambda u: u["id"])
+    return units, {"count": len(units), "runner": "pytest"}
+
+
+def _git_snapshot() -> dict:
+    """Pin this ledger to one git state (commit + tree + tracked-tree cleanliness)."""
+
+    def _out(*args: str) -> str:
+        try:
+            return subprocess.run(
+                ["git", *args],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+        except Exception:  # noqa: BLE001 - snapshot is best-effort, never fatal
+            return ""
+
+    dirty = _out("status", "--porcelain", "--untracked-files=no")
+    return {
+        "commit": _out("rev-parse", "HEAD"),
+        "tree": _out("rev-parse", "HEAD^{tree}"),
+        "working_tree_dirty": bool(dirty),
+        "dirty_tracked_paths": len([ln for ln in dirty.splitlines() if ln.strip()]),
+    }
+
+
+# --------------------------------------------------------------------------- #
 # assembly
 # --------------------------------------------------------------------------- #
 def build_payload() -> dict:
+    snapshot_before = _git_snapshot()
+
     ops, ops_summary = classify_operations()
     modules, mod_summary = classify_modules()
+    reachable_modules = {u["id"] for u in modules if u["status"] == "REGISTERED_AND_REACHABLE"}
     cmds, cmd_summary = classify_telegram_commands()
-    routes, route_summary = classify_routes()
+    routes, route_summary = classify_routes(reachable_modules)
     tables, table_summary = classify_tables()
     migrations, migration_summary = classify_migrations()
     scripts, script_summary = classify_scripts()
     jobs, job_summary = classify_ci_jobs()
     docs, doc_summary = classify_docs()
+    tests, test_summary = classify_tests()
 
     categories = {
         "operations": {"summary": ops_summary, "units": ops},
@@ -645,6 +828,7 @@ def build_payload() -> dict:
         "scripts": {"summary": script_summary, "units": scripts},
         "ci_jobs": {"summary": job_summary, "units": jobs},
         "docs": {"summary": doc_summary, "units": docs},
+        "tests": {"summary": test_summary, "units": tests},
     }
 
     by_status: dict[str, int] = {s: 0 for s in STATUSES}
@@ -654,8 +838,16 @@ def build_payload() -> dict:
             by_status[unit["status"]] += 1
             total_units += 1
 
+    snapshot_after = _git_snapshot()
     payload = {
         "schema": SCHEMA,
+        "snapshot": {
+            **snapshot_before,
+            "concurrent_change_detected": (
+                snapshot_before["commit"] != snapshot_after["commit"]
+                or snapshot_before["tree"] != snapshot_after["tree"]
+            ),
+        },
         "categories": categories,
         "totals": {"units": total_units, "by_status": by_status},
         "reconciliation": {
@@ -673,6 +865,19 @@ def build_payload() -> dict:
             "in docs/README.md, else ORPHAN_UNKNOWN.",
             "Script units use REGISTERED_AND_REACHABLE when named in a workflow "
             "or the Makefile, else ORPHAN_UNKNOWN.",
+            "api_route units combine decorator routes and add_api_route calls; "
+            "reachability is gated on module reachability AND include_router mount "
+            "(static), so a route on an unreachable module or unmounted router is "
+            "REGISTERED_NOT_REACHABLE with an explicit reachability_basis.",
+            "table units require an explicit table=True (or __tablename__); "
+            "schema-only SQLModel classes are not counted.",
+            "telegram_command units include literal CommandHandler/_CommandHandler "
+            "calls and the literal keys of build_creative_handlers; invocations "
+            "with runtime-only names are counted in dynamic_invocations_unresolved.",
+            "test units are REGISTERED_AND_REACHABLE meaning 'collected by pytest', "
+            "not reachable from an application entrypoint.",
+            "The payload is pinned to one git commit+tree; a commit/tree change "
+            "during the scan sets concurrent_change_detected=true.",
         ],
     }
     return payload
@@ -722,6 +927,28 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _atomic_write(path: Path, text: str) -> None:
+    """Write *text* to *path* atomically: temp file + fsync + replace.
+
+    A failed or interrupted write leaves any existing file intact rather than
+    truncating it to an empty/partial census.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Deterministic, read-only foundation census.")
     parser.add_argument(
@@ -739,13 +966,11 @@ def main(argv: list[str] | None = None) -> int:
     payload = build_payload()
     payload_text = json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
 
-    if args.markdown and not args.json:
-        output = render_markdown(payload)
-    else:
-        output = payload_text
+    # Match the --out help: JSON only when --json is given, otherwise Markdown.
+    output = payload_text if args.json else render_markdown(payload)
 
     if args.out:
-        Path(args.out).write_text(output, encoding="utf-8")
+        _atomic_write(Path(args.out), output)
         print(f"wrote {args.out} sha256={_sha256(output)}")
     else:
         sys.stdout.write(output)
