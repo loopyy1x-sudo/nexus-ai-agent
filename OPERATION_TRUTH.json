@@ -25,8 +25,8 @@
       }
     ],
     "generation_command": "python -m nexus_ai_agent.nagar",
-    "source_revision": "19cf3fdf0d11773322780a81039c55422b0b679b",
-    "generated_at": "2026-12-06T06:31:33Z",
+    "source_revision": "35f78f4be61d7ef99a6c27453cf3c925d7807018",
+    "generated_at": "2026-12-05T22:49:33Z",
     "deterministic_fields": [
       "reconciliation",
       "operations[*].pipeline",
@@ -64,16 +64,16 @@
   "l4_unavailable_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
   "reconciliation": {
     "catalog_count": 70,
-    "runtime_count": 98,
-    "overlap_count": 54,
-    "missing_count": 16,
+    "runtime_count": 94,
+    "overlap_count": 50,
+    "missing_count": 20,
     "runtime_only_count": 44,
     "universe_count": 114,
     "surface_count": 12,
     "suite_executed_count": 85,
     "missing_by_category": {
-      "portrait": 9,
-      "scene": 7
+      "portrait": 10,
+      "scene": 10
     },
     "runtime_only_by_category": {
       "analysis": 3,
@@ -87,6 +87,7 @@
       "timeline": 1
     },
     "missing": [
+      "portrait.background_blur",
       "portrait.correct_gaze",
       "portrait.detect_landmarks",
       "portrait.enhance_eyes",
@@ -97,12 +98,15 @@
       "portrait.stabilize_face",
       "portrait.whiten_teeth",
       "scene.auto_reframe_subject",
+      "scene.detect_shot_boundaries",
+      "scene.find_subject_moment",
       "scene.remove_background",
       "scene.remove_logo",
       "scene.remove_object",
       "scene.replace_sky",
       "scene.segment_subject",
-      "scene.track_face"
+      "scene.track_face",
+      "scene.track_object"
     ],
     "runtime_only": [
       "analysis.assess_loudness",
@@ -152,8 +156,8 @@
     ]
   },
   "declaration_parity": {
-    "declared_count": 98,
-    "registered_count": 98,
+    "declared_count": 94,
+    "registered_count": 94,
     "declared_not_registered": [],
     "registered_not_declared": []
   },
@@ -1575,6 +1579,30 @@
   ],
   "missing_set": [
     {
+      "operation_id": "portrait.background_blur",
+      "category": "portrait",
+      "pack_id": "nexus.vision.portrait",
+      "capability": "nexus.vision.portrait",
+      "t_id": "T19",
+      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
+      "dependency": "pack_registration",
+      "engine_evidence": "mask + WebGPU blur",
+      "io_evidence": "`SubjectMask + blur_profile` → `EffectLayerRef`",
+      "execution_lane": "preview (WebGPU/WebCodecs) + master fallback",
+      "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
+      "pack_requirement": "nexus.vision.portrait",
+      "pack_ships_today": false,
+      "locality": "LOCAL_ONLY",
+      "security": "permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
+      "permission_level": "B",
+      "complexity": "reducer or filtergraph-level (no model)",
+      "depends_on": [],
+      "needed_by": [],
+      "in_degree": 0,
+      "out_degree": 0,
+      "wave": "NEXT"
+    },
+    {
       "operation_id": "portrait.correct_gaze",
       "category": "portrait",
       "pack_id": "nexus.vision.portrait",
@@ -1587,7 +1615,7 @@
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
       "pack_requirement": "nexus.vision.portrait",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level C per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
       "permission_level": "C",
@@ -1614,7 +1642,7 @@
       "execution_lane": "analysis (ONNX/local model runtime)",
       "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
       "pack_requirement": "nexus.vision.portrait",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level A per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
       "permission_level": "A",
@@ -1639,13 +1667,13 @@
       "capability": "nexus.vision.portrait",
       "t_id": "T17",
       "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
-      "dependency": "operation_registration",
+      "dependency": "pack_registration",
       "engine_evidence": "local enhancement",
       "io_evidence": "`FaceTrackSet + clarity/red_eye` → `EffectLayerRef`",
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
       "pack_requirement": "nexus.vision.portrait",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_ONLY",
       "security": "permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
       "permission_level": "B",
@@ -1672,7 +1700,7 @@
       "execution_lane": "analysis (ONNX/local model runtime)",
       "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
       "pack_requirement": "nexus.vision.portrait",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level A per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
       "permission_level": "A",
@@ -1702,7 +1730,7 @@
       "execution_lane": "analysis (ONNX/local model runtime)",
       "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
       "pack_requirement": "nexus.vision.portrait",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
       "permission_level": "B",
@@ -1729,7 +1757,7 @@
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
       "pack_requirement": "nexus.vision.portrait",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
       "permission_level": "B",
@@ -1753,7 +1781,7 @@
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
       "pack_requirement": "nexus.vision.portrait",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
       "permission_level": "B",
@@ -1782,7 +1810,7 @@
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
       "pack_requirement": "nexus.vision.portrait",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
       "permission_level": "B",
@@ -1811,7 +1839,7 @@
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_portrait_pack.py + tests/architecture/test_portrait_pack_boundary.py",
       "pack_requirement": "nexus.vision.portrait",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level B per catalogue; identity-sensitive (face data must stay local, confirm below confidence threshold)",
       "permission_level": "B",
@@ -1835,7 +1863,7 @@
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
       "pack_requirement": "nexus.vision.scene",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level B per catalogue",
       "permission_level": "B",
@@ -1847,6 +1875,54 @@
       "in_degree": 0,
       "out_degree": 0,
       "wave": "POST_MVP"
+    },
+    {
+      "operation_id": "scene.detect_shot_boundaries",
+      "category": "scene",
+      "pack_id": "nexus.vision.scene",
+      "capability": "nexus.vision.scene",
+      "t_id": "T27",
+      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
+      "dependency": "pack_registration",
+      "engine_evidence": "histogram/embedding",
+      "io_evidence": "`ClipRef + threshold` → `ShotBoundarySet`",
+      "execution_lane": "pure reducer / typed domain handler",
+      "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
+      "pack_requirement": "nexus.vision.scene",
+      "pack_ships_today": false,
+      "locality": "LOCAL_ONLY",
+      "security": "permission level A per catalogue",
+      "permission_level": "A",
+      "complexity": "reducer or filtergraph-level (no model)",
+      "depends_on": [],
+      "needed_by": [],
+      "in_degree": 0,
+      "out_degree": 0,
+      "wave": "NEXT"
+    },
+    {
+      "operation_id": "scene.find_subject_moment",
+      "category": "scene",
+      "pack_id": "nexus.vision.scene",
+      "capability": "nexus.vision.scene",
+      "t_id": "T28",
+      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
+      "dependency": "pack_registration",
+      "engine_evidence": "face/object/audio fusion",
+      "io_evidence": "`ClipRef + SubjectQuery + event` → `CandidateMomentSet`",
+      "execution_lane": "pure reducer / typed domain handler",
+      "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
+      "pack_requirement": "nexus.vision.scene",
+      "pack_ships_today": false,
+      "locality": "LOCAL_ONLY",
+      "security": "permission level A per catalogue",
+      "permission_level": "A",
+      "complexity": "reducer or filtergraph-level (no model)",
+      "depends_on": [],
+      "needed_by": [],
+      "in_degree": 0,
+      "out_degree": 0,
+      "wave": "NEXT"
     },
     {
       "operation_id": "scene.remove_background",
@@ -1861,7 +1937,7 @@
       "execution_lane": "analysis (ONNX/local model runtime)",
       "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
       "pack_requirement": "nexus.vision.scene",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level B per catalogue",
       "permission_level": "B",
@@ -1885,7 +1961,7 @@
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
       "pack_requirement": "nexus.vision.scene",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level C per catalogue; requires explicit confirmation before dispatch",
       "permission_level": "C",
@@ -1909,7 +1985,7 @@
       "execution_lane": "master (FFmpeg/native)",
       "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
       "pack_requirement": "nexus.vision.scene",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level B per catalogue",
       "permission_level": "B",
@@ -1918,7 +1994,7 @@
         "scene.track_object"
       ],
       "needed_by": [],
-      "in_degree": 0,
+      "in_degree": 1,
       "out_degree": 0,
       "wave": "POST_MVP"
     },
@@ -1935,7 +2011,7 @@
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
       "pack_requirement": "nexus.vision.scene",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level B per catalogue",
       "permission_level": "B",
@@ -1959,7 +2035,7 @@
       "execution_lane": "analysis (ONNX/local model runtime)",
       "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
       "pack_requirement": "nexus.vision.scene",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level A per catalogue",
       "permission_level": "A",
@@ -1986,7 +2062,7 @@
       "execution_lane": "pure reducer / typed domain handler",
       "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
       "pack_requirement": "nexus.vision.scene",
-      "pack_ships_today": true,
+      "pack_ships_today": false,
       "locality": "LOCAL_PREFERRED",
       "security": "permission level A per catalogue",
       "permission_level": "A",
@@ -2003,6 +2079,32 @@
       "in_degree": 0,
       "out_degree": 6,
       "wave": "AFTER_VERTICAL_SLICE"
+    },
+    {
+      "operation_id": "scene.track_object",
+      "category": "scene",
+      "pack_id": "nexus.vision.scene",
+      "capability": "nexus.vision.scene",
+      "t_id": "T25",
+      "reason": "defined in the product catalogue; absent from the runtime registry (no registrar ships it)",
+      "dependency": "pack_registration",
+      "engine_evidence": "detector + optical flow",
+      "io_evidence": "`ClipRef + semantic_seed` → `ObjectTrack`",
+      "execution_lane": "pure reducer / typed domain handler",
+      "test_requirement": "tests/unit/test_scene_pack.py + tests/architecture/test_scene_pack_boundary.py",
+      "pack_requirement": "nexus.vision.scene",
+      "pack_ships_today": false,
+      "locality": "LOCAL_ONLY",
+      "security": "permission level A per catalogue",
+      "permission_level": "A",
+      "complexity": "reducer or filtergraph-level (no model)",
+      "depends_on": [],
+      "needed_by": [
+        "scene.remove_object"
+      ],
+      "in_degree": 0,
+      "out_degree": 1,
+      "wave": "NEXT"
     }
   ],
   "operations": [
@@ -5023,9 +5125,9 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PRESENT",
-        "registry": "PRESENT",
-        "capability": "PRESENT",
+        "contract": "PARTIAL",
+        "registry": "MISSING",
+        "capability": "MISSING",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
@@ -5033,9 +5135,9 @@
         "proof": "MISSING"
       },
       "maturity": {
-        "level": 1,
-        "token": "L1",
-        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
+        "level": 0,
+        "token": "L0",
+        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
       },
       "evidence": {
         "suite_execution_kinds": [],
@@ -5047,18 +5149,15 @@
         "artifact_kind": "state_revision",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
-        "input_model": "nexus_ai_agent.creative.packs.vision_portrait.models.BackgroundBlurInput",
-        "handler": "handle_vision_background_blur",
-        "permission_level": "B"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:286",
-        "registered_in": "build_runtime_registry()",
+        "registered_in": null,
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "nexus.vision.portrait"
+      "registrar_pack": "NOT_AVAILABLE"
     },
     {
       "operation_id": "portrait.correct_gaze",
@@ -6191,9 +6290,9 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PRESENT",
-        "registry": "PRESENT",
-        "capability": "PRESENT",
+        "contract": "PARTIAL",
+        "registry": "MISSING",
+        "capability": "MISSING",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
@@ -6201,9 +6300,9 @@
         "proof": "MISSING"
       },
       "maturity": {
-        "level": 1,
-        "token": "L1",
-        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
+        "level": 0,
+        "token": "L0",
+        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
       },
       "evidence": {
         "suite_execution_kinds": [],
@@ -6215,18 +6314,15 @@
         "artifact_kind": "state_revision",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
-        "input_model": "nexus_ai_agent.creative.packs.vision_scene.models.DetectShotBoundariesInput",
-        "handler": "handle_vision_detect_shot_boundaries",
-        "permission_level": "A"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:321",
-        "registered_in": "build_runtime_registry()",
+        "registered_in": null,
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "nexus.vision.scene"
+      "registrar_pack": "NOT_AVAILABLE"
     },
     {
       "operation_id": "scene.film_emulation",
@@ -6295,9 +6391,9 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PRESENT",
-        "registry": "PRESENT",
-        "capability": "PRESENT",
+        "contract": "PARTIAL",
+        "registry": "MISSING",
+        "capability": "MISSING",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
@@ -6305,9 +6401,9 @@
         "proof": "MISSING"
       },
       "maturity": {
-        "level": 1,
-        "token": "L1",
-        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
+        "level": 0,
+        "token": "L0",
+        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
       },
       "evidence": {
         "suite_execution_kinds": [],
@@ -6319,18 +6415,15 @@
         "artifact_kind": "state_revision",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
-        "input_model": "nexus_ai_agent.creative.packs.vision_scene.models.FindSubjectMomentInput",
-        "handler": "handle_vision_find_subject_moment",
-        "permission_level": "A"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:322",
-        "registered_in": "build_runtime_registry()",
+        "registered_in": null,
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "nexus.vision.scene"
+      "registrar_pack": "NOT_AVAILABLE"
     },
     {
       "operation_id": "scene.harmonize_radiative_transfer",
@@ -7221,9 +7314,9 @@
       },
       "pipeline": {
         "product": "PRESENT",
-        "contract": "PRESENT",
-        "registry": "PRESENT",
-        "capability": "PRESENT",
+        "contract": "PARTIAL",
+        "registry": "MISSING",
+        "capability": "MISSING",
         "surface": "MISSING",
         "command": "MISSING",
         "execution": "MISSING",
@@ -7231,9 +7324,9 @@
         "proof": "MISSING"
       },
       "maturity": {
-        "level": 1,
-        "token": "L1",
-        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
+        "level": 0,
+        "token": "L0",
+        "definition": "design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
       },
       "evidence": {
         "suite_execution_kinds": [],
@@ -7245,18 +7338,15 @@
         "artifact_kind": "state_revision",
         "surface_entrypoint": "NOT_AVAILABLE",
         "production_like_evidence": "NOT_AVAILABLE",
-        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
-        "input_model": "nexus_ai_agent.creative.packs.vision_scene.models.TrackObjectInput",
-        "handler": "handle_vision_track_object",
-        "permission_level": "A"
+        "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim"
       },
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:319",
-        "registered_in": "build_runtime_registry()",
+        "registered_in": null,
         "surface_probe": null
       },
       "owner": "NOT_AVAILABLE",
-      "registrar_pack": "nexus.vision.scene"
+      "registrar_pack": "NOT_AVAILABLE"
     },
     {
       "operation_id": "slideshow.compose",
