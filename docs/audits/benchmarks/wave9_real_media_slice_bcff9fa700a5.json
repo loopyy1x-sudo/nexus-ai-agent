@@ -1,0 +1,86 @@
+{
+  "benchmarks": {
+    "container_decode_trim_encode_verify": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.098675,
+      "median": 0.098537,
+      "min": 0.09732,
+      "per_second": 10.148,
+      "seconds": [
+        0.09732,
+        0.100168,
+        0.098537
+      ],
+      "std": 0.001167
+    },
+    "full_vertical_slice": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.198744,
+      "median": 0.184395,
+      "min": 0.183896,
+      "per_second": 5.423,
+      "seconds": [
+        0.183896,
+        0.227941,
+        0.184395
+      ],
+      "std": 0.020646
+    },
+    "portrait_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.150521,
+      "median": 0.15036,
+      "min": 0.1495,
+      "per_second": 6.651,
+      "seconds": [
+        0.15036,
+        0.1495,
+        0.151702
+      ],
+      "std": 0.000906
+    },
+    "scene_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.239969,
+      "median": 0.23965,
+      "min": 0.232889,
+      "per_second": 4.173,
+      "seconds": [
+        0.232889,
+        0.23965,
+        0.247368
+      ],
+      "std": 0.005915
+    }
+  },
+  "fixture": {
+    "audio_sample_rate": 48000,
+    "audio_seconds": 1.0,
+    "frame_rate": "24/1",
+    "frames": 12,
+    "height": 64,
+    "width": 96
+  },
+  "generated_at": "2026-12-05T14:12:09.027581+00:00",
+  "git": {
+    "branch": "HEAD",
+    "dirty": false,
+    "head_sha": "bcff9fa700a535b4734710892e0f670ce1e9177c",
+    "short": "bcff9fa700a5"
+  },
+  "iteration_policy": "each timed trial executes each benchmark exactly once; the p95 is DERIVED as the maximum of the timed samples, not an estimated tail",
+  "iterations_per_trial": 1,
+  "platform": "Linux-6.1.158+-x86_64-with-glibc2.36",
+  "python": "3.11.2",
+  "schema": "nexus.benchmark.wave9.v2",
+  "source_revision": "bcff9fa700a535b4734710892e0f670ce1e9177c",
+  "superseded_by": "35f78f4be61d7ef99a6c27453cf3c925d7807018",
+  "superseded_reason": "superseded on the remediation branch: the L4-1 fixed-code bodies and the EV-1 review changed code after this revision, and the run was repeated unchanged on the new head",
+  "trials": 3,
+  "truth": {
+    "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
+    "l4": false,
+    "production": false
+  },
+  "warmups": 1
+}

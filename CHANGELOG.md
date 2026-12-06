@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security / correctness — v3.13.0 remediation round (session `arena/cd6f2811-nexus-ai-agent`)
+
+- **L4-1 remainder — the L4 certification surface answers fixed codes.**
+  `GET /surface-contracts` (500) and `GET /bundles/{id}` (409) interpolated the
+  exception into `detail`, `_raise_http_for_cert_error` echoed `str(exc)` for
+  401/403/409/400, and the keyring-colocation 503 carried both absolute paths.
+  All of them now answer `safe_detail(...)` and record the diagnostic with
+  `log_api_failure`, so a refusal no longer names an actor, an attempt token or a
+  ledger path. Clients that matched the *text* of `detail` must match
+  `detail["code"]`.
+- **EV-1 — Wave 8 benchmark provenance.** The runner stamped `<sha>-dirty` into
+  `head_sha`, published no `source_revision`, no per-row execution tier, no truth
+  statement and wrote the artifact unvalidated; it now refuses a dirty worktree,
+  validates before writing, and the report states its own limit (`not a
+  production tail estimate`). Artifacts committed before the contract are pinned
+  as history and held to what they actually recorded.
+- **TY-1 — no bare suppressions.** The two `import psutil` sites carry
+  `# type: ignore[import-untyped]`, and a test fails on any bare `noqa` /
+  `type: ignore` anywhere in `src/`.
+- **Dependency gate — filelock floor.** litellm 1.112.x relaxed its `filelock<4.0`
+  cap to `<5`, which expired 40 per-advisory acceptances. `pyproject.toml` now
+  declares `filelock>=4.3.0` where that fix can install (Python >= 3.11) and
+  `>=4.0.9` for the 3.10 leg; the remaining acceptance is one self-expiring
+  `package_floors` entry instead of 40 waivers.
+
 ### Feature — Wave 4/6 Studio execution closure (session `arena/948924cb-nexus-ai-agent`)
 
 - **Wave 1 — unified Studio identity + worker authority bridge.**
