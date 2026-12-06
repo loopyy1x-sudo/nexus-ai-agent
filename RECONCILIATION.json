@@ -1,21 +1,21 @@
 {
   "schema_version": "nagar.reconciliation.v1",
   "timestamp": "2026-11-30T00:00:00Z",
-  "reconciliation_rule": "Catalog (70) != Runtime Registry (94) != Executable Surface (9)",
+  "reconciliation_rule": "Catalog (70) != Runtime Registry (98) != Executable Surface (9)",
   "audit_baseline": {
     "product_catalog_count": 70,
-    "runtime_registry_count": 94,
-    "overlap_count": 50,
-    "missing_gaps_count": 20,
+    "runtime_registry_count": 98,
+    "overlap_count": 54,
+    "missing_gaps_count": 16,
     "runtime_extras_count": 44,
     "universe_count": 114
   },
   "classification": {
     "missing_breakdown": {
-      "portrait_pack": 10,
-      "scene_pack": 10,
+      "portrait_pack": 9,
+      "scene_pack": 7,
       "color_delivery_pack": 0,
-      "total_missing": 20
+      "total_missing": 16
     },
     "runtime_extras_breakdown": {
       "wave_1_core": 4,
@@ -128,17 +128,6 @@
       "acceptance_test": "test_mask_hair_alpha_channel()",
       "evidence_required": "8-bit grayscale alpha channel verification"
     },
-    "portrait.background_blur": {
-      "gap": "Missing portrait depth bokeh background blur",
-      "prerequisite": "Person segmentation mask (RVM/MediaPipe) + box/gaussian blur",
-      "owner": "Agent 1 (Runtime)",
-      "dependencies": [
-        "nexus.vision.portrait"
-      ],
-      "risk": "Low - Standard composition: composite foreground over blurred background",
-      "acceptance_test": "test_portrait_background_blur_composite()",
-      "evidence_required": "Foreground edge preservation test against reference mask"
-    },
     "portrait.stabilize_face": {
       "gap": "Missing head motion stabilization and face lock",
       "prerequisite": "portrait.detect_landmarks + Kalman filter / affine transform",
@@ -196,17 +185,6 @@
       "acceptance_test": "test_remove_background_alpha_matte()",
       "evidence_required": "Straight alpha PNG/ProRes 4444 export verification"
     },
-    "scene.track_object": {
-      "gap": "Missing bounding box optical flow / CSRT object tracker",
-      "prerequisite": "ByteTrack / CSRT / MedianFlow tracker implementation",
-      "owner": "Agent 1 (Runtime)",
-      "dependencies": [
-        "nexus.vision.scene"
-      ],
-      "risk": "Low - Fast 2D bounding box interpolation",
-      "acceptance_test": "test_track_object_trajectory()",
-      "evidence_required": "Bounding box coordinates series per frame"
-    },
     "scene.track_face": {
       "gap": "Missing face bounding box identity tracking across scene cuts",
       "prerequisite": "YOLO-face / SCRFD + CosFace embedding similarity",
@@ -217,29 +195,6 @@
       "risk": "Medium - Re-identification failure across occlusions",
       "acceptance_test": "test_track_face_reid()",
       "evidence_required": "Consistent track_id assignment across 60 frames"
-    },
-    "scene.detect_shot_boundaries": {
-      "gap": "Missing cut and transition scene change detection",
-      "prerequisite": "PySceneDetect content detector / histogram difference algorithm",
-      "owner": "Agent 1 (Runtime)",
-      "dependencies": [
-        "nexus.vision.scene"
-      ],
-      "risk": "Low - Fast histogram / HSV luminance difference calculation",
-      "acceptance_test": "test_detect_shot_boundaries_cuts()",
-      "evidence_required": "Exact timecode matches for simulated hard cuts"
-    },
-    "scene.find_subject_moment": {
-      "gap": "Missing multimodal subject moment query (speech + visual embedding)",
-      "prerequisite": "scene.track_face + caption.search_transcript + CLIP visual embedding",
-      "owner": "Agent 1 (Runtime)",
-      "dependencies": [
-        "nexus.vision.scene",
-        "nexus.language.caption"
-      ],
-      "risk": "High - Complex cross-modal indexing and query resolution",
-      "acceptance_test": "test_find_subject_moment_query()",
-      "evidence_required": "Candidate time ranges with confidence score >= 0.8"
     },
     "scene.remove_logo": {
       "gap": "Missing stationary watermark and corner logo inpainting",

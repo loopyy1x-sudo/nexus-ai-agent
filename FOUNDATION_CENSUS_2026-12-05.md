@@ -293,3 +293,32 @@ documented), or **REJECT** (with proof). Reproduced evidence lives per thread.
 | 17 | Low | census report missing from the docs index | **DEFER (board)** | Indexing requires editing `docs/README.md`, which `scripts/agent_board.py check` proves is exclusively leased by `task-nagar-app-first-owner-20261205` (AGENTS.md R5 hard stop). The report stays at the repo root; the index row is deferred to the lease owner or until the lease is released. |
 | 18 | Med | placeholder signature presented as Ed25519-signed | **FIX** | manifest signature set to the recognised unsigned sentinel `base64:placeholder-signed-manifest`; `test_manifest_is_an_explicit_unsigned_placeholder` (builtin packs are not external-installable). |
 | 19 | Med | (same, scene manifest) | **FIX** | as #18. |
+
+## 10. Post-review gate remediation (CI truth, round 3)
+
+The first push after the 19-finding round still failed three jobs; each trace was
+read from the CI log and fixed at the source — no threshold was touched:
+
+- **`continuum-evidence` (pack coverage)** — the two new vision packs sat at
+  92.75% / 94.44% (< 95% contract). Added two focused tests per pack that force
+  the duplicate-`ValueError` registration branch (duplicate-present = idempotent;
+  duplicate-absent = reraise). Coverage is now **98.55% / 98.89%**; the 95% gate
+  is unchanged.
+- **`execution-core-mutations` → Wave 8 preflight** — `PREFLIGHT_BASELINE_NOT_GREEN`:
+  `tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py`
+  hardcoded `len(op_ids) == 94`; the NEXT-wave quartet makes it **98**. Updated to
+  98 (the per-op strict-model loop still checks every operation). Local 75-node
+  preflight: **181 passed** (was 1 failed / 180 passed).
+- **`test` (reconciliation snapshots)** — `OPERATION_MATRIX.json`,
+  `RECONCILIATION.json`, and `tests/unit/test_operation_matrix_reconciliation.py`
+  still encoded 94 runtime / 50 overlap / 20 gaps. Brought to the true
+  **98 / 54 / 16** (portrait 9, scene 7), updated the four matrix rows honestly
+  (registered + domain_ready true, **executor_ready false**, not runtime_proven,
+  L1) and appended an amendment. Counts verified live:
+  catalog 70 · runtime 98 · overlap 54 · missing 16.
+- **`dependency-audit`** — already green by inheriting `main`'s `filelock` floor
+  through the forward-merge; no change needed here.
+
+Nothing was deleted, skipped, xfailed or softened. The only ratchet movements
+are stricter: more operations must carry strict models, and two more packs must
+clear 95%.

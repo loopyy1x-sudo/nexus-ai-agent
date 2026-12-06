@@ -2,16 +2,17 @@
 
 Mission: Agent B — Operation Truth & Wave Planning Mission.
 Verifies:
-1. Product Catalog (70) != Runtime Registry (94) != Executable Surface (9).
+1. Product Catalog (70) != Runtime Registry (98) != Executable Surface (9).
    (Registry grew 57 -> 82 when the AETHEL portrait/scene packs were composed in
    Wave 3, 82 -> 88 in Wave 6 when the six NAGAR creative engines each
    registered one read-only ``verify_media`` capability, 88 -> 91 when the
    perception pack was harvested from PR #247, and 91 -> 94 when
    ``color.white_balance``/``color.hdr_tonemap``/``color.deband_denoise`` landed
    on the ``nexus.color.delivery`` pack. None of these groups is part of the
-   70-op product catalog, so the catalogue does not move; overlap is 50 and the
-   remaining gaps are 20 — the registry grows, the catalogue does not.)
-2. Exactly 20 operations are missing and preserved as EvidenceClass.MISSING / L0 / NOT_IMPLEMENTED.
+   70-op product catalog, so the catalogue does not move; overlap is 54 and the
+   remaining gaps are 16 — the registry grows, the catalogue does not.)
+2. Exactly 16 operations remain missing (L0 / NOT_IMPLEMENTED); the NEXT-wave vision
+   quartet (portrait.background_blur + 3 scene ops) is now registered as L1 handlers.
 3. No fake or stub implementations exist to artificially inflate the registry.
 4. Error taxonomy and contract violations (unknown op, missing cap, schema error, duplicate op).
 5. Idempotency and revision conflict handling guards.
@@ -76,22 +77,22 @@ def test_reconciliation_numbers_invariant() -> None:
     # = 88, + 3 perception operations (harvested from PR #247) = 91,
     # + 3 NOW-wave colour operations (color_now_wave, registered on the
     # nexus.color.delivery pack because the catalogue assigns them there) = 94.
-    assert len(runtime_ops) == 94, f"Expected 94 registered operations, got {len(runtime_ops)}"
+    assert len(runtime_ops) == 98, f"Expected 98 registered operations, got {len(runtime_ops)}"
     engine_ops = {op for op in runtime_ops if op.endswith("_verify_media")}
     assert len(engine_ops) == 6, sorted(engine_ops)
 
     overlap = set(op["operation_id"] for op in catalog_ops) & runtime_ops
-    assert len(overlap) == 50, f"Expected 50 overlapping operations, got {len(overlap)}"
+    assert len(overlap) == 54, f"Expected 54 overlapping operations, got {len(overlap)}"
 
     missing = set(op["operation_id"] for op in catalog_ops) - runtime_ops
-    assert len(missing) == 20, f"Expected exactly 20 missing gaps, got {len(missing)}"
+    assert len(missing) == 16, f"Expected exactly 16 missing gaps, got {len(missing)}"
 
     # Check categories of missing: 10 portrait, 10 scene, 0 color
     portrait_missing = [op for op in missing if op.startswith("portrait.")]
     scene_missing = [op for op in missing if op.startswith("scene.")]
     color_missing = [op for op in missing if op.startswith("color.")]
-    assert len(portrait_missing) == 10
-    assert len(scene_missing) == 10
+    assert len(portrait_missing) == 9
+    assert len(scene_missing) == 7
     assert len(color_missing) == 0
 
 
@@ -111,7 +112,7 @@ def test_three_layers_are_strictly_decoupled() -> None:
     # 1. Catalog != Registry
     assert catalog_ops != runtime_ops
     assert len(catalog_ops) == 70
-    assert len(runtime_ops) == 94
+    assert len(runtime_ops) == 98
 
     # 2. Registry != Executable Surface
     assert runtime_ops != surface_ops
@@ -124,8 +125,8 @@ def test_three_layers_are_strictly_decoupled() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_no_fake_implementations_for_20_gaps() -> None:
-    """Verify that none of the 20 missing operations has been fake-registered or stubbed."""
+def test_no_fake_implementations_for_remaining_gaps() -> None:
+    """Verify that none of the 16 remaining gaps has been fake-registered or stubbed."""
     reg = build_runtime_registry()
     runtime_ops = set(reg.list_operations())
 
@@ -133,7 +134,7 @@ def test_no_fake_implementations_for_20_gaps() -> None:
         (REPO_ROOT / "RECONCILIATION.json").read_text(encoding="utf-8")
     )
     missing_gaps = set(reconciliation_data["missing_gaps"].keys())
-    assert len(missing_gaps) == 20
+    assert len(missing_gaps) == 16
 
     for gap_op in missing_gaps:
         # Must not be registered in runtime registry
