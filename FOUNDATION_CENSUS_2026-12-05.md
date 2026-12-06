@@ -322,3 +322,33 @@ read from the CI log and fixed at the source — no threshold was touched:
 Nothing was deleted, skipped, xfailed or softened. The only ratchet movements
 are stricter: more operations must carry strict models, and two more packs must
 clear 95%.
+
+## 11. Round-4 blocker — Wave-9 evidence + disposition registry are lease-held
+
+Six gate clusters are now fixed and verified locally: truth-gate (21 passed),
+ci-truth-parity, cognition (114 passed), operation-matrix reconciliation
+(14 passed), the Wave-8 preflight / f7 count (181 passed), and
+operation-truth-mutations (23 passed). Two remain, and neither is fixable here
+**without crossing the AGENTS.md R5 hard stop**:
+
+- `test_wave9_benchmark_evidence` — this branch's code (the NEXT-wave vision
+  packs) is newer than the committed Wave-9 artifacts, so a fresh **head-bound**
+  artifact must be produced. I generated `wave9_real_media_slice_7b230b4c…`
+  (N=3, REAL_MEDIA_FILE + SYNTHETIC, not production / not L4) and chained
+  `35f78f4b → 7b230b4c`; the suite passed **9/9** locally.
+- `test_script_disposition_registry` — `scripts/foundation_census.py` needs a row
+  in `docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md`; added, the suite passed.
+
+Both live in an **exclusively leased zone**. `scripts/agent_board.py check`
+proves `task-nagar-app-first-owner-20261205` holds `docs/audits/benchmarks/`,
+`docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md`, and `docs/README.md`; its
+branch `arena/513b1ebe` HEAD is *“G13: index the new Wave 9 pair, and demote the
+one it replaced”* — the same rebind. Pushing my copies would collide, so they are
+**reverted in this commit** (the work remains in this branch's history: the
+Wave-9 rebind is commit `af67ae08`, the registry row is in `7b230b4c`).
+
+Smallest unblock (owner decision): **release that lease**, or **merge
+`arena/513b1ebe` first**; then re-apply three edits at the merged head — the
+Wave-9 JSON rebind (+ supersession), the `foundation_census.py` disposition row,
+and the `docs/README.md` benchmark index row. All three were verified green
+before this revert.

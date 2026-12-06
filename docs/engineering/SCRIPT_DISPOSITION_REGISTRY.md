@@ -79,7 +79,6 @@ Blocks a merge or a release. Deterministic and network-free where possible; the 
 | `check_board_integrity.py` | `lint`, `lint-fast` | `python scripts/check_board_integrity.py` |
 | `ci_install.sh` | every job (17 invocations, 4 workflows) | `bash scripts/ci_install.sh ".[dev]"` |
 | `ci_parity.py` | — (manual) | `python scripts/ci_parity.py` |
-| `foundation_census.py` | — (manual; Phase-A inventory) | `python scripts/foundation_census.py` |
 | `continuum_gate.py` | `continuum-evidence` | `python scripts/continuum_gate.py --out ci-artifacts/continuum-gate.json` |
 | `dependency_audit.py` | `dependency-audit`, `test` | `python scripts/dependency_audit.py` |
 | `deploy_smoke.py` | — (manual) | `python scripts/deploy_smoke.py` |
