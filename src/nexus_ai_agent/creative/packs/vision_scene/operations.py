@@ -8,7 +8,6 @@ analysis. Registering the typed contract raises each operation L0 -> L1; L3
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
 
 from pydantic import BaseModel
@@ -40,9 +39,6 @@ from nexus_ai_agent.creative.studio.models import (
 #: raises :class:`VisionKernelRequiredError`, which ``error_code_of`` exposes as
 #: exactly this code; the message repeats it for human logs only.
 CODE_REQUIRES_VISION_KERNEL = "VISION_KERNEL_REQUIRED"
-
-#: Serializes check-and-register so concurrent callers cannot race a duplicate.
-_REGISTER_LOCK = threading.Lock()
 
 #: Local name (after ``scene.``) -> (input model, description, permission level).
 VISION_SCENE_SPECS: dict[str, tuple[type[BaseModel], str, PermissionLevel]] = {
@@ -78,15 +74,19 @@ def _delegate(operation_id: str) -> Callable[[Project, OperationContext], Operat
 
 
 def register_vision_scene_operations(registry: CapabilityRegistry) -> CapabilityRegistry:
-    """Register the ``scene.*`` vision operations on ``registry`` (idempotent)."""
-    with _REGISTER_LOCK:
-        for name, (model, description, permission) in VISION_SCENE_SPECS.items():
-            operation_id = f"{DOMAIN}.{name}"
-            try:
-                registry.get_spec(operation_id)
-                continue
-            except UnknownOperationError:
-                pass
+    """Register the ``scene.*`` vision operations on ``registry`` (idempotent).
+
+    Race-tolerant without a lock: a duplicate id registered concurrently between
+    our ``get_spec`` and ``register_operation`` is benign if it is now present.
+    """
+    for name, (model, description, permission) in VISION_SCENE_SPECS.items():
+        operation_id = f"{DOMAIN}.{name}"
+        try:
+            registry.get_spec(operation_id)
+            continue
+        except UnknownOperationError:
+            pass
+        try:
             registry.register_operation(
                 DOMAIN,
                 name,
@@ -100,6 +100,12 @@ def register_vision_scene_operations(registry: CapabilityRegistry) -> Capability
                     deterministic=True,
                 ),
             )
+        except ValueError:
+            # A concurrent caller may have registered this id already; that is
+            # idempotent success. Any other ValueError leaves it absent → re-raise.
+            if operation_id in registry.list_operations():
+                continue
+            raise
     return registry
 
 

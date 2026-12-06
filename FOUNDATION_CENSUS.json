@@ -380,7 +380,7 @@
         {
           "category": "api_route",
           "id": "POST /replay-verify",
-          "line": 695,
+          "line": 697,
           "module": "nexus_ai_agent.api.studio_l4_certification_api",
           "path": "src/nexus_ai_agent/api/studio_l4_certification_api.py",
           "reachability_basis": "module_reachable+router_mounted",
@@ -390,7 +390,7 @@
         {
           "category": "api_route",
           "id": "POST /canary-evaluate",
-          "line": 736,
+          "line": 738,
           "module": "nexus_ai_agent.api.studio_l4_certification_api",
           "path": "src/nexus_ai_agent/api/studio_l4_certification_api.py",
           "reachability_basis": "module_reachable+router_mounted",
@@ -400,7 +400,7 @@
         {
           "category": "api_route",
           "id": "POST /approve-operation",
-          "line": 965,
+          "line": 970,
           "module": "nexus_ai_agent.api.studio_l4_certification_api",
           "path": "src/nexus_ai_agent/api/studio_l4_certification_api.py",
           "reachability_basis": "module_reachable+router_mounted",
@@ -410,7 +410,7 @@
         {
           "category": "api_route",
           "id": "POST /certify-operation",
-          "line": 1020,
+          "line": 1025,
           "module": "nexus_ai_agent.api.studio_l4_certification_api",
           "path": "src/nexus_ai_agent/api/studio_l4_certification_api.py",
           "reachability_basis": "module_reachable+router_mounted",
@@ -420,7 +420,7 @@
         {
           "category": "api_route",
           "id": "GET /readiness",
-          "line": 1185,
+          "line": 1190,
           "module": "nexus_ai_agent.api.studio_l4_certification_api",
           "path": "src/nexus_ai_agent/api/studio_l4_certification_api.py",
           "reachability_basis": "module_reachable+router_mounted",
@@ -430,7 +430,7 @@
         {
           "category": "api_route",
           "id": "GET /surface-contracts",
-          "line": 1239,
+          "line": 1244,
           "module": "nexus_ai_agent.api.studio_l4_certification_api",
           "path": "src/nexus_ai_agent/api/studio_l4_certification_api.py",
           "reachability_basis": "module_reachable+router_mounted",
@@ -440,7 +440,7 @@
         {
           "category": "api_route",
           "id": "GET /bundles/{certification_id}",
-          "line": 1278,
+          "line": 1286,
           "module": "nexus_ai_agent.api.studio_l4_certification_api",
           "path": "src/nexus_ai_agent/api/studio_l4_certification_api.py",
           "reachability_basis": "module_reachable+router_mounted",
@@ -450,7 +450,7 @@
         {
           "category": "api_route",
           "id": "POST /editorial/allen-closure",
-          "line": 1317,
+          "line": 1326,
           "module": "nexus_ai_agent.api.studio_l4_certification_api",
           "path": "src/nexus_ai_agent/api/studio_l4_certification_api.py",
           "reachability_basis": "module_reachable+router_mounted",
@@ -460,7 +460,7 @@
         {
           "category": "api_route",
           "id": "POST /editorial/trim",
-          "line": 1323,
+          "line": 1332,
           "module": "nexus_ai_agent.api.studio_l4_certification_api",
           "path": "src/nexus_ai_agent/api/studio_l4_certification_api.py",
           "reachability_basis": "module_reachable+router_mounted",
@@ -1077,8 +1077,8 @@
     },
     "docs": {
       "summary": {
-        "count": 165,
-        "indexed": 165
+        "count": 169,
+        "indexed": 169
       },
       "units": [
         {
@@ -1455,6 +1455,12 @@
         },
         {
           "category": "doc",
+          "id": "docs/audits/FOUNDATION_CENSUS_2026-12-05.md",
+          "indexed": true,
+          "status": "REGISTERED_AND_REACHABLE"
+        },
+        {
+          "category": "doc",
           "id": "docs/audits/GATE5_CLOSURE_2026-09-24.md",
           "indexed": true,
           "status": "REGISTERED_AND_REACHABLE"
@@ -1624,6 +1630,12 @@
         {
           "category": "doc",
           "id": "docs/audits/REMEDIATION_ROUND_2026-12-04.md",
+          "indexed": true,
+          "status": "REGISTERED_AND_REACHABLE"
+        },
+        {
+          "category": "doc",
+          "id": "docs/audits/REMEDIATION_v3.13.0_DEFECT_REGISTER.md",
           "indexed": true,
           "status": "REGISTERED_AND_REACHABLE"
         },
@@ -1815,6 +1827,12 @@
         },
         {
           "category": "doc",
+          "id": "docs/audits/benchmarks/wave9_real_media_slice_35f78f4be61d.md",
+          "indexed": true,
+          "status": "REGISTERED_AND_REACHABLE"
+        },
+        {
+          "category": "doc",
           "id": "docs/audits/benchmarks/wave9_real_media_slice_bcff9fa700a5.md",
           "indexed": true,
           "status": "REGISTERED_AND_REACHABLE"
@@ -1840,6 +1858,12 @@
         {
           "category": "doc",
           "id": "docs/benchmarks/wave8_l4_and_allen_0a445869fb1b.md",
+          "indexed": true,
+          "status": "REGISTERED_AND_REACHABLE"
+        },
+        {
+          "category": "doc",
+          "id": "docs/benchmarks/wave8_l4_and_allen_9430d1bafd8d.md",
           "indexed": true,
           "status": "REGISTERED_AND_REACHABLE"
         },
@@ -10796,7 +10820,7 @@
     },
     "tests": {
       "summary": {
-        "count": 849,
+        "count": 853,
         "runner": "pytest"
       },
       "units": [
@@ -11181,6 +11205,12 @@
         {
           "category": "test",
           "id": "tests/architecture/test_wave2_scientific_and_bus_mutations.py",
+          "run_by": "pytest",
+          "status": "REGISTERED_AND_REACHABLE"
+        },
+        {
+          "category": "test",
+          "id": "tests/architecture/test_wave8_benchmark_evidence.py",
           "run_by": "pytest",
           "status": "REGISTERED_AND_REACHABLE"
         },
@@ -13502,6 +13532,12 @@
         },
         {
           "category": "test",
+          "id": "tests/unit/test_backup_and_timeout_contracts.py",
+          "run_by": "pytest",
+          "status": "REGISTERED_AND_REACHABLE"
+        },
+        {
+          "category": "test",
           "id": "tests/unit/test_backup_dr_truth.py",
           "run_by": "pytest",
           "status": "REGISTERED_AND_REACHABLE"
@@ -15446,6 +15482,12 @@
         },
         {
           "category": "test",
+          "id": "tests/unit/test_type_suppression_contracts.py",
+          "run_by": "pytest",
+          "status": "REGISTERED_AND_REACHABLE"
+        },
+        {
+          "category": "test",
           "id": "tests/unit/test_uncertainty_adapters.py",
           "run_by": "pytest",
           "status": "REGISTERED_AND_REACHABLE"
@@ -15818,6 +15860,12 @@
         },
         {
           "category": "test",
+          "id": "tests/verification/l4_canary_and_replay/test_l4_1_fixed_codes.py",
+          "run_by": "pytest",
+          "status": "REGISTERED_AND_REACHABLE"
+        },
+        {
+          "category": "test",
           "id": "tests/verification/l4_canary_and_replay/test_l4_api_coverage_branches.py",
           "run_by": "pytest",
           "status": "REGISTERED_AND_REACHABLE"
@@ -15915,10 +15963,10 @@
   },
   "schema": "foundation.census.v1",
   "snapshot": {
-    "commit": "19cf3fdf0d11773322780a81039c55422b0b679b",
+    "commit": "3a661292bb5d0b0398397df0a1b25f57672a604d",
     "concurrent_change_detected": false,
-    "dirty_tracked_paths": 10,
-    "tree": "a292611441eefd1e9885451be10bb0b44c4a4e5d",
+    "dirty_tracked_paths": 1,
+    "tree": "4fff3597a29d6822a81386ec0352ff1d005d2ae9",
     "working_tree_dirty": true
   },
   "totals": {
@@ -15927,10 +15975,10 @@
       "DOCUMENTED_NOT_IMPLEMENTED": 0,
       "IMPLEMENTED_NOT_DOCUMENTED": 0,
       "ORPHAN_UNKNOWN": 44,
-      "REGISTERED_AND_REACHABLE": 1999,
+      "REGISTERED_AND_REACHABLE": 2007,
       "REGISTERED_NOT_REACHABLE": 102,
       "TEST_ONLY": 83
     },
-    "units": 2244
+    "units": 2252
   }
 }
