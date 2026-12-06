@@ -46,7 +46,7 @@ dynamic imports. Deterministic (sha256 `1dcae9b3…` on the committed tree). **T
 
 **Ledger** `FOUNDATION_CENSUS.json` — one row per unit, one status per row.
 
-### 2.1 Inventory (Σ = 2244 units)
+### 2.1 Inventory (Σ = 2252 units)
 
 | category | units |
 |---|---|
@@ -57,15 +57,15 @@ dynamic imports. Deterministic (sha256 `1dcae9b3…` on the committed tree). **T
 | scripts (`scripts/**/*.py`) | 80 |
 | tables (`table=True` / `__tablename__`) | 43 |
 | ci_jobs (`.github/workflows`) | 27 |
-| docs (`docs/**/*.md`) | 165 |
+| docs (`docs/**/*.md`) | 169 |
 | migrations (Alembic) | 13 |
-| tests (`tests/**/*.py`, collected by pytest) | 849 |
+| tests (`tests/**/*.py`, collected by pytest) | 853 |
 
-### 2.2 Status distribution (Σ = 2244, no unit without a status)
+### 2.2 Status distribution (Σ = 2252, no unit without a status)
 
 | status | count |
 |---|---|
-| REGISTERED_AND_REACHABLE | 1999 |
+| REGISTERED_AND_REACHABLE | 2007 |
 | REGISTERED_NOT_REACHABLE | 102 |
 | TEST_ONLY | 83 |
 | ORPHAN_UNKNOWN | 44 |
@@ -261,6 +261,11 @@ token (R8)**. Left to the owner (see §8).
    workflow change must be handed to the owner as exact text.
 4. **Model lane** — the 15 model-blocked catalogue ops need a local model lane
    (fetch/hash/license/cache) before their contracts can honestly start.
+5. **Docs index (review finding #17)** — adding this report to `docs/README.md`
+   requires the exclusive lease on `docs/README.md` held by
+   `task-nagar-app-first-owner-20261205`; `agent_board.py check` exits 1 today.
+   Smallest action: the lease owner adds one audits-table row, or the lease is
+   released and this branch adds it.
 
 ## 9. Review triage — 19 Sourcery findings on PR #390 (round 2)
 
@@ -285,6 +290,6 @@ documented), or **REJECT** (with proof). Reproduced evidence lives per thread.
 | 14 | Med | dynamic imports evade the no-project-import test | **FIX** | AST check covers `importlib.import_module`/`__import__`. |
 | 15 | Med | manifest omissions go undetected | **FIX** | manifest capabilities asserted **equal** to the pack's operations (not a subset), both packs. |
 | 16 | Med | Creative Studio inventory stale | **FIX** | `docs/architecture/CREATIVE_STUDIO.md`: 11 packs / 87 pack ops / 98 runtime ops. |
-| 17 | Low | census report missing from the docs index | **FIX** | report moved to `docs/audits/` and indexed in `docs/README.md`. |
+| 17 | Low | census report missing from the docs index | **DEFER (board)** | Indexing requires editing `docs/README.md`, which `scripts/agent_board.py check` proves is exclusively leased by `task-nagar-app-first-owner-20261205` (AGENTS.md R5 hard stop). The report stays at the repo root; the index row is deferred to the lease owner or until the lease is released. |
 | 18 | Med | placeholder signature presented as Ed25519-signed | **FIX** | manifest signature set to the recognised unsigned sentinel `base64:placeholder-signed-manifest`; `test_manifest_is_an_explicit_unsigned_placeholder` (builtin packs are not external-installable). |
 | 19 | Med | (same, scene manifest) | **FIX** | as #18. |
