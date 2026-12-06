@@ -31,6 +31,7 @@ from nexus_ai_agent.creative.studio.capabilities import build_wave1_registry
 from nexus_ai_agent.creative.studio.discovery import error_code_of
 from nexus_ai_agent.creative.studio.models import (
     CommandValidationError,
+    UnknownOperationError,
     VisionKernelRequiredError,
 )
 
@@ -118,3 +119,32 @@ def test_input_models_forbid_extra_fields() -> None:
         model = registry.get_spec(operation_id).input_model
         with pytest.raises(ValidationError):
             model(unexpected=1)  # type: ignore[call-arg]
+
+
+class _DuplicateRaceRegistry:
+    """Duck-typed registry that forces the duplicate-``ValueError`` branch."""
+
+    def __init__(self, *, present: bool) -> None:
+        self._present = present
+
+    def get_spec(self, operation_id: str) -> None:
+        raise UnknownOperationError(operation_id)
+
+    def register_operation(self, _domain: str, _name: str, _spec: object) -> None:
+        raise ValueError("duplicate operation")
+
+    def list_operations(self) -> list[str]:
+        return (
+            ["scene.detect_shot_boundaries", "scene.find_subject_moment", "scene.track_object"]
+            if self._present
+            else []
+        )
+
+
+def test_registration_treats_a_concurrent_duplicate_as_idempotent() -> None:
+    register_vision_scene_operations(_DuplicateRaceRegistry(present=True))
+
+
+def test_registration_reraises_a_real_value_error() -> None:
+    with pytest.raises(ValueError):
+        register_vision_scene_operations(_DuplicateRaceRegistry(present=False))

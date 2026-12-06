@@ -31,6 +31,7 @@ from nexus_ai_agent.creative.studio.capabilities import build_wave1_registry
 from nexus_ai_agent.creative.studio.discovery import error_code_of
 from nexus_ai_agent.creative.studio.models import (
     CommandValidationError,
+    UnknownOperationError,
     VisionKernelRequiredError,
 )
 
@@ -108,3 +109,30 @@ def test_concurrent_registration_is_atomic_and_idempotent() -> None:
 def test_input_model_forbids_extra_fields() -> None:
     with pytest.raises(ValidationError):
         BackgroundBlurInput(clip_id="c", subject_mask_id="m", unexpected=1)  # type: ignore[call-arg]
+
+
+class _DuplicateRaceRegistry:
+    """Duck-typed registry that forces the duplicate-``ValueError`` branch."""
+
+    def __init__(self, *, present: bool) -> None:
+        self._present = present
+
+    def get_spec(self, operation_id: str) -> None:
+        raise UnknownOperationError(operation_id)
+
+    def register_operation(self, _domain: str, _name: str, _spec: object) -> None:
+        raise ValueError("duplicate operation")
+
+    def list_operations(self) -> list[str]:
+        return ["portrait.background_blur"] if self._present else []
+
+
+def test_registration_treats_a_concurrent_duplicate_as_idempotent() -> None:
+    # ``ValueError`` is benign only when the id is now present (race won elsewhere).
+    register_vision_portrait_operations(_DuplicateRaceRegistry(present=True))
+
+
+def test_registration_reraises_a_real_value_error() -> None:
+    # A ``ValueError`` that leaves the id absent is a real failure and must escape.
+    with pytest.raises(ValueError):
+        register_vision_portrait_operations(_DuplicateRaceRegistry(present=False))
