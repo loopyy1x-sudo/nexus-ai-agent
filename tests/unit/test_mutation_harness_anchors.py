@@ -244,12 +244,14 @@ def test_l4_certification_pins_pythonpath_to_the_tree_under_mutation(
 
 def test_ci_runs_l4_certification_campaign_in_a_detached_worktree() -> None:
     workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
-    job = workflow["jobs"]["execution-core-mutations"]
+    job = workflow["jobs"]["l4-certification-mutations"]
+    assert job["timeout-minutes"] <= 15
     step = next(
         step for step in job["steps"] if "l4_certification_mutations.py" in step.get("run", "")
     )
     assert "4/4" in step["name"]
     assert "mutation-worktree" in step["working-directory"]
+    assert any("git diff --exit-code" in s.get("run", "") for s in job["steps"])
 
 
 def test_retention_mutations_anchor_exactly_once(retention: dict[str, Any]) -> None:
