@@ -56,7 +56,7 @@ Execution-core job budget: the job's `timeout-minutes` stays at 30, and
 
 # Repository registry (main)
 
-All 71 files in `scripts/` with their category and the exact command that runs them.
+All 72 files in `scripts/` with their category and the exact command that runs them.
 A category is a *contract*, not a label: `MUTATION_HARNESS` means the harness restores every mutated
 file and re-verifies its SHA-256, and `CI_GATE` means the named workflow step fails the build.
 
@@ -88,7 +88,7 @@ Blocks a merge or a release. Deterministic and network-free where possible; the 
 | `pack_coverage.py` | `continuum-evidence` | `python scripts/pack_coverage.py --json-out ci-artifacts/pack-coverage.json` |
 | `smoke_e2e.py` | — (manual) | `python scripts/smoke_e2e.py` |
 
-## MUTATION_HARNESS (38)
+## MUTATION_HARNESS (39)
 
 Proves a guard is load-bearing: mutates source bytes, requires the named oracle to go GREEN → RED, restores every file and re-verifies its SHA-256.
 
@@ -104,6 +104,7 @@ Proves a guard is load-bearing: mutates source bytes, requires the named oracle 
 | `creative_redelivery_mutations.py` | `trust-mutations` | `python scripts/creative_redelivery_mutations.py` |
 | `durable_project_state_mutations.py` | `trust-mutations` | `python scripts/durable_project_state_mutations.py` |
 | `execution_core_mutations.py` | `execution-core-mutations` | `python scripts/execution_core_mutations.py` |
+| `l4_certification_mutations.py` | `l4-certification-mutations` | `python scripts/l4_certification_mutations.py` |
 | `execution_trace_mutations.py` | — (manual) | `python scripts/execution_trace_mutations.py` |
 | `gate5_mutation_probes.py` | `governance-mutations` | `python scripts/gate5_mutation_probes.py` |
 | `ibpc_security_mutations.py` | `trust-mutations` | `python scripts/ibpc_security_mutations.py` |

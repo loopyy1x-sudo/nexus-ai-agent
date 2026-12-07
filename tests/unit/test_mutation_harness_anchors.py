@@ -32,6 +32,7 @@ GATE5 = REPO / "scripts" / "gate5_mutation_probes.py"
 EXECUTION_CORE = REPO / "scripts" / "execution_core_mutations.py"
 RETENTION = REPO / "scripts" / "retention_verdict_mutations.py"
 DURABLE = REPO / "scripts" / "durable_project_state_mutations.py"
+L4_CERTIFICATION = REPO / "scripts" / "l4_certification_mutations.py"
 CI = REPO / ".github" / "workflows" / "ci.yml"
 
 
@@ -67,6 +68,11 @@ def retention() -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def durable() -> dict[str, Any]:
     return _load(DURABLE)
+
+
+@pytest.fixture(scope="module")
+def l4_certification() -> dict[str, Any]:
+    return _load(L4_CERTIFICATION)
 
 
 def test_referee_mutations_anchor_exactly_once_in_agent_board(referee: dict[str, Any]) -> None:
@@ -201,6 +207,51 @@ def test_ci_runs_execution_core_campaign_in_a_detached_worktree() -> None:
     assert "mutation-worktree" in step["working-directory"]
     assert any("git diff --exit-code" in run for run in runs)
     assert any("git worktree remove --force" in run for run in runs)
+
+
+def test_l4_certification_mutations_anchor_exactly_once(
+    l4_certification: dict[str, Any],
+) -> None:
+    source = Path(l4_certification["TARGET"]).read_text(encoding="utf-8")
+    drift = {
+        mutation.name: source.count(mutation.old)
+        for mutation in l4_certification["MUTATIONS"]
+        if source.count(mutation.old) != 1
+    }
+    assert drift == {}, f"L4 certification anchors must occur exactly once: {drift}"
+    assert len(l4_certification["MUTATIONS"]) == 4
+
+
+def test_l4_certification_pins_pythonpath_to_the_tree_under_mutation(
+    l4_certification: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    class _Done:
+        returncode = 0
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> _Done:
+        seen["cmd"] = cmd
+        seen.update(kwargs)
+        return _Done()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert l4_certification["_run_tests"]() == 0
+    assert seen["env"]["PYTHONPATH"] == str(Path(l4_certification["ROOT"]) / "src")
+    assert Path(seen["cwd"]) == Path(l4_certification["ROOT"])
+    assert "no:cacheprovider" in seen["cmd"]
+
+
+def test_ci_runs_l4_certification_campaign_in_a_detached_worktree() -> None:
+    workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
+    job = workflow["jobs"]["l4-certification-mutations"]
+    assert job["timeout-minutes"] <= 15
+    step = next(
+        step for step in job["steps"] if "l4_certification_mutations.py" in step.get("run", "")
+    )
+    assert "4/4" in step["name"]
+    assert "mutation-worktree" in step["working-directory"]
+    assert any("git diff --exit-code" in s.get("run", "") for s in job["steps"])
 
 
 def test_retention_mutations_anchor_exactly_once(retention: dict[str, Any]) -> None:
