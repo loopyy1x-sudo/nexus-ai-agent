@@ -65,6 +65,7 @@ from nexus_ai_agent.nagar.l4_proof_engine import (
     L4AcceptanceGateId,
     L4OperationProofRecord,
     L4ProductionTelemetryRecord,
+    L4VerificationResult,
     evaluate_gates,
     seal_l4_proof,
     verify_l4_claim,
@@ -144,6 +145,11 @@ ENV_KEY_ID: Final[str] = "NEXUS_L4_CERT_KEY_ID"
 ENV_KEYRING_PATH: Final[str] = "NEXUS_L4_CERT_KEYRING_PATH"
 ENV_NEXUS_ENV: Final[str] = "NEXUS_ENV"
 ENV_REQUIRE_CONFIGURED_KEYS: Final[str] = "NEXUS_L4_REQUIRE_CONFIGURED_KEYS"
+ENV_L4_CERT_DIAGNOSTICS: Final[str] = "NEXUS_L4_CERT_DIAGNOSTICS"
+ENV_L4_CERT_DIAGNOSTICS_PATH: Final[str] = "NEXUS_L4_CERT_DIAGNOSTICS_PATH"
+DEFAULT_L4_CERT_DIAGNOSTICS_PATH: Final[Path] = Path(
+    "ci-artifacts/l4-certification-diagnostics.json"
+)
 
 _WAL_PRAGMAS: Final[tuple[str, ...]] = (
     "PRAGMA journal_mode=WAL;",
@@ -651,6 +657,112 @@ def _run_active_one_byte_tamper_probe(
         return False  # pragma: no cover - Ed25519 forgery guard
 
     return True
+
+
+def _l4_certification_diagnostics_enabled() -> bool:
+    return os.environ.get(ENV_L4_CERT_DIAGNOSTICS, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _write_l4_certification_diagnostics(
+    *,
+    certification_id: str,
+    operation_id: str,
+    actor_id: str,
+    idempotency_key: str,
+    certified: bool,
+    prelim_certified: bool,
+    gate_map: Mapping[str, bool],
+    proof_record: L4OperationProofRecord,
+    proof_ver: L4VerificationResult,
+    replay_report: DeterministicReplayReport,
+    canary_report: CanaryGateReport,
+    baseline_latencies_ms: Sequence[float],
+    canary_latencies_ms: Sequence[float],
+    golden_summary: Mapping[str, Any],
+    recorded_at: str,
+    attempt_fencing_token: int,
+) -> None:
+    """Best-effort, default-off forensic artifact for a refused certification.
+
+    This must never change the certification verdict: it is written only after
+    ``certified_final`` is already False, and any write failure is logged rather
+    than raised.  The payload deliberately contains no key material.
+    """
+    if not _l4_certification_diagnostics_enabled():
+        return
+    raw_path = os.environ.get(ENV_L4_CERT_DIAGNOSTICS_PATH, "").strip()
+    target = Path(raw_path) if raw_path else DEFAULT_L4_CERT_DIAGNOSTICS_PATH
+    measured_trial_latencies_ms = [
+        float(trial.latency_ns) / 1_000_000.0 for trial in replay_report.trials
+    ]
+    payload = {
+        "schema": "l4-certification-diagnostics/v1",
+        "certification_id": certification_id,
+        "operation_id": operation_id,
+        "actor_id": actor_id,
+        "idempotency_key": idempotency_key,
+        "certified": certified,
+        "prelim_certified": prelim_certified,
+        "gate_map": dict(gate_map),
+        "gate_details": [
+            {
+                "gate_id": gate.gate_id.value,
+                "passed": gate.passed,
+                "epistemic_state": gate.epistemic_state,
+                "notes": gate.notes,
+            }
+            for gate in proof_record.gates
+        ],
+        "proof_verification": {
+            "ok": proof_ver.ok,
+            "failures": list(proof_ver.failures),
+            "proof_digest": proof_ver.proof_digest,
+        },
+        "replay": {
+            "verdict": replay_report.verdict.value,
+            "trial_count": replay_report.trial_count,
+            "unique_output_hashes": list(replay_report.unique_output_hashes),
+            "unique_receipt_hashes": list(replay_report.unique_receipt_hashes),
+            "covariance_is_psd": replay_report.covariance_is_psd,
+            "zero_resource_leaks": replay_report.zero_resource_leaks,
+            "atomic_publish_verified": replay_report.atomic_publish_verified,
+            "real_runtime_handler_invoked": replay_report.real_runtime_handler_invoked,
+            "authority_bridge_verified": replay_report.authority_bridge_verified,
+            "latency_mean_ms": replay_report.latency_mean_ms,
+            "latency_p95_ms": replay_report.latency_p95_ms,
+            "max_memory_delta_bytes": replay_report.max_memory_delta_bytes,
+        },
+        "canary": {
+            "decision": canary_report.overall_decision.value,
+            "slo_burn_state": str(
+                getattr(canary_report.slo_burn_state, "value", canary_report.slo_burn_state)
+            ),
+            "proof_engine_gum_state": canary_report.proof_engine_gum_state,
+            "telemetry_stale": bool(canary_report.metadata.get("telemetry_stale", False)),
+            "burn_windows": [window.to_dict() for window in canary_report.burn_windows],
+        },
+        "baseline_latencies_ms": list(baseline_latencies_ms),
+        "canary_latencies_ms": list(canary_latencies_ms),
+        "measured_trial_latencies_ms": measured_trial_latencies_ms,
+        "golden_certificate_summary": dict(golden_summary),
+        "recorded_at": recorded_at,
+        "attempt_fencing_token": attempt_fencing_token,
+    }
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".tmp")
+        temporary.write_text(
+            json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary, target)
+    except Exception:  # noqa: BLE001 - diagnostics must never mask the real verdict
+        _LOGGER.exception("failed to write L4 certification diagnostics artifact")
 
 
 _SCHEMA_KEYRING = """
@@ -3156,6 +3268,25 @@ class L4CertificationLedgerStore:
                 if effective_golden and operation_id in CERTIFIED_OPERATIONS:
                     prelim_certified = prelim_certified and bool(golden_summary.get("certified"))
                 certified_final = prelim_certified and proof_ver.ok
+                if not certified_final:
+                    _write_l4_certification_diagnostics(
+                        certification_id=cert_id,
+                        operation_id=operation_id,
+                        actor_id=verified_actor_id,
+                        idempotency_key=resolved_idem_key,
+                        certified=certified_final,
+                        prelim_certified=prelim_certified,
+                        gate_map=gate_map,
+                        proof_record=proof_record,
+                        proof_ver=proof_ver,
+                        replay_report=replay_report,
+                        canary_report=canary_report,
+                        baseline_latencies_ms=clean_baseline_lat,
+                        canary_latencies_ms=clean_canary_lat,
+                        golden_summary=golden_summary,
+                        recorded_at=recorded_at,
+                        attempt_fencing_token=attempt_fencing_token,
+                    )
                 if certified_final:
                     self._evidence_recorder.record(proof_record, key_ring=self._key_ring)
                 else:
