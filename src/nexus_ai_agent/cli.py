@@ -692,6 +692,87 @@ def packs_activate(
     typer.echo(f"✓ {pack.package_id} is active ({len(pack.manifest.capabilities)} capabilities)")
 
 
+@packs_app.command("doctor")
+def packs_doctor(
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+) -> None:
+    """One health check: manifests verify, capabilities resolve, composition is consistent."""
+    from nexus_ai_agent.creative.packs.manifest import PackManifestError
+    from nexus_ai_agent.creative.packs.runtime import composition_issues, stale_capabilities
+
+    registry = _packs_registry()
+    try:
+        registry.register_builtin()
+    except PackManifestError as exc:
+        typer.echo(f"✗ {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    packs = registry.builtin_packs()
+    composition = composition_issues()
+    stale = stale_capabilities()
+
+    rows: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for pack in packs:
+        errors = [f"{issue.code}: {issue.message}" for issue in pack.report.errors]
+        rows.append(
+            {
+                "package_id": pack.package_id,
+                "version": pack.manifest.version,
+                "ok": pack.report.ok,
+                "signature_state": pack.report.signature_state,
+                "active": pack.active,
+                "capabilities": len(pack.manifest.capabilities),
+                "pending_capabilities": list(pack.pending_capabilities),
+                "errors": errors,
+            }
+        )
+        problems.extend(f"{pack.package_id}: {error}" for error in errors)
+        problems.extend(
+            f"{pack.package_id}: pending capability {capability}"
+            for capability in pack.pending_capabilities
+        )
+    problems.extend(f"composition: {issue}" for issue in composition)
+    for package_id, capabilities in sorted(stale.items()):
+        problems.extend(f"stale: {package_id}: {capability}" for capability in capabilities)
+
+    healthy = not problems
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {
+                    "ok": healthy,
+                    "packs": rows,
+                    "composition_issues": list(composition),
+                    "stale_capabilities": {
+                        package_id: list(capabilities)
+                        for package_id, capabilities in sorted(stale.items())
+                    },
+                    "problems": problems,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        typer.echo(f"{len(packs)} capability pack(s) checked")
+        for row in rows:
+            marker = "✓" if row["ok"] and not row["pending_capabilities"] else "✗"
+            typer.echo(
+                f"  {marker} {row['package_id']} {row['version']} — "
+                f"{row['capabilities']} capabilities · signature={row['signature_state']}"
+            )
+        if healthy:
+            typer.echo("✓ packs doctor: healthy")
+        else:
+            typer.echo(f"✗ packs doctor: {len(problems)} issue(s)")
+            for problem in problems:
+                typer.echo(f"  ✗ {problem}")
+
+    if not healthy:
+        raise typer.Exit(code=1)
+
+
 # ── Wave 2b: nexus slideshow — planning surface of the slideshow pack ──
 
 
