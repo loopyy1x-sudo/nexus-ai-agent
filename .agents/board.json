@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-07T10:33:44Z",
+  "updated_at": "2026-12-07T19:01:44Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1467,6 +1467,18 @@
         "src/nexus_ai_agent/storage/",
         "tests/architecture/",
         "tests/unit/"
+      ]
+    },
+    {
+      "id": "l4-certification-diagnostics",
+      "description": "L4 certification failure diagnostics, deterministic gate reproduction, and mutation coverage",
+      "paths": [
+        ".agents/board.json",
+        "src/nexus_ai_agent/verification/l4_canary_and_replay/l4_certification_orchestrator.py",
+        "tests/verification/l4_canary_and_replay/test_l4_certification_diagnostics.py",
+        "scripts/l4_certification_mutations.py",
+        "tests/unit/test_mutation_harness_anchors.py",
+        ".github/workflows/ci.yml"
       ]
     }
   ],
@@ -9365,6 +9377,46 @@
       "ttl_hours": 24,
       "gates_owner": false,
       "note_fa": "واگذاری مشروط مالک؛ شروع فقط پس از ادغام PR 386 و اخذ lease مستقل."
+    },
+    {
+      "task": "task-l4-certification-diagnostics",
+      "title": "L4 certification failure diagnostics + deterministic G6/G10 repro",
+      "title_fa": "تشخیص شکست گواهی L4 و بازتولید قطعی G6/G10",
+      "zone": "l4-certification-diagnostics",
+      "priority": "P0",
+      "status": "active",
+      "scope": "Emit a complete gate-by-gate diagnostics artifact on certified_final=False behind a default-off env flag; add a deterministic zero-variance latency test that proves G6/G10 refusal; mutation-kill every new guard.",
+      "scope_fa": "در رخداد certified_final=False یک مصنوع تشخیصی کامل gate-by-gate پشت env flag پیش‌فرض خاموش تولید شود؛ یک تست قطعی با واریانس صفر latency مسیر G6/G10 را اثبات کند؛ هر گارد جدید با mutation کشته شود.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "Every future certified_final=False event writes ci-artifacts/l4-certification-diagnostics.json containing gate_map, gate_details, proof_verification.failures, measured trial latencies, actor_id, operation_id, and idempotency_key.",
+        "At least one deterministic test reproduces certified_final=False via zero-variance measured latency with G6 and G10 false.",
+        "The new mutation campaign kills every diagnostics guard and the CI step/anchors stay in sync."
+      ],
+      "evidence_required": [
+        "Exact command + observed output + tested SHA for the diagnostics test.",
+        "Exact command + observed output + tested SHA for the mutation campaign (4/4 killed).",
+        "CI job/step name and artifact-upload proof."
+      ],
+      "proof_required": [
+        "pytest -q tests/verification/l4_canary_and_replay/test_l4_certification_diagnostics.py",
+        "python scripts/l4_certification_mutations.py",
+        "CI run with artifact upload on failure"
+      ],
+      "exclusive_paths": [
+        ".agents/board.json",
+        "src/nexus_ai_agent/verification/l4_canary_and_replay/l4_certification_orchestrator.py",
+        "tests/verification/l4_canary_and_replay/test_l4_certification_diagnostics.py",
+        "scripts/l4_certification_mutations.py",
+        "tests/unit/test_mutation_harness_anchors.py",
+        ".github/workflows/ci.yml"
+      ],
+      "agent_branch": "feat/l4-cert-diagnostics-20261207",
+      "claimed_at": "2026-12-07T19:01:44Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": ""
     }
   ],
   "deferred_log": [
