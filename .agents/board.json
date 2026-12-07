@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-05T14:11:57Z",
+  "updated_at": "2026-12-07T07:44:31Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1476,7 +1476,7 @@
       "title": "NAGAR app-first capability audit and storage honesty",
       "zone": "pr-backlog-studio",
       "priority": "P0",
-      "status": "active",
+      "status": "expired",
       "scope": "Owner-delegated bounded storage honesty, audit, Studio UI and download_cmd-only handler patch; CI mutation wiring is separately queued after PR #386 merge; no other PR #386/#387 edits.",
       "acceptance_criteria": [
         "Reproduce storage acknowledgement without recoverability, then add fail-closed, digest-verified read-back with regression tests.",
@@ -1513,7 +1513,8 @@
       "generation": 1,
       "base_sha": "3c7c85474a76cd31adf1dd371da4ca05feb7465f",
       "note_fa": "واگذاری مستقیم مالک (Majid) در پرامپت مأموریت NAGAR App-First، ۲۰۲۶-۱۲-۰۵؛ مجوز محدود تابع download_cmd بر اساس منشور خودمختاری مالک.",
-      "note": ""
+      "note": "",
+      "release_reason": "auto-released by gc at 2026-12-07T06:59:04Z (stale active lease)"
     },
     {
       "task": "task-131",
@@ -2663,14 +2664,19 @@
       "title_fa": "",
       "zone": "cli-packs-registry",
       "priority": "P1",
-      "status": "queued",
+      "status": "active",
       "scope": "one command combining verify + list + composition issues; sequenced after PR#33",
       "scope_fa": "one command combining verify + list + composition issues; sequenced after PR#33",
       "prerequisites": [],
       "acceptance_criteria": [
         "doctor exits non-zero on real issues; golden CLI test added"
       ],
-      "note": "canonical ID resolved 2026-09-22"
+      "note": "",
+      "agent_branch": "feat/task-155-packs-doctor",
+      "claimed_at": "2026-12-07T07:44:31Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1
     },
     {
       "task": "task-156-color-lane-ops",
