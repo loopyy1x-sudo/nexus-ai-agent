@@ -1478,7 +1478,14 @@
         "tests/verification/l4_canary_and_replay/test_l4_certification_diagnostics.py",
         "scripts/l4_certification_mutations.py",
         "tests/unit/test_mutation_harness_anchors.py",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "OPERATION_TRUTH.json",
+        "OPERATION_CONTRACT_MATRIX.md",
+        "L0_L4_MATURITY.md",
+        "RECONCILIATION.md",
+        "OPERATION_WAVE_PLAN.md",
+        "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
+        "docs/audits/benchmarks/"
       ]
     }
   ],
@@ -9409,14 +9416,21 @@
         "tests/verification/l4_canary_and_replay/test_l4_certification_diagnostics.py",
         "scripts/l4_certification_mutations.py",
         "tests/unit/test_mutation_harness_anchors.py",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "OPERATION_TRUTH.json",
+        "OPERATION_CONTRACT_MATRIX.md",
+        "L0_L4_MATURITY.md",
+        "RECONCILIATION.md",
+        "OPERATION_WAVE_PLAN.md",
+        "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
+        "docs/audits/benchmarks/"
       ],
       "agent_branch": "feat/l4-cert-diagnostics-20261207",
       "claimed_at": "2026-12-07T19:01:44Z",
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 1,
-      "note": ""
+      "note": "Owner mission 2026-12-07: PR #1 was already merged as caad1544. L4 diagnostics follow-up; generated truth projection, script registry and Wave-9 evidence are in scope because the new test/script changes them."
     }
   ],
   "deferred_log": [
