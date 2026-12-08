@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-08T06:31:45Z",
+  "updated_at": "2026-12-08T07:23:13Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9528,7 +9528,7 @@
       "title_fa": ".Invariant سطح schema: ردیف‌های در پرواز همیشه started_at دارند",
       "zone": "storage-observability",
       "priority": "P2",
-      "status": "active",
+      "status": "done",
       "scope": "Schema-level invariant: in-flight rows always carry started_at",
       "scope_fa": "نبود started_at حالت مبهم می‌سازد (fail-closed اما غیرقابل بازیابی)؛ بهتر است از ریشه ناممکن شود.",
       "prerequisites": [],
@@ -9544,12 +9544,12 @@
         "migrations/"
       ],
       "owner_hint": "",
-      "agent_branch": "openhands/nagar-truth-reconciliation-20261208",
-      "claimed_at": "2026-12-08T06:31:45Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 1,
-      "note": "CLAIMED 2026-12-08. Path scope corrected: the authoritative queue is raw SQLite in in_process_job_queue.py; a migrations/ file alone cannot enforce it. Task-256 is done, so the queue path is free. Acceptance: trigger/CHECK rejects processing/verifying with null/blank started_at; corrupted-row fail-closed tests; SQLite + Postgres lanes."
+      "note": "CLOSED 2026-12-08 by implementation evidence: SQLite INSERT/UPDATE triggers nexus_job_queue_inflight_started_at_insert/update reject processing/verifying rows with NULL or blank started_at. Corrupted-row path preserved: test_legacy_inflight_row_without_started_at_remains_fail_closed and test_reconcile_refuses_an_in_flight_row_whose_age_is_unprovable (which explicitly drops the trigger to simulate a pre-upgrade sidecar). Upgrade is idempotent. Commands: pytest tests/integration/test_in_process_job_queue.py tests/integration/test_job_queue_heartbeat.py (62 passed); pytest tests/integration/test_execution_native_backend.py (35 passed). PostgreSQL lane remains open as task-259-postgres-schema-lane. GitHub CI not live-verified (owner account suspended, API 403)."
     },
     {
       "task": "task-262-quarantine-retention",
@@ -9557,7 +9557,7 @@
       "title_fa": "نگهداری محدود برای درخت‌های پزشکی قانونی _quarantine",
       "zone": "execution-core",
       "priority": "P3",
-      "status": "active",
+      "status": "done",
       "scope": "Bounded retention for _quarantine forensic trees",
       "scope_fa": "quarantine داده را برای همیشه نگه می‌دارد؛ در تولید رشد بدون حد می‌شود.",
       "prerequisites": [],
@@ -9573,12 +9573,42 @@
         "src/nexus_ai_agent/creative/render_jobs.py"
       ],
       "owner_hint": "",
-      "agent_branch": "openhands/nagar-truth-reconciliation-20261208",
-      "claimed_at": "2026-12-08T06:31:45Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 1,
-      "note": "CLAIMED 2026-12-08. Current staging retention is boundary-safe and defaults to KEEP, but decisions are in-memory and production render_jobs hardcodes a policy. Scope adds a durable decision journal, explicit operator policy (default KEEP), forensic holds, and keeps WorkspaceFilesystem as the only boundary."
+      "note": "CLOSED 2026-12-08 by implementation evidence: QuarantineRetentionPolicy (age/size bounds, default KEEP, forensic holds) + append-only retention_journal.jsonl through WorkspaceFilesystem; production creative/render_jobs.py stale-attempt path now reads NEXUS_QUARANTINE_* instead of a hardcoded policy. Boundary tests cover symlinked root/job dir/journal/tree leaf and path escapes. Command: pytest tests/unit/test_execution_staging.py (67 passed). GitHub CI not live-verified (owner account suspended, API 403)."
+    },
+    {
+      "task": "wave3-provenance-production-reconciler",
+      "title": "Wire the queue-owned provenance outbox into a production reconciliation root",
+      "title_fa": "اتصال outbox پیشینه به یک ریشهٔ تولیدی",
+      "why_fa": "OutboxReconciler exists and is tested but no composition root drains it in production.",
+      "zone": "provenance-ledger",
+      "priority": "P1",
+      "status": "done",
+      "scope": "A production startup/CLI root drains PENDING provenance_outbox rows into the one durable CreativeGraph; replay is idempotent, crash-recoverable and fail-closed; queue events remain transactionally inserted; no second outbox.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "a production startup/CLI root drains PENDING provenance_outbox rows into the durable CreativeGraph",
+        "reconciliation is idempotent, crash-recoverable and fail-closed",
+        "queue events stay transactionally inserted with queue transitions",
+        "no second outbox is introduced"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/provenance/paths.py",
+        "src/nexus_ai_agent/provenance/reconcile.py",
+        "src/nexus_ai_agent/provenance/__init__.py"
+      ],
+      "owner_hint": "",
+      "agent_branch": "",
+      "claimed_at": null,
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 0,
+      "note": "CLOSED 2026-12-08: reconcile_queue_provenance() drains the existing queue-owned provenance_outbox into the one durable CreativeGraph sidecar. Wired into bot startup, every terminal job completion, and CLI `nexus jobs reconcile-provenance`. Evidence failures degrade startup status/logging, never execution. No second outbox/graph/queue. Replay test resets applied rows to PENDING and proves node counts do not grow. Command: pytest tests/integration/test_provenance_production_reconciler.py tests/integration/test_composition_root_runtime.py tests/integration/test_production_dr_composition_root.py tests/integration/test_gate5_closure.py (42 passed). GitHub CI not live-verified (owner account suspended, API 403)."
     }
   ],
   "deferred_log": [
@@ -9699,44 +9729,6 @@
   ],
   "next_work": [
     {
-      "id": "task-259-inflight-started-at-schema-invariant",
-      "priority": "P2",
-      "zone": "storage-observability",
-      "title": "Schema-level invariant: in-flight rows always carry started_at",
-      "title_fa": ".Invariant سطح schema: ردیف‌های در پرواز همیشه started_at دارند",
-      "why_fa": "نبود started_at حالت مبهم می‌سازد (fail-closed اما غیرقابل بازیابی)؛ بهتر است از ریشه ناممکن شود.",
-      "acceptance_criteria": [
-        "CHECK constraint or trigger rejects in-flight status without started_at",
-        "recovery semantics documented; migration green on sqlite + postgres lanes",
-        "tests cover the corrupted-row path (fail-closed behaviour preserved)"
-      ],
-      "exclusive_paths": [
-        "migrations/",
-        "tests/integration/test_in_process_job_queue.py"
-      ],
-      "prerequisites": []
-    },
-    {
-      "id": "task-262-quarantine-retention",
-      "priority": "P3",
-      "zone": "execution-core",
-      "title": "Bounded retention for _quarantine forensic trees",
-      "title_fa": "نگهداری محدود برای درخت‌های پزشکی قانونی _quarantine",
-      "why_fa": "quarantine داده را برای همیشه نگه می‌دارد؛ در تولید رشد بدون حد می‌شود.",
-      "acceptance_criteria": [
-        "age/size-bounded retention with an explicit operator switch (default: keep)",
-        "deletion is boundary-safe (same WorkspaceFilesystem rules) and journaled",
-        "tests: malicious retention paths cannot escape the root"
-      ],
-      "exclusive_paths": [
-        "src/nexus_ai_agent/execution/staging.py",
-        "tests/unit/test_execution_staging.py"
-      ],
-      "prerequisites": [
-        "task-254 merged"
-      ]
-    },
-    {
       "id": "task-282-slice-3-provenance-passport-link",
       "priority": "P1",
       "zone": "provenance-ledger",
@@ -9789,27 +9781,6 @@
       "prerequisites": [
         "Stage 2-A merged"
       ]
-    },
-    {
-      "id": "wave3-provenance-production-reconciler",
-      "priority": "P1",
-      "zone": "provenance-ledger",
-      "title": "Wire the queue-owned provenance outbox into a production reconciliation root",
-      "title_fa": "اتصال outbox پیشینه به یک ریشهٔ تولیدی",
-      "why_fa": "OutboxReconciler exists and is tested but no composition root drains it in production.",
-      "acceptance_criteria": [
-        "a production startup/CLI root drains PENDING provenance_outbox rows into the durable CreativeGraph",
-        "reconciliation is idempotent, crash-recoverable and fail-closed",
-        "queue events stay transactionally inserted with queue transitions",
-        "no second outbox is introduced"
-      ],
-      "exclusive_paths": [
-        "src/nexus_ai_agent/bot/app.py",
-        "src/nexus_ai_agent/cli.py",
-        "src/nexus_ai_agent/provenance/paths.py",
-        "tests/integration/test_wave2_provenance_end_to_end.py"
-      ],
-      "prerequisites": []
     },
     {
       "id": "wave3-spine-durable-planning-sync",
@@ -9887,6 +9858,64 @@
         "tests/integration/test_durable_project_revision_pinning.py"
       ],
       "prerequisites": []
+    },
+    {
+      "id": "wave3-provenance-reconcile-observability",
+      "priority": "P2",
+      "zone": "provenance-ledger",
+      "title": "Expose provenance reconciliation health without turning evidence into authority",
+      "title_fa": "نمایش سلامت همگام‌سازی پیشینه بدون تبدیل شواهد به مرجعیت",
+      "why_fa": "اکنون شکست همگام‌سازی فقط لاگ می‌شود؛ اپراتور باید شمارش pending/failed و آخرین موفقیت را ببیند.",
+      "acceptance_criteria": [
+        "startup status and a read-only health surface expose last reconcile scanned/applied/failed counters",
+        "a persistent failure is visible without blocking job execution or fabricating graph state",
+        "tests prove the surface is read-only and never mutates the queue or graph"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/provenance/reconcile.py",
+        "tests/integration/test_provenance_reconcile_observability.py"
+      ],
+      "prerequisites": [
+        "wave3-provenance-production-reconciler"
+      ]
+    },
+    {
+      "id": "task-262-retention-operator-runbook",
+      "priority": "P3",
+      "zone": "execution-core",
+      "title": "Document the quarantine retention operator switch and journal",
+      "title_fa": "مستندسازی کلید اپراتوری نگهداری قرنطینه و ژورنال آن",
+      "why_fa": "پیش‌فرض KEEP امن است، اما اپراتور باید بداند چگونه age/size/forensic hold را فعال و ژورنال را بازرسی کند.",
+      "acceptance_criteria": [
+        "runbook names every NEXUS_QUARANTINE_* variable, its units and default KEEP behavior",
+        "journal schema and forensic-hold recovery are documented with one worked example",
+        "no runtime or retention-policy change"
+      ],
+      "exclusive_paths": [
+        "docs/architecture/QUARANTINE_RETENTION.md"
+      ],
+      "prerequisites": [
+        "task-262-quarantine-retention"
+      ]
+    },
+    {
+      "id": "task-282-slice-5-provenance-reconcile-failure-test",
+      "priority": "P2",
+      "zone": "provenance-ledger",
+      "title": "Prove outbox rows stay pending when the durable graph write fails",
+      "title_fa": "اثبات باقی‌ماندن ردیف‌های outbox هنگام شکست نوشتن گراف پایدار",
+      "why_fa": "idempotency پوشش داده شده، اما مسیر شکست نوشتن گراف و بازیابی بعدی هنوز صریح نیست.",
+      "acceptance_criteria": [
+        "a forced graph write failure leaves the outbox row PENDING with a recorded error",
+        "a later healthy retry applies exactly once and produces no duplicate nodes",
+        "the test uses the real queue sidecar and real CreativeGraph, not a mock"
+      ],
+      "exclusive_paths": [
+        "tests/integration/test_provenance_reconcile_failure.py"
+      ],
+      "prerequisites": [
+        "wave3-provenance-production-reconciler"
+      ]
     }
   ],
   "history": {
