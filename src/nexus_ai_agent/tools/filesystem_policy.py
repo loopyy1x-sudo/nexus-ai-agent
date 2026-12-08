@@ -617,7 +617,8 @@ class WorkspaceFilesystem:
 
             try:
                 with self._parent_fd(parts, create=True) as (parent_fd, name):
-                    assert name is not None
+                    if name is None:
+                        raise FilesystemBoundaryError("lock path has no leaf")
                     flags = os.O_CREAT | os.O_RDWR | _NOFOLLOW | _CLOEXEC | _NONBLOCK
                     try:
                         fd = os.open(name, flags, 0o600, dir_fd=parent_fd)
