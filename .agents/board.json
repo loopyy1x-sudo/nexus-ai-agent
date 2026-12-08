@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-07T23:31:00Z",
+  "updated_at": "2026-12-08T06:31:45Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -621,7 +621,10 @@
       "paths": [
         "src/nexus_ai_agent/storage/",
         "docs/ops/",
-        "tests/unit/test_storage_wal_init_race.py"
+        "tests/unit/test_storage_wal_init_race.py",
+        "src/nexus_ai_agent/adapters/in_process_job_queue.py",
+        "tests/integration/test_in_process_job_queue.py",
+        "migrations/"
       ],
       "note": "storage observability (queued)"
     },
@@ -642,7 +645,9 @@
     {
       "id": "storage-resilience",
       "paths": [
-        "src/nexus_ai_agent/storage/resilience.py"
+        "src/nexus_ai_agent/storage/resilience.py",
+        "src/nexus_ai_agent/adapters/in_process_job_queue.py",
+        "tests/integration/test_in_process_job_queue.py"
       ],
       "note": "historical storage resilience (PR#43)"
     },
@@ -684,7 +689,8 @@
         "tests/architecture/test_provenance_boundary.py",
         "docs/architecture/PROVENANCE_LEDGER.md",
         "tests/unit/test_creative_graph.py",
-        "tests/unit/test_creative_graph_mutations.py"
+        "tests/unit/test_creative_graph_mutations.py",
+        "tests/integration/test_wave2_provenance_end_to_end.py"
       ]
     },
     {
@@ -808,7 +814,9 @@
         "src/nexus_ai_agent/tools/filesystem_policy.py",
         "tests/integration/test_job_queue_heartbeat.py",
         "tests/integration/test_execution_process_crash.py",
-        "tests/unit/test_mutation_harness_anchors.py"
+        "tests/unit/test_mutation_harness_anchors.py",
+        "src/nexus_ai_agent/creative/render_jobs.py",
+        "tests/integration/test_creative_chain_e2e.py"
       ]
     },
     {
@@ -4697,7 +4705,7 @@
       "why_fa": "اکنون تنها سنجهٔ staleness سن started_at است؛ worker کندِ زنده ممکن است واجد شرایط takeover شود.",
       "zone": "execution-core",
       "priority": "P1",
-      "status": "queued",
+      "status": "done",
       "scope": "Measure liveness by silence, not only by age. An in-flight queue row carries a queue-owned last-heartbeat fact that a working worker refreshes, and the staleness decision (recover_job / takeover-candidate filtering, the ``stale_after`` window) consults it: a beating row is never a takeover candidate however old ``started_at`` is, while a row with a proven heartbeat strictly older than the window retains the existing fenced takeover semantics. Fail closed in normal recovery: a missing, null, invalid or unprovable heartbeat means UNKNOWN liveness, not evidence of freshness or death; refuse automatic takeover regardless of started_at age, including after upgrade. Do not synthesize heartbeat values from started_at, migration time or wall-clock age. The column is queue-owned and additive — ``InProcessJobQueue._initialize_db`` already backfills missing columns through its ``additions`` map — so no alembic migration under ``migrations/`` is required, and ``migrations/`` stays out of scope (it is task-259's declared surface). New test file ``tests/integration/test_job_queue_heartbeat.py`` carries the proof; ``tests/integration/test_execution_native_backend.py`` is explicitly NOT in scope for this task and must be read, not edited. UPGRADE/RECOVERY CONTRACT: pause admissions and automatic reconciliation, drain old workers to terminal states where possible, then stop and fence every old worker (including restart paths) before additive schema upgrade. Preserve existing identities, attempts, history and terminal results; legacy in-flight rows retain an unknown heartbeat. If an original worker has stopped, an authorized operator must first prove exclusive maintenance ownership of the affected queue and prevent all old workers from returning. In that controlled context only, use the existing queue.cancel(job_id, expected_attempt=current_attempt) API to reopen the exact abandoned attempt, preserving its JOB_REOPENED audit and CAS fencing; do not use raw SQL, invent a heartbeat, weaken runtime recover_job, or call broad startup takeover as a shortcut. A missing/invalid attempt, ownership uncertainty, lost CAS, or unverified external side effects stops recovery with the row/evidence preserved for investigation. After a successful fenced cancellation, reconcile prior outputs and establish retry/idempotency safety before resume_pending_jobs on the same job identity; a successor reservation receives a higher attempt and establishes its own real heartbeat. Repeated cancellation must not affect a newer attempt or reopen terminal results. This is a future implementation/operator contract, not evidence that heartbeat migration or an operator CLI already exists.",
       "prerequisites": [
         "task-254-execution-core-v1"
@@ -4721,12 +4729,12 @@
         "tests/integration/test_job_queue_heartbeat.py"
       ],
       "owner_hint": "ARENA-A is the exclusive Task-256 implementation agent. This record is a registration, not an assignment: the lease is empty and ARENA-A takes it itself through the official CLI.",
-      "note": "REGISTERED UNCLAIMED (board-only coordination fix, ARENA-B). Root cause of the rejection: ``scripts/agent_board.py`` resolves a task only through ``claims`` (``_find``), while Task-256 existed solely in ``next_work``; ``claim`` therefore refused it with 'task not found' and exit 2, and ``next`` never offered it. The lease fields are deliberately empty — status queued, agent_branch '', claimed_at null, generation 0 — so ARENA-A claims it itself: at generation 0 a fresh lease needs no ``--expected-generation`` token (task-219 fencing semantics) and the claim advances the epoch to 1. No lease, owner or gate is asserted on anyone's behalf here. PATH CHOICE: the dedicated heartbeat test replaces ``test_execution_native_backend.py`` in this task's exclusive paths by owner direction, and the choice is mechanically justified — open PR #200 carries an ACTIVE task-265 lease on exactly that file (arena/nexus-night-task265-cancel-identity-flake, generation 1), so the multi-source referee would have proven an overlap for this task. Neither of the two in-scope paths overlaps any live lease on main or on any pushed open-PR branch. PREREQUISITE TRUTH (task-254): satisfied for implementation purposes — ``task-254-execution-core-v1`` is ``done``/merged on main through PR #192 (merge commit a48326ded85bbe4e0972d645ee0ea6e877935362, claim generation 3). The Task-254 AC-5 negative-mutation evidence follow-up is a SEPARATE matter and is NOT declared complete by this record: PR #195 (arena/290bc0d6-nexus-ai-agent @ 9a4a88a0a7ee61d0becd4f1fcf6905c2fbb2759d) is still OPEN and CONFLICTING against main. Task-256 does not wait on that follow-up, but #195/#200 also edit ``.agents/board.json`` and the execution-core test surface, so whoever lands second rebases; the board rule for ``.agents/board.json`` conflicts is newest-state-wins with schema 2 still passing. GOVERNANCE: ``.agents/board.json`` is the shared coordination medium (COORDINATION_FILES in the CLI) and is intentionally NOT an exclusive path of this claim; ``scripts/agent_board.py`` was not touched to work around the missing record. Each implementation agent runs and records its own lint, type and test gates; ``gates_owner`` is optional and advisory, never a mandatory global gate.",
+      "note": "REGISTERED UNCLAIMED (board-only coordination fix, ARENA-B). Root cause of the rejection: ``scripts/agent_board.py`` resolves a task only through ``claims`` (``_find``), while Task-256 existed solely in ``next_work``; ``claim`` therefore refused it with 'task not found' and exit 2, and ``next`` never offered it. The lease fields are deliberately empty — status queued, agent_branch '', claimed_at null, generation 0 — so ARENA-A claims it itself: at generation 0 a fresh lease needs no ``--expected-generation`` token (task-219 fencing semantics) and the claim advances the epoch to 1. No lease, owner or gate is asserted on anyone's behalf here. PATH CHOICE: the dedicated heartbeat test replaces ``test_execution_native_backend.py`` in this task's exclusive paths by owner direction, and the choice is mechanically justified — open PR #200 carries an ACTIVE task-265 lease on exactly that file (arena/nexus-night-task265-cancel-identity-flake, generation 1), so the multi-source referee would have proven an overlap for this task. Neither of the two in-scope paths overlaps any live lease on main or on any pushed open-PR branch. PREREQUISITE TRUTH (task-254): satisfied for implementation purposes — ``task-254-execution-core-v1`` is ``done``/merged on main through PR #192 (merge commit a48326ded85bbe4e0972d645ee0ea6e877935362, claim generation 3). The Task-254 AC-5 negative-mutation evidence follow-up is a SEPARATE matter and is NOT declared complete by this record: PR #195 (arena/290bc0d6-nexus-ai-agent @ 9a4a88a0a7ee61d0becd4f1fcf6905c2fbb2759d) is still OPEN and CONFLICTING against main. Task-256 does not wait on that follow-up, but #195/#200 also edit ``.agents/board.json`` and the execution-core test surface, so whoever lands second rebases; the board rule for ``.agents/board.json`` conflicts is newest-state-wins with schema 2 still passing. GOVERNANCE: ``.agents/board.json`` is the shared coordination medium (COORDINATION_FILES in the CLI) and is intentionally NOT an exclusive path of this claim; ``scripts/agent_board.py`` was not touched to work around the missing record. Each implementation agent runs and records its own lint, type and test gates; ``gates_owner`` is optional and advisory, never a mandatory global gate.\nCLOSED 2026-12-08: queue-owned heartbeat_at is implemented in in_process_job_queue.py, with strict-boundary/unknown-heartbeat refusal, upgrade preservation, and fenced takeover. tests/integration/test_job_queue_heartbeat.py passed in the local 376-test baseline. GitHub CI not live-reverified (API 403).",
       "agent_branch": "",
       "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 0
+      "generation": 1
     },
     {
       "task": "task-269-cognition-quality-evaluation",
@@ -8872,7 +8880,7 @@
       "task": "task-282-slice-3-provenance-passport-link",
       "title": "task-282 Slice 3: link Revision<->Job<->Attempt<->Verification<->Passport",
       "title_fa": "اسلایس ۳ تسک-۲۸۲: پیوند Revision↔Job↔Attempt↔Verification↔Passport",
-      "zone": "durable-project-state-lifecycle",
+      "zone": "provenance-ledger",
       "priority": "P1",
       "status": "queued",
       "scope": "Link Revision<->Job<->Attempt<->Verification<->CausalJournal<->Passport and wire a closure passport for the durable path, reusing the provenance/passport owners. No parallel ledger.",
@@ -8895,9 +8903,9 @@
         "Exact make lint/types/test commands, exit codes and final SHA; board check exit 0 before push."
       ],
       "exclusive_paths": [
-        "src/nexus_ai_agent/creative/project_state/",
-        "tests/integration/test_durable_project_revision_pinning.py",
-        "docs/architecture/DURABLE_PROJECT_STATE.md"
+        "src/nexus_ai_agent/provenance/passport.py",
+        "src/nexus_ai_agent/provenance/graph.py",
+        "tests/integration/test_wave2_provenance_end_to_end.py"
       ],
       "owner_hint": "Slice of task-282; waits on its dependency. No parallel authority.",
       "agent_branch": "",
@@ -8906,7 +8914,7 @@
       "ttl_hours": 24,
       "gates_owner": false,
       "delivered": [],
-      "note": ""
+      "note": "\nSCOPE CORRECTED 2026-12-08: the implementation surface is provenance/passport.py + provenance/graph.py, not the stale project_state paths. Still queued; acceptance not met (sealing/verification is library-only)."
     },
     {
       "task": "task-324-closeout-docs-repair",
@@ -9431,6 +9439,146 @@
       "gates_owner": false,
       "generation": 2,
       "note": "Owner mission 2026-12-07: PR #1 was already merged as caad1544. L4 diagnostics follow-up; generated truth projection, script registry and Wave-9 evidence are in scope because the new test/script changes them."
+    },
+    {
+      "task": "task-255-staging-render-wiring",
+      "title": "Wire AttemptStaging.publish into the creative render publication path",
+      "title_fa": "سیم‌کشی AttemptStaging.publish در مسیر انتشار رندر خلاق",
+      "zone": "execution-core",
+      "priority": "P1",
+      "status": "done",
+      "scope": "Wire AttemptStaging.publish into the creative render publication path",
+      "scope_fa": "زیرلایهٔ staging تاکنون standalone است و render_jobs مسیر انتشار اتمیک خودش را دارد؛ اتصال این دو، attempt-scoping را به مسیر واقعی می‌آورد.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "creative render artifacts publish via AttemptStaging (stage -> atomic rename -> fenced DB commit)",
+        "no second filesystem boundary: WorkspaceFilesystem remains the only security layer",
+        "existing render/verification suites stay green; new attempt-isolation tests added"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/creative/render_jobs.py",
+        "tests/integration/test_creative_chain_e2e.py"
+      ],
+      "owner_hint": "",
+      "agent_branch": "",
+      "claimed_at": null,
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 0,
+      "note": "CLOSED 2026-12-08 by mainline evidence: creative/render_jobs.py::_creative_render_staging + publish use AttemptStaging (stage -> atomic rename -> fenced ownership sidecar); tests/integration/test_creative_chain_e2e.py covers staged publication, attempt isolation, retract/finalize. Local baseline run: 376 passed across the named task suites. GitHub CI was not live-reverified because the owner account is suspended (API 403)."
+    },
+    {
+      "task": "task-261-request-queue-boundary-doc",
+      "title": "Document the LLM request-queue vs execution-core cancellation boundary",
+      "title_fa": "سند مرز لغو بین صف درخواست LLM و هستهٔ اجرا",
+      "zone": "docs-architecture",
+      "priority": "P3",
+      "status": "done",
+      "scope": "Document the LLM request-queue vs execution-core cancellation boundary",
+      "scope_fa": "دو زیرسامانهٔ لغو مجزا (request_queue درون‌حافظه‌ای و execution در سطح attempt) داریم؛ مرز باید صریح باشد تا کسی قرارداد را اشتباه نگیرد.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "one page maps each cancellation surface to its authority and identity model",
+        "audit note: no cross-subsystem authority leak; links to the execution contract"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "docs/architecture/REQUEST_QUEUE.md"
+      ],
+      "owner_hint": "",
+      "agent_branch": "",
+      "claimed_at": null,
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 0,
+      "note": "CLOSED 2026-12-08: docs/architecture/REQUEST_QUEUE.md maps both cancellation surfaces and their authorities; tests/unit/test_request_queue.py and execution-core boundary tests cover the separation. No runtime change."
+    },
+    {
+      "task": "task-263-single-owner-startup-guard",
+      "title": "Startup guard for the one-queue-owning-process assumption",
+      "title_fa": "گارد راه‌اندازی برای فرض تک-مالکی صف",
+      "zone": "storage-resilience",
+      "priority": "P2",
+      "status": "done",
+      "scope": "Startup guard for the one-queue-owning-process assumption",
+      "scope_fa": "resume_pending(None) فقط زیر فرض «یک process مالک sidecar» امن است؛ این فرض امروز فقط مستند است نه اجراشده.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "second queue-owning process on one sidecar is refused or warned with a typed signal",
+        "existing bot/webhook startup flows unchanged when the assumption holds",
+        "tests simulate a double-start"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/adapters/in_process_job_queue.py",
+        "tests/integration/test_in_process_job_queue.py"
+      ],
+      "owner_hint": "",
+      "agent_branch": "",
+      "claimed_at": null,
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 0,
+      "note": "CLOSED 2026-12-08: implemented under task-283 (done). in_process_job_queue.py uses an OS flock rendezvous; acquire_ownership/assert_single_owner; tests/integration/test_queue_ownership_processes.py and tests/architecture/test_queue_ownership_startup_contract.py passed locally."
+    },
+    {
+      "task": "task-259-inflight-started-at-schema-invariant",
+      "title": "Schema-level invariant: in-flight rows always carry started_at",
+      "title_fa": ".Invariant سطح schema: ردیف‌های در پرواز همیشه started_at دارند",
+      "zone": "storage-observability",
+      "priority": "P2",
+      "status": "active",
+      "scope": "Schema-level invariant: in-flight rows always carry started_at",
+      "scope_fa": "نبود started_at حالت مبهم می‌سازد (fail-closed اما غیرقابل بازیابی)؛ بهتر است از ریشه ناممکن شود.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "CHECK constraint or trigger rejects in-flight status without started_at",
+        "recovery semantics documented; migration green on sqlite + postgres lanes",
+        "tests cover the corrupted-row path (fail-closed behaviour preserved)"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/adapters/in_process_job_queue.py",
+        "tests/integration/test_in_process_job_queue.py",
+        "migrations/"
+      ],
+      "owner_hint": "",
+      "agent_branch": "openhands/nagar-truth-reconciliation-20261208",
+      "claimed_at": "2026-12-08T06:31:45Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "CLAIMED 2026-12-08. Path scope corrected: the authoritative queue is raw SQLite in in_process_job_queue.py; a migrations/ file alone cannot enforce it. Task-256 is done, so the queue path is free. Acceptance: trigger/CHECK rejects processing/verifying with null/blank started_at; corrupted-row fail-closed tests; SQLite + Postgres lanes."
+    },
+    {
+      "task": "task-262-quarantine-retention",
+      "title": "Bounded retention for _quarantine forensic trees",
+      "title_fa": "نگهداری محدود برای درخت‌های پزشکی قانونی _quarantine",
+      "zone": "execution-core",
+      "priority": "P3",
+      "status": "active",
+      "scope": "Bounded retention for _quarantine forensic trees",
+      "scope_fa": "quarantine داده را برای همیشه نگه می‌دارد؛ در تولید رشد بدون حد می‌شود.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "age/size-bounded retention with an explicit operator switch (default: keep)",
+        "deletion is boundary-safe (same WorkspaceFilesystem rules) and journaled",
+        "tests: malicious retention paths cannot escape the root"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/execution/staging.py",
+        "tests/unit/test_execution_staging.py",
+        "src/nexus_ai_agent/creative/render_jobs.py"
+      ],
+      "owner_hint": "",
+      "agent_branch": "openhands/nagar-truth-reconciliation-20261208",
+      "claimed_at": "2026-12-08T06:31:45Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "CLAIMED 2026-12-08. Current staging retention is boundary-safe and defaults to KEEP, but decisions are in-memory and production render_jobs hardcodes a policy. Scope adds a durable decision journal, explicit operator policy (default KEEP), forensic holds, and keeps WorkspaceFilesystem as the only boundary."
     }
   ],
   "deferred_log": [
@@ -9551,48 +9699,6 @@
   ],
   "next_work": [
     {
-      "id": "task-255-staging-render-wiring",
-      "priority": "P1",
-      "zone": "execution-core",
-      "title": "Wire AttemptStaging.publish into the creative render publication path",
-      "title_fa": "سیم‌کشی AttemptStaging.publish در مسیر انتشار رندر خلاق",
-      "why_fa": "زیرلایهٔ staging تاکنون standalone است و render_jobs مسیر انتشار اتمیک خودش را دارد؛ اتصال این دو، attempt-scoping را به مسیر واقعی می‌آورد.",
-      "acceptance_criteria": [
-        "creative render artifacts publish via AttemptStaging (stage -> atomic rename -> fenced DB commit)",
-        "no second filesystem boundary: WorkspaceFilesystem remains the only security layer",
-        "existing render/verification suites stay green; new attempt-isolation tests added"
-      ],
-      "exclusive_paths": [
-        "src/nexus_ai_agent/creative/render_jobs.py",
-        "tests/integration/test_creative_chain_e2e.py"
-      ],
-      "prerequisites": [
-        "task-254 merged"
-      ]
-    },
-    {
-      "id": "task-256-heartbeat-staleness-proof",
-      "priority": "P1",
-      "zone": "execution-core",
-      "title": "Heartbeat-based liveness so recover_job distinguishes slow-alive from dead",
-      "title_fa": "اثبات زنده‌بودن مبتنی بر heartbeat تا recover_job کند-ولی-زنده را از مرده تمیز دهد",
-      "why_fa": "اکنون تنها سنجهٔ staleness سن started_at است؛ worker کندِ زنده ممکن است واجد شرایط takeover شود.",
-      "acceptance_criteria": [
-        "in-flight rows carry a queue-owned heartbeat; a beating worker is never taken over regardless of started_at age",
-        "normal recovery requires a proven heartbeat strictly older than the stale window; unknown heartbeat refuses takeover; T1/T2 fencing and rollback invariants are retained",
-        "Intentional upgrade behavior change: existing processing/verifying rows with no proven heartbeat are not automatically recovered based on old started_at. Add the nullable column without fabricating liveness, changing identity/attempt/history, or reopening terminal rows.",
-        "Before upgrade, pause admissions/reconciliation, drain workers when possible, then stop and fence all old workers/restarts. After upgrade, unknown-heartbeat rows stay blocked until independently proven exclusive maintenance ownership and a valid current attempt permit authorized queue.cancel with expected_attempt; refusal or uncertainty leaves state intact.",
-        "Only after fenced cancellation and external-output/idempotency reconciliation may the same pending job be resumed; the next attempt is higher, has a real heartbeat, and rejects stale cancel/finish/publication. No raw SQL, heartbeat backdating or automatic fallback is allowed."
-      ],
-      "exclusive_paths": [
-        "src/nexus_ai_agent/adapters/in_process_job_queue.py",
-        "tests/integration/test_job_queue_heartbeat.py"
-      ],
-      "prerequisites": [
-        "task-254 merged"
-      ]
-    },
-    {
       "id": "task-259-inflight-started-at-schema-invariant",
       "priority": "P2",
       "zone": "storage-observability",
@@ -9607,22 +9713,6 @@
       "exclusive_paths": [
         "migrations/",
         "tests/integration/test_in_process_job_queue.py"
-      ],
-      "prerequisites": []
-    },
-    {
-      "id": "task-261-request-queue-boundary-doc",
-      "priority": "P3",
-      "zone": "docs-architecture",
-      "title": "Document the LLM request-queue vs execution-core cancellation boundary",
-      "title_fa": "سند مرز لغو بین صف درخواست LLM و هستهٔ اجرا",
-      "why_fa": "دو زیرسامانهٔ لغو مجزا (request_queue درون‌حافظه‌ای و execution در سطح attempt) داریم؛ مرز باید صریح باشد تا کسی قرارداد را اشتباه نگیرد.",
-      "acceptance_criteria": [
-        "one page maps each cancellation surface to its authority and identity model",
-        "audit note: no cross-subsystem authority leak; links to the execution contract"
-      ],
-      "exclusive_paths": [
-        "docs/architecture/REQUEST_QUEUE.md"
       ],
       "prerequisites": []
     },
@@ -9645,46 +9735,6 @@
       "prerequisites": [
         "task-254 merged"
       ]
-    },
-    {
-      "id": "task-263-single-owner-startup-guard",
-      "priority": "P2",
-      "zone": "storage-resilience",
-      "title": "Startup guard for the one-queue-owning-process assumption",
-      "title_fa": "گارد راه‌اندازی برای فرض تک-مالکی صف",
-      "why_fa": "resume_pending(None) فقط زیر فرض «یک process مالک sidecar» امن است؛ این فرض امروز فقط مستند است نه اجراشده.",
-      "acceptance_criteria": [
-        "second queue-owning process on one sidecar is refused or warned with a typed signal",
-        "existing bot/webhook startup flows unchanged when the assumption holds",
-        "tests simulate a double-start"
-      ],
-      "exclusive_paths": [
-        "src/nexus_ai_agent/adapters/in_process_job_queue.py",
-        "tests/integration/test_in_process_job_queue.py"
-      ],
-      "prerequisites": []
-    },
-    {
-      "id": "task-269-cognition-quality-evaluation",
-      "priority": "P1",
-      "zone": "cognition-quality-evaluation",
-      "title": "Cognition quality evaluation harness",
-      "title_fa": "هارنس ارزیابی کیفیت شناخت",
-      "why_fa": "جایگزینِ task-258 که تحویل شد (PR #199/#258)؛ وظیفهٔ رو-به-جلوِ بعدی با ناحیه و معیار پذیرش مشخص.",
-      "acceptance_criteria": [
-        "The harness uses existing TypedProposal, Refusal, ProposalSchema, and current Cognition boundary contracts without introducing runtime authority.",
-        "Default execution is deterministic, local, network-free, and requires no API keys.",
-        "Tests cover valid output, malformed output, out-of-scope operation, authority-field injection, prompt-injection-shaped input, explicit refusal, provider failure, no-model state, and invalid output.",
-        "Proposal acceptance is measured separately from independent verification success; a proposal never counts as execution success.",
-        "Synthetic fixtures and any optional real-model evidence are reported in separate channels with no raw sensitive prompt or response logging.",
-        "Repeatability and latency are measured from bounded synthetic fixtures, and unsupported multi-model claims are reported as insufficient evidence.",
-        "Only the two exclusive paths in this claim are changed and the existing execution authority remains in Policy, CommandBus, and Verification."
-      ],
-      "exclusive_paths": [
-        "scripts/cognition_quality_eval.py",
-        "tests/unit/test_cognition_quality_eval.py"
-      ],
-      "prerequisites": []
     },
     {
       "id": "task-282-slice-3-provenance-passport-link",
@@ -9739,6 +9789,104 @@
       "prerequisites": [
         "Stage 2-A merged"
       ]
+    },
+    {
+      "id": "wave3-provenance-production-reconciler",
+      "priority": "P1",
+      "zone": "provenance-ledger",
+      "title": "Wire the queue-owned provenance outbox into a production reconciliation root",
+      "title_fa": "اتصال outbox پیشینه به یک ریشهٔ تولیدی",
+      "why_fa": "OutboxReconciler exists and is tested but no composition root drains it in production.",
+      "acceptance_criteria": [
+        "a production startup/CLI root drains PENDING provenance_outbox rows into the durable CreativeGraph",
+        "reconciliation is idempotent, crash-recoverable and fail-closed",
+        "queue events stay transactionally inserted with queue transitions",
+        "no second outbox is introduced"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/bot/app.py",
+        "src/nexus_ai_agent/cli.py",
+        "src/nexus_ai_agent/provenance/paths.py",
+        "tests/integration/test_wave2_provenance_end_to_end.py"
+      ],
+      "prerequisites": []
+    },
+    {
+      "id": "wave3-spine-durable-planning-sync",
+      "priority": "P1",
+      "zone": "provenance-ledger",
+      "title": "Sync the creative planning spine into the durable CreativeGraph in the real planning path",
+      "title_fa": "همگام‌سازی ستون فقرات برنامه‌ریزی با گراف پایدار",
+      "why_fa": "CreativeExecutionSpine still writes only the in-memory planning DTO; no production caller syncs it to provenance.graph.CreativeGraph.",
+      "acceptance_criteria": [
+        "CreativeExecutionSpine syncs planning nodes/edges to the durable graph when a durable port is configured",
+        "round-trip projection is lossless and digest-bound",
+        "failure to persist fails closed without leaving a phantom artifact",
+        "existing CommandBus authority and rollback semantics are unchanged"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/creative/spine/execution.py",
+        "tests/unit/test_creative_spine.py",
+        "tests/integration/test_wave2_provenance_end_to_end.py"
+      ],
+      "prerequisites": []
+    },
+    {
+      "id": "wave3-passport-revision-seal-lifecycle",
+      "priority": "P1",
+      "zone": "provenance-ledger",
+      "title": "Integrate revision-bound passport sealing and verification into the production passport lifecycle",
+      "title_fa": "ادغام مهر و تأیید پاسپورت وابسته به revision در چرخهٔ تولید",
+      "why_fa": "RevisionPassportLinker is only used by the L4 certification harness, not by the ArtifactPassport production path.",
+      "acceptance_criteria": [
+        "PassportBuilder or its production caller seals the nine-field revision envelope with an explicit key ring",
+        "verification rejects missing/inconsistent project, base/accepted revision, asset versions, job, attempt, epoch, digest or provenance node",
+        "sealing/verification is exercised by a real production-path test",
+        "no third outbox or second graph authority is introduced"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/provenance/passport.py",
+        "src/nexus_ai_agent/provenance/graph.py",
+        "tests/integration/test_provenance_passport_e2e.py"
+      ],
+      "prerequisites": []
+    },
+    {
+      "id": "task-259-postgres-schema-lane",
+      "priority": "P2",
+      "zone": "storage-observability",
+      "title": "Prove the in-flight started_at invariant on the PostgreSQL lane",
+      "title_fa": "اثبات invariant شروع در مسیر PostgreSQL",
+      "why_fa": "The authoritative queue is SQLite; the task requires SQLite + PostgreSQL migration/invariant evidence.",
+      "acceptance_criteria": [
+        "the in-flight started_at trigger/constraint is validated on PostgreSQL",
+        "corrupted-row fail-closed behavior is proven on both lanes",
+        "migration/upgrade path preserves existing rows"
+      ],
+      "exclusive_paths": [
+        "migrations/",
+        "tests/integration/test_postgres_schema_authority.py"
+      ],
+      "prerequisites": []
+    },
+    {
+      "id": "task-282-slice-4-artifact-version-pin",
+      "priority": "P1",
+      "zone": "provenance-ledger",
+      "title": "Pin ArtifactVersion IDs explicitly in the passport and binding lifecycle",
+      "title_fa": "پین کردن صریح شناسه‌های ArtifactVersion",
+      "why_fa": "The current binding is by measured sha256; the truth matrix names explicit AssetVersion id pinning as a remaining gap.",
+      "acceptance_criteria": [
+        "passport and binding carry explicit input/output AssetVersion IDs",
+        "a version id mismatch is refused even when sha256 matches",
+        "cross-project and stale-revision cases fail closed"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/provenance/passport.py",
+        "src/nexus_ai_agent/creative/project_state/",
+        "tests/integration/test_durable_project_revision_pinning.py"
+      ],
+      "prerequisites": []
     }
   ],
   "history": {
@@ -10598,6 +10746,32 @@
         "merge_commit_sha": "03608c109aedb58b867b9a6910cd212096bc0603",
         "recorded_by": "feat/l4-cert-diagnostics-20261207",
         "recorded_at": "2026-12-07T23:30:55Z"
+      }
+    },
+    {
+      "kind": "pull_request",
+      "repository": "loopyy1x-sudo/nexus-ai-agent",
+      "number": 1,
+      "state": "merged_into_main",
+      "evidence": {
+        "source": "git_main_ancestry",
+        "merge_commit_sha": "caad1544ee915a8c1377af3bc42338b1e05d55b2",
+        "recorded_by": "openhands/nagar-truth-reconciliation-20261208",
+        "recorded_at": "2026-12-08T06:31:45Z",
+        "verification": "merge commit is an ancestor of local main 635d12cc and its message matches; live GitHub API unavailable (owner account suspended, 403)"
+      }
+    },
+    {
+      "kind": "pull_request",
+      "repository": "loopyy1x-sudo/nexus-ai-agent",
+      "number": 3,
+      "state": "merged_into_main",
+      "evidence": {
+        "source": "git_main_ancestry",
+        "merge_commit_sha": "635d12cc0cd9d52008307d1d4a369fd5f36893d0",
+        "recorded_by": "openhands/nagar-truth-reconciliation-20261208",
+        "recorded_at": "2026-12-08T06:31:45Z",
+        "verification": "merge commit is an ancestor of local main 635d12cc and its message matches; live GitHub API unavailable (owner account suspended, 403)"
       }
     }
   ]
