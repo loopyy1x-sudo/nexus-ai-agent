@@ -704,6 +704,7 @@ PROBES: tuple[Probe, ...] = (
         ),
         tests=(
             f"{STAGING_T}test_retention_journal_records_every_tree_removed_or_kept",
+            f"{STAGING_T}test_retention_journal_is_durable_and_append_only",
             f"{STAGING_T}test_retention_defaults_to_keep_everything",
         ),
     ),
