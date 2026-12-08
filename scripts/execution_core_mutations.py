@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501  (the anchors/mutants are verbatim source lines, kept intact)
-"""NEXUS V1 execution-core mutation probes (M1–M27).
+"""NEXUS V1 execution-core mutation probes (M1–M28).
 
 A targeted mutation harness in the same shape as the established
 ``scripts/gate5_mutation_probes.py``: for each correctness property this
@@ -37,6 +37,7 @@ M24   observe launders an unreadable status to a verdict  I7 UNKNOWN != FAILED
 M25   dedup insert discards the durable idempotency key   I8 Nexus-owned dedup
 M26   retention deletes without an operator bound         default-keep / age bound
 M27   retention drops the retained journal decision       journal completeness
+M28   interrupted retention sweep is never reconciled     crash-consistency
 ====  ================================================  =========================
 
 Layered-defense note: M5 replaces the whole quarantine move (both the
@@ -684,18 +685,37 @@ PROBES: tuple[Probe, ...] = (
         name="M27 quarantine retention drops the retained journal decision",
         target=STAGING,
         anchor=(
-            "            if (job_id, name) in removed:\n"
-            "                continue\n"
-            "            decisions.append("
+            "            else:\n"
+            "                decisions.append(\n"
+            "                    QuarantineDecision(\n"
+            '                        job_id, name, size, max(0.0, now - newest), False, "retained"\n'
+            "                    )\n"
+            "                )\n"
+            "        self._append_journal_record(\n"
+            "            {\n"
+            '                "phase": "outcome",'
         ),
         mutant=(
-            "            if True:  # MUTATION: every retained tree is dropped from the journal\n"
-            "                continue\n"
-            "            decisions.append("
+            "            else:\n"
+            "                continue  # MUTATION: retained trees are dropped from the journal\n"
+            "        self._append_journal_record(\n"
+            "            {\n"
+            '                "phase": "outcome",'
         ),
         tests=(
             f"{STAGING_T}test_retention_journal_records_every_tree_removed_or_kept",
             f"{STAGING_T}test_retention_defaults_to_keep_everything",
+        ),
+    ),
+    Probe(
+        name="M28 interrupted retention sweep is never reconciled",
+        target=STAGING,
+        anchor=("        self._recover_interrupted_sweeps()\n        trees = self._tree_entries()"),
+        mutant=(
+            "        trees = self._tree_entries()  # MUTATION: interrupted sweep is never reconciled"
+        ),
+        tests=(
+            f"{STAGING_T}test_retention_journal_recovers_an_intent_whose_delete_never_happened",
         ),
     ),
 )
