@@ -18,7 +18,11 @@ Attempt ids are the real ``attempt_<hex>`` form minted by
 from __future__ import annotations
 
 import json
+import multiprocessing as mp
 import os
+import queue
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -32,6 +36,7 @@ from nexus_ai_agent.execution.staging import (
     StagingBoundaryError,
     quarantine_retention_policy_from_env,
 )
+from nexus_ai_agent.tools.filesystem_policy import FilesystemBoundaryError, WorkspaceFilesystem
 
 ATTEMPT_1 = "attempt_1a2b3c"
 ATTEMPT_2 = "attempt_9f8e7d"
@@ -521,6 +526,29 @@ def _aged_tree(root: Path, job_id: str, attempt: str, *, age_seconds: float) -> 
     return tree
 
 
+def _journal_writer(root: str, worker_id: int, writes: int, barrier, errors) -> None:
+    try:
+        retention = QuarantineRetention(root)
+        barrier.wait(timeout=60)
+        for sequence in range(writes):
+            retention._append_journal_record({"worker": worker_id, "sequence": sequence})
+    except BaseException as exc:  # pragma: no cover - surfaced through the parent
+        errors.put(f"{worker_id}: {type(exc).__name__}: {exc}")
+        raise
+
+
+def _sweep_worker(root: str, barrier) -> None:
+    barrier.wait(timeout=60)
+    QuarantineRetention(root, policy=QuarantineRetentionPolicy(max_age_seconds=0)).prune()
+
+
+def _hold_retention_lock(root: str, ready, release) -> None:
+    retention = QuarantineRetention(root)
+    with retention._sweep_lock():
+        ready.set()
+        release.wait(timeout=60)
+
+
 def test_retention_defaults_to_keep_everything(tmp_path: Path) -> None:
     """No policy => nothing is removed, and every tree is journaled as retained."""
     root = tmp_path / "staging_root"
@@ -541,6 +569,78 @@ def test_retention_policy_is_inert_without_a_bound() -> None:
         QuarantineRetentionPolicy(max_age_seconds=-1)
     with pytest.raises(ValueError):
         QuarantineRetentionPolicy(max_total_bytes=-1)
+
+
+@pytest.mark.parametrize(
+    "raw", ["nan", "NaN", "NAN", "inf", "+inf", "-inf", "Infinity", "-Infinity", "1e400", "-1e400"]
+)
+def test_retention_env_age_rejects_every_non_finite_spelling(raw: str) -> None:
+    with pytest.raises(ValueError):
+        quarantine_retention_policy_from_env({"NEXUS_QUARANTINE_MAX_AGE_SECONDS": raw})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        True,
+        "1e400",
+        pytest.param(10**1000, id="huge-int"),
+    ],
+)
+def test_retention_policy_rejects_non_finite_or_non_numeric_age(value: object) -> None:
+    with pytest.raises(ValueError):
+        QuarantineRetentionPolicy(max_age_seconds=value)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), True, 1.0, "1"])
+def test_retention_policy_rejects_non_integer_or_non_finite_byte_bound(value: object) -> None:
+    with pytest.raises(ValueError):
+        QuarantineRetentionPolicy(max_total_bytes=value)  # type: ignore[arg-type]
+
+
+def test_retention_policy_accepts_zero_and_the_platform_integer_bound() -> None:
+    zero = QuarantineRetentionPolicy(max_age_seconds=0, max_total_bytes=0)
+    assert zero.enabled is True
+    large = QuarantineRetentionPolicy(max_total_bytes=sys.maxsize)
+    assert large.max_total_bytes == sys.maxsize
+    assert large.enabled is True
+    with pytest.raises(ValueError, match="sys.maxsize"):
+        QuarantineRetentionPolicy(max_total_bytes=sys.maxsize + 1)
+
+
+def test_retention_env_rejects_a_byte_bound_above_the_platform_max() -> None:
+    with pytest.raises(ValueError, match="sys.maxsize"):
+        quarantine_retention_policy_from_env(
+            {"NEXUS_QUARANTINE_MAX_TOTAL_BYTES": str(sys.maxsize + 1)}
+        )
+    policy = quarantine_retention_policy_from_env(
+        {"NEXUS_QUARANTINE_MAX_TOTAL_BYTES": str(sys.maxsize)}
+    )
+    assert policy.max_total_bytes == sys.maxsize
+
+
+def test_retention_env_preserves_defaults_and_valid_zero() -> None:
+    for raw in (None, "", "   "):
+        env = {} if raw is None else {"NEXUS_QUARANTINE_MAX_AGE_SECONDS": raw}
+        policy = quarantine_retention_policy_from_env(env)
+        assert policy.enabled is False
+        assert policy.max_age_seconds is None
+        assert policy.max_total_bytes is None
+    assert quarantine_retention_policy_from_env(
+        {"NEXUS_QUARANTINE_MAX_AGE_SECONDS": "0", "NEXUS_QUARANTINE_MAX_TOTAL_BYTES": "0"}
+    ) == QuarantineRetentionPolicy(max_age_seconds=0.0, max_total_bytes=0)
+
+
+def test_retention_env_rejects_malformed_and_float_byte_values() -> None:
+    with pytest.raises(ValueError):
+        quarantine_retention_policy_from_env({"NEXUS_QUARANTINE_MAX_AGE_SECONDS": "soon"})
+    with pytest.raises(ValueError):
+        quarantine_retention_policy_from_env({"NEXUS_QUARANTINE_MAX_TOTAL_BYTES": "1.5"})
+    with pytest.raises(ValueError):
+        quarantine_retention_policy_from_env({"NEXUS_QUARANTINE_MAX_TOTAL_BYTES": "1e400"})
 
 
 def test_retention_age_bound_removes_only_the_old_tree(tmp_path: Path) -> None:
@@ -785,6 +885,209 @@ def test_retention_journal_append_leaves_no_staging_file(tmp_path: Path) -> None
     _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
     QuarantineRetention(root, policy=QuarantineRetentionPolicy(max_age_seconds=0)).prune()
     assert not list(root.glob(".staging-*")), "atomic replace must not leave a temp file"
+
+
+def test_retention_lock_file_is_durable_and_outside_quarantine(tmp_path: Path) -> None:
+    root = tmp_path / "staging_root"
+    _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
+    QuarantineRetention(root, policy=QuarantineRetentionPolicy(max_age_seconds=0)).prune()
+    lock = root / ".retention_journal.lock"
+    assert lock.is_file(), "the lock file is coordination state and must not be removed"
+    assert not (root / "_quarantine" / ".retention_journal.lock").exists()
+    with lock.open("rb"):
+        pass
+
+
+def test_exclusive_lock_fails_explicitly_without_posix_dirfds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    filesystem = WorkspaceFilesystem(tmp_path)
+    monkeypatch.setattr(os, "name", "nt")
+    with pytest.raises(FilesystemBoundaryError, match="POSIX"):
+        with filesystem.exclusive_lock("retention.lock"):
+            pass
+
+
+def test_retention_refuses_a_symlinked_lock_file(tmp_path: Path) -> None:
+    outside = _outside(tmp_path)
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    os.symlink(outside / "marker", root / ".retention_journal.lock")
+    with pytest.raises(StagingBoundaryError):
+        QuarantineRetention(root).prune()
+    assert (outside / "marker").read_bytes() == b"outside"
+
+
+def test_retention_thread_writers_are_serialized(tmp_path: Path) -> None:
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    writers, writes = 8, 50
+    barrier = threading.Barrier(writers)
+    errors: list[BaseException] = []
+
+    def writer(worker_id: int) -> None:
+        try:
+            retention = QuarantineRetention(root)
+            barrier.wait(timeout=30)
+            for sequence in range(writes):
+                retention._append_journal_record({"worker": worker_id, "sequence": sequence})
+        except BaseException as exc:  # pragma: no cover - assertion below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(worker_id,)) for worker_id in range(writers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not errors
+    records = _journal_records(root)
+    ids = [(record["worker"], record["sequence"]) for record in records]
+    assert len(records) == writers * writes
+    assert len(set(ids)) == writers * writes
+
+
+@pytest.mark.parametrize("trial", [0, 1, 2])
+def test_retention_journal_survives_eight_process_writers(tmp_path: Path, trial: int) -> None:
+    ctx = mp.get_context("spawn")
+    root = tmp_path / f"staging_root_trial_{trial}"
+    root.mkdir()
+    processes, writes = 8, 200
+    barrier = ctx.Barrier(processes)
+    errors = ctx.Queue()
+    children = [
+        ctx.Process(
+            target=_journal_writer,
+            args=(str(root), trial * 1000 + worker_id, writes, barrier, errors),
+        )
+        for worker_id in range(processes)
+    ]
+    for child in children:
+        child.start()
+    for child in children:
+        child.join(timeout=120)
+    assert [child.exitcode for child in children] == [0] * processes
+    failures: list[str] = []
+    while True:
+        try:
+            failures.append(errors.get_nowait())
+        except queue.Empty:
+            break
+    assert failures == []
+
+    records = _journal_records(root)
+    ids = [(record["worker"], record["sequence"]) for record in records]
+    expected = {
+        (trial * 1000 + worker_id, sequence)
+        for worker_id in range(processes)
+        for sequence in range(writes)
+    }
+    assert len(records) == len(expected)
+    assert len(set(ids)) == len(expected)
+    assert set(ids) == expected
+
+
+def test_two_retention_sweeps_do_not_duplicate_deletions(tmp_path: Path) -> None:
+    ctx = mp.get_context("spawn")
+    root = tmp_path / "staging_root"
+    _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
+    _aged_tree(root, "job-2", ATTEMPT_2, age_seconds=10_000)
+    barrier = ctx.Barrier(2)
+    children = [ctx.Process(target=_sweep_worker, args=(str(root), barrier)) for _ in range(2)]
+    for child in children:
+        child.start()
+    for child in children:
+        child.join(timeout=60)
+    assert [child.exitcode for child in children] == [0, 0]
+    assert not (root / "_quarantine" / "job-1").exists()
+    assert not (root / "_quarantine" / "job-2").exists()
+    records = _journal_records(root)
+    outcomes = [record for record in records if record.get("phase") == "outcome"]
+    assert len({record["sweep_id"] for record in outcomes}) == len(outcomes)
+    for outcome in outcomes:
+        keys = [(decision["job_id"], decision["tree"]) for decision in outcome["decisions"]]
+        assert len(keys) == len(set(keys))
+
+
+def test_exclusive_locks_are_scoped_per_root(tmp_path: Path) -> None:
+    first = WorkspaceFilesystem(tmp_path / "first")
+    second = WorkspaceFilesystem(tmp_path / "second")
+    first.root.mkdir()
+    second.root.mkdir()
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold_first() -> None:
+        with first.exclusive_lock("retention.lock"):
+            held.set()
+            release.wait(timeout=10)
+
+    thread = threading.Thread(target=hold_first)
+    thread.start()
+    assert held.wait(timeout=10)
+    try:
+        with second.exclusive_lock("retention.lock", timeout_seconds=1):
+            pass
+    finally:
+        release.set()
+        thread.join(timeout=10)
+    assert not thread.is_alive()
+
+
+def test_prune_waits_for_the_retention_lock(tmp_path: Path) -> None:
+    root = tmp_path / "staging_root"
+    _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
+    retention = QuarantineRetention(root, policy=QuarantineRetentionPolicy(max_age_seconds=0))
+    started = threading.Event()
+    finished = threading.Event()
+
+    def sweep() -> None:
+        started.set()
+        retention.prune()
+        finished.set()
+
+    thread = threading.Thread(target=sweep)
+    with retention._sweep_lock():
+        thread.start()
+        assert started.wait(timeout=5)
+        assert not finished.wait(timeout=0.5), "prune must wait for the sweep lock"
+    assert finished.wait(timeout=10)
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+
+
+def test_retention_lock_is_released_after_an_exception(tmp_path: Path) -> None:
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    retention = QuarantineRetention(root)
+    with pytest.raises(RuntimeError):
+        with retention._sweep_lock():
+            raise RuntimeError("boom")
+    with retention._sweep_lock():
+        pass
+
+
+def test_retention_lock_is_released_when_the_holder_process_dies(tmp_path: Path) -> None:
+    ctx = mp.get_context("spawn")
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    ready = ctx.Event()
+    release = ctx.Event()
+    child = ctx.Process(target=_hold_retention_lock, args=(str(root), ready, release))
+    child.start()
+    try:
+        assert ready.wait(timeout=30)
+        child.terminate()
+        child.join(timeout=30)
+        assert not child.is_alive()
+        with QuarantineRetention(root)._sweep_lock():
+            pass
+    finally:
+        # Do not set the shared Event after terminating a waiter: the
+        # multiprocessing semaphore can deadlock the parent. The child is
+        # already dead, so there is nothing to wake.
+        if child.is_alive():
+            child.terminate()
+            child.join(timeout=10)
 
 
 def test_retention_journal_path_is_boundary_checked(tmp_path: Path) -> None:

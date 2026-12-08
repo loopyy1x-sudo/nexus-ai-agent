@@ -50,11 +50,14 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import stat
+import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -71,6 +74,11 @@ __all__ = [
 
 #: The single reserved sub-directory name quarantine trees live under.
 _QUARANTINE_DIR = "_quarantine"
+
+#: Per-root cross-process lock for the retention read-modify-write transaction.
+#: It is deliberately outside ``_quarantine``: it is coordination state, not
+#: forensic evidence, and must never be removed by a retention sweep.
+_JOURNAL_LOCK_RELPATH = ".retention_journal.lock"
 
 #: A single path component must be a conservative token: no separators, no
 #: traversal, no NUL.  This is deliberately stricter than a filesystem allows.
@@ -327,6 +335,11 @@ class QuarantineRetentionPolicy:
     oldest-first until the total is within budget.  A tree is removed when it
     breaches *either* bound.  The policy is inert unless explicitly constructed
     and passed to :class:`QuarantineRetention` — there is no ambient default.
+
+    Bounds are validated in the constructor as well as in the environment
+    parser: age must be a finite non-negative number, and bytes must be a
+    non-negative integer no larger than :data:`sys.maxsize` (the platform file
+    size limit, which also keeps the value journal-serializable).
     """
 
     max_age_seconds: float | None = None
@@ -336,10 +349,27 @@ class QuarantineRetentionPolicy:
     forensic_holds: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        if self.max_age_seconds is not None and self.max_age_seconds < 0:
-            raise ValueError("max_age_seconds must be non-negative")
-        if self.max_total_bytes is not None and self.max_total_bytes < 0:
-            raise ValueError("max_total_bytes must be non-negative")
+        if self.max_age_seconds is not None:
+            if isinstance(self.max_age_seconds, bool) or not isinstance(
+                self.max_age_seconds, (int, float)
+            ):
+                raise ValueError("max_age_seconds must be a finite non-negative number")
+            try:
+                finite = math.isfinite(self.max_age_seconds)
+            except (OverflowError, TypeError, ValueError):
+                finite = False
+            if not finite:
+                raise ValueError("max_age_seconds must be a finite non-negative number")
+            if self.max_age_seconds < 0:
+                raise ValueError("max_age_seconds must be non-negative")
+        if self.max_total_bytes is not None:
+            if isinstance(self.max_total_bytes, bool) or not isinstance(self.max_total_bytes, int):
+                raise ValueError("max_total_bytes must be a non-negative integer")
+            if self.max_total_bytes < 0:
+                raise ValueError("max_total_bytes must be non-negative")
+            if self.max_total_bytes > sys.maxsize:
+                # Also keeps the value JSON-serializable for the durable journal.
+                raise ValueError("max_total_bytes must not exceed sys.maxsize")
 
     @property
     def enabled(self) -> bool:
@@ -364,7 +394,7 @@ def quarantine_retention_policy_from_env(
     try:
         max_age = float(raw_age) if raw_age else None
         max_bytes = int(raw_bytes) if raw_bytes else None
-    except ValueError as exc:
+    except (OverflowError, ValueError) as exc:
         raise ValueError("quarantine retention bounds must be numeric") from exc
     holds = frozenset(part.strip() for part in raw_holds.split(",") if part.strip())
     return QuarantineRetentionPolicy(
@@ -492,6 +522,14 @@ class QuarantineRetention:
             newest = base.stat().st_mtime
         return total, newest
 
+    @contextmanager
+    def _sweep_lock(self) -> Iterator[None]:
+        try:
+            with self._fs.exclusive_lock(_JOURNAL_LOCK_RELPATH):
+                yield
+        except FilesystemBoundaryError as exc:
+            raise StagingBoundaryError(str(exc)) from exc
+
     def prune(self) -> list[QuarantineDecision]:
         """Apply the policy, journal every decision, and return them.
 
@@ -505,8 +543,19 @@ class QuarantineRetention:
         The journal is written through the same :class:`WorkspaceFilesystem`
         boundary as the deletions, so a symlinked journal path cannot redirect
         evidence outside the root.  A corrupt journal is refused, not ignored.
+
+        The entire read-recover-plan-intent-delete-outcome transaction is
+        serialized by a per-root cross-process lock.  Locking only the final
+        replace would still lose a concurrent writer's read-modify-write
+        snapshot.
         """
-        self._recover_interrupted_sweeps()
+        if not self.root.exists():
+            return []
+        with self._sweep_lock():
+            return self._prune_locked()
+
+    def _prune_locked(self) -> list[QuarantineDecision]:
+        self._recover_interrupted_sweeps_locked()
         trees = self._tree_entries()
         if not trees:
             return []
@@ -542,7 +591,7 @@ class QuarantineRetention:
                 total -= size
         sweep_id = self._sweep_id(now, planned)
         if planned:
-            self._append_journal_record(
+            self._append_journal_record_locked(
                 {
                     "phase": "intent",
                     "sweep_id": sweep_id,
@@ -567,7 +616,7 @@ class QuarantineRetention:
                         False,
                         f"delete_failed:{type(exc).__name__}",
                     )
-            self._append_outcome(sweep_id, now, outcomes, held, trees, recovered=False)
+            self._append_outcome_locked(sweep_id, now, outcomes, held, trees, recovered=False)
             raise
         decisions: list[QuarantineDecision] = []
         for job_id, name, size, newest in trees:
@@ -582,7 +631,7 @@ class QuarantineRetention:
                         job_id, name, size, max(0.0, now - newest), False, "retained"
                     )
                 )
-        self._append_outcome(sweep_id, now, planned, held, trees, recovered=False)
+        self._append_outcome_locked(sweep_id, now, planned, held, trees, recovered=False)
         return decisions
 
     def _policy_dict(self) -> dict[str, object]:
@@ -597,7 +646,7 @@ class QuarantineRetention:
         material = f"{now!r}:{sorted(planned)}".encode()
         return hashlib.sha256(material).hexdigest()[:16]
 
-    def _append_outcome(
+    def _append_outcome_locked(
         self,
         sweep_id: str,
         now: float,
@@ -620,7 +669,7 @@ class QuarantineRetention:
                         job_id, name, size, max(0.0, now - newest), False, "retained"
                     )
                 )
-        self._append_journal_record(
+        self._append_journal_record_locked(
             {
                 "phase": "outcome",
                 "sweep_id": sweep_id,
@@ -659,7 +708,7 @@ class QuarantineRetention:
             records.append(record)
         return records
 
-    def _recover_interrupted_sweeps(self) -> None:
+    def _recover_interrupted_sweeps_locked(self) -> None:
         """Close intents that have no outcome by inspecting the filesystem."""
         records = self._read_journal_records()
         outcomes = {
@@ -700,7 +749,7 @@ class QuarantineRetention:
                     }
                 )
             now = self._clock()
-            self._append_journal_record(
+            self._append_journal_record_locked(
                 {
                     "phase": "outcome",
                     "sweep_id": sweep_id,
@@ -713,13 +762,26 @@ class QuarantineRetention:
             outcomes.add(sweep_id)
 
     def _append_journal_record(self, record: dict[str, object]) -> None:
-        """Atomically append one JSONL record and fsync the replacement.
+        """Append one record under the per-root retention transaction lock.
+
+        This entry point is safe for callers outside a sweep.  ``prune`` and
+        recovery already hold the same lock, so they call
+        :meth:`_append_journal_record_locked` directly to avoid re-entering the
+        cross-process lock.
+        """
+        if self.journal_relpath is None:
+            return
+        with self._sweep_lock():
+            self._append_journal_record_locked(record)
+
+    def _append_journal_record_locked(self, record: dict[str, object]) -> None:
+        """Atomically append one JSONL record; caller holds ``_sweep_lock``.
 
         The journal is append-only from the reader's perspective.  Each append
         writes the complete old+new content through ``write_stream`` (temp file,
         fsync, atomic replace), so a partial record can never become visible.
-        A single retention writer is assumed; concurrent writers must be
-        serialized by the caller.
+        The full read-modify-write is serialized by the per-root cross-process
+        lock; atomic replacement alone is not enough.
         """
         if self.journal_relpath is None:
             return

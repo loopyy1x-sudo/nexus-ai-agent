@@ -45,6 +45,25 @@ _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _PUBLICATION_LOCK = threading.RLock()
+_PROCESS_LOCKS: dict[tuple[str, str], threading.RLock] = {}
+_PROCESS_LOCKS_GUARD = threading.Lock()
+
+
+def _process_lock_for(root: Path, raw: str) -> threading.RLock:
+    """Return the in-process lock for one root/relative-lock-path pair.
+
+    A process-wide lock is needed because POSIX ``flock`` is per open file
+    description: two threads in one process that open the same lock file can
+    otherwise both acquire it. The lock is keyed by the canonical root so two
+    unrelated workspaces do not serialize against each other.
+    """
+    key = (str(root), raw)
+    with _PROCESS_LOCKS_GUARD:
+        lock = _PROCESS_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PROCESS_LOCKS[key] = lock
+        return lock
 
 
 def _open_directory(name: str | Path, *, dir_fd: int | None = None) -> int:
@@ -561,6 +580,75 @@ class WorkspaceFilesystem:
         if not stat.S_ISREG(info.st_mode):
             raise FilesystemBoundaryError("path is not a regular file")
         return resolved
+
+    @contextmanager
+    def exclusive_lock(self, raw: str, *, timeout_seconds: float | None = None) -> Iterator[None]:
+        """Hold a per-root cross-process exclusive lock on ``raw``.
+
+        The lock file is opened descriptor-relative with ``O_NOFOLLOW`` and
+        checked to be a regular file, so a symlinked or special lock leaf is
+        refused. The in-process lock is keyed by root, so two independent
+        workspaces can make progress concurrently while threads sharing one
+        root still serialize (POSIX ``flock`` alone cannot provide that).
+        The lock file is never unlinked: unlinking it would let a later writer
+        lock a different inode than an earlier waiter.
+        """
+        parts = _validate_relative(raw)
+        if not parts:
+            raise FilesystemBoundaryError("a lock file path is required")
+        if os.name != "posix":
+            raise FilesystemBoundaryError("exclusive locks require POSIX dir_fd support")
+        timeout = self._lock_timeout_seconds if timeout_seconds is None else timeout_seconds
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise ValueError("invalid exclusive lock timeout")
+        # resolve() rejects a symlinked lock leaf or ancestor before the open.
+        self.resolve(raw)
+        lock = _process_lock_for(self.root, "/".join(parts))
+        if not lock.acquire(timeout=float(timeout)):
+            raise TimeoutError("exclusive lock timed out")
+        deadline = time.monotonic() + float(timeout)
+        try:
+            import fcntl
+
+            try:
+                with self._parent_fd(parts, create=True) as (parent_fd, name):
+                    assert name is not None
+                    flags = os.O_CREAT | os.O_RDWR | _NOFOLLOW | _CLOEXEC | _NONBLOCK
+                    try:
+                        fd = os.open(name, flags, 0o600, dir_fd=parent_fd)
+                    except OSError as exc:
+                        raise FilesystemBoundaryError(
+                            "lock file could not be opened safely"
+                        ) from exc
+                    try:
+                        if not stat.S_ISREG(os.fstat(fd).st_mode):
+                            raise FilesystemBoundaryError("lock file is not regular")
+                        while True:
+                            try:
+                                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                break
+                            except BlockingIOError:
+                                remaining = deadline - time.monotonic()
+                                if remaining <= 0:
+                                    raise TimeoutError("exclusive lock timed out") from None
+                                time.sleep(min(remaining, 0.01))
+                        try:
+                            yield
+                        finally:
+                            fcntl.flock(fd, fcntl.LOCK_UN)
+                    finally:
+                        os.close(fd)
+            except FilesystemBoundaryError:
+                raise
+            except OSError as exc:
+                raise FilesystemBoundaryError("lock file operation failed safely") from exc
+        finally:
+            lock.release()
 
     @contextmanager
     def _publication_lock(self) -> Iterator[None]:
