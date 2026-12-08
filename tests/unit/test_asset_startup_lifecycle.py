@@ -24,6 +24,8 @@ async def test_bot_post_init_reconciles_only_when_configured(
     marker, report = object(), object()
 
     class Queue:
+        db_path = "unused"
+
         async def acquire_ownership(self) -> None:
             events.append("queue")
 
@@ -83,6 +85,9 @@ async def test_bot_post_init_reconciles_only_when_configured(
     monkeypatch.setattr(handlers, "build_moderation_gate", lambda: object())
     monkeypatch.setattr(creative_surface, "build_creative_handlers", lambda queue: {})
     monkeypatch.setattr(asset_service, "async_reconcile_asset_library_startup", reconcile)
+    from nexus_ai_agent import provenance
+
+    monkeypatch.setattr(provenance, "reconcile_queue_provenance", lambda *args, **kwargs: None)
     settings = SimpleNamespace(
         telegram_bot_token="123:token",
         asset_library_root=None,
