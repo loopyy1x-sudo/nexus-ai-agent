@@ -1,5 +1,7 @@
 NEXUS AI Agent
 
+> **Version: v3.13.0**
+
 A local-first creative execution platform. Built around inspectable workflows, controlled media execution, and evidence-based verification.
 
 NEXUS AI Agent is an evolving Python platform for turning creative intent into executable workflows and verifiable digital artifacts.
