@@ -229,14 +229,25 @@ async def test_resume_pending_jobs_requeues_only_pending_rows(tmp_path: Path) ->
     pending_id = "pending-job"
     processing_id = "busy-job"
     with sqlite3.connect(db_path) as connection:
-        for job_id, status in ((pending_id, "pending"), (processing_id, "processing")):
+        for job_id, status, started_at in (
+            (pending_id, "pending", None),
+            (processing_id, "processing", "2026-01-01T00:00:00+00:00"),
+        ):
             connection.execute(
                 """
                 INSERT INTO nexus_job_queue
-                    (id, job_type, idempotency_key, payload_json, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (id, job_type, idempotency_key, payload_json, status, created_at, started_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (job_id, "echo", f"seed-{job_id}", '{"value": 1}', status, "2026-01-01"),
+                (
+                    job_id,
+                    "echo",
+                    f"seed-{job_id}",
+                    '{"value": 1}',
+                    status,
+                    "2026-01-01",
+                    started_at,
+                ),
             )
 
     queue = InProcessJobQueue(db_path)
@@ -515,3 +526,122 @@ async def test_story_job_executes_through_in_process_queue(tmp_path: Path) -> No
     probe = verification["probe"]
     assert isinstance(probe, dict)
     assert probe["format"] == "PNG"
+
+
+def _insert_queue_row(
+    db_path: Path,
+    *,
+    job_id: str,
+    status: str,
+    started_at: str | None,
+    created_at: str = "2026-01-01T00:00:00+00:00",
+) -> None:
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO nexus_job_queue"
+            " (id, job_type, idempotency_key, payload_json, status, created_at, started_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (job_id, "invariant", f"key-{job_id}", "{}", status, created_at, started_at),
+        )
+        connection.commit()
+
+
+def test_inflight_rows_cannot_be_inserted_without_started_at(tmp_path: Path) -> None:
+    db_path = tmp_path / "jobs.sqlite3"
+    InProcessJobQueue(db_path)
+
+    for status in ("processing", "verifying"):
+        with pytest.raises(sqlite3.IntegrityError, match="non-empty started_at"):
+            _insert_queue_row(db_path, job_id=f"bad-{status}", status=status, started_at=None)
+        with pytest.raises(sqlite3.IntegrityError, match="non-empty started_at"):
+            _insert_queue_row(db_path, job_id=f"blank-{status}", status=status, started_at="   ")
+
+    _insert_queue_row(
+        db_path,
+        job_id="good-processing",
+        status="processing",
+        started_at="2026-01-01T00:00:01+00:00",
+    )
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT started_at FROM nexus_job_queue WHERE id = 'good-processing'"
+        ).fetchone()[0] == "2026-01-01T00:00:01+00:00"
+
+
+def test_inflight_transition_and_started_at_nulling_are_rejected(tmp_path: Path) -> None:
+    db_path = tmp_path / "jobs.sqlite3"
+    InProcessJobQueue(db_path)
+    _insert_queue_row(db_path, job_id="pending-row", status="pending", started_at=None)
+
+    with sqlite3.connect(db_path) as connection, pytest.raises(
+        sqlite3.IntegrityError, match="non-empty started_at"
+    ):
+        connection.execute(
+            "UPDATE nexus_job_queue SET status = 'processing' WHERE id = 'pending-row'"
+        )
+        connection.commit()
+
+    _insert_queue_row(
+        db_path, job_id="valid-row", status="processing", started_at="2026-01-01T00:00:01+00:00"
+    )
+    with sqlite3.connect(db_path) as connection, pytest.raises(
+        sqlite3.IntegrityError, match="non-empty started_at"
+    ):
+        connection.execute(
+            "UPDATE nexus_job_queue SET started_at = NULL WHERE id = 'valid-row'"
+        )
+        connection.commit()
+
+
+def test_inflight_started_at_trigger_is_idempotent_on_upgrade(tmp_path: Path) -> None:
+    db_path = tmp_path / "jobs.sqlite3"
+    InProcessJobQueue(db_path)
+    InProcessJobQueue(db_path)
+
+    with sqlite3.connect(db_path) as connection:
+        triggers = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+            " AND name LIKE 'nexus_job_queue_inflight_started_at_%'"
+        ).fetchall()
+    assert {row[0] for row in triggers} == {
+        "nexus_job_queue_inflight_started_at_insert",
+        "nexus_job_queue_inflight_started_at_update",
+    }
+
+
+@pytest.mark.asyncio
+async def test_legacy_inflight_row_without_started_at_remains_fail_closed(
+    tmp_path: Path,
+) -> None:
+    """A pre-existing corrupt in-flight row is preserved, never silently repaired.
+
+    The trigger blocks *new* corrupt writes; an upgraded sidecar can still
+    contain a row written by an older schema.  Startup recovery must refuse it
+    (no heartbeat, no proof of liveness) and leave the row untouched for an
+    authorized operator.
+    """
+    db_path = tmp_path / "jobs.sqlite3"
+    InProcessJobQueue(db_path)
+    job_id = "legacy-null-started-at"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("DROP TRIGGER nexus_job_queue_inflight_started_at_insert")
+        connection.execute("DROP TRIGGER nexus_job_queue_inflight_started_at_update")
+        connection.execute(
+            "INSERT INTO nexus_job_queue"
+            " (id, job_type, idempotency_key, payload_json, status, created_at,"
+            "  attempt, started_at, heartbeat_at)"
+            " VALUES (?, ?, ?, ?, 'processing', '2000-01-01', 1, NULL, NULL)",
+            (job_id, "resume", "legacy-null", "{}"),
+        )
+
+    queue = InProcessJobQueue(db_path)
+    assert await queue.resume_pending() == []
+    row = (
+        sqlite3.connect(db_path)
+        .execute(
+            "SELECT status, started_at, heartbeat_at FROM nexus_job_queue WHERE id = ?",
+            (job_id,),
+        )
+        .fetchone()
+    )
+    assert row == ("processing", None, None)
