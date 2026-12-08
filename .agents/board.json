@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-06T13:43:00Z",
+  "updated_at": "2026-12-08T18:29:44Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9557,7 +9557,7 @@
       "title_fa": "نگهداری محدود برای درخت‌های پزشکی قانونی _quarantine",
       "zone": "execution-core",
       "priority": "P3",
-      "status": "done",
+      "status": "active",
       "scope": "Bounded retention for _quarantine forensic trees",
       "scope_fa": "quarantine داده را برای همیشه نگه می‌دارد؛ در تولید رشد بدون حد می‌شود.",
       "prerequisites": [],
@@ -9573,12 +9573,12 @@
         "src/nexus_ai_agent/creative/render_jobs.py"
       ],
       "owner_hint": "",
-      "agent_branch": "",
-      "claimed_at": null,
+      "agent_branch": "openhands/nagar-truth-reconciliation-20261208",
+      "claimed_at": "2026-12-08T18:29:44Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 1,
-      "note": "CLOSED 2026-12-06 with crash-consistency repair: QuarantineRetentionPolicy (age/size, default KEEP, forensic holds) + intent/outcome JSONL journal written by atomic WorkspaceFilesystem.replace, interrupted intents reconciled on the next sweep, corrupt journal refused, and the production creative_render publication path invokes the sweep. A duplicate per-file governor remains; tracked by task-262-retention-authority-consolidation."
+      "generation": 2,
+      "note": ""
     },
     {
       "task": "wave3-provenance-production-reconciler",
