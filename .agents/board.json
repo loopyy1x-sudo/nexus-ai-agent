@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-07T19:01:44Z",
+  "updated_at": "2026-12-07T23:31:00Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9391,7 +9391,7 @@
       "title_fa": "تشخیص شکست گواهی L4 و بازتولید قطعی G6/G10",
       "zone": "l4-certification-diagnostics",
       "priority": "P0",
-      "status": "active",
+      "status": "done",
       "scope": "Emit a complete gate-by-gate diagnostics artifact on certified_final=False behind a default-off env flag; add a deterministic zero-variance latency test that proves G6/G10 refusal; mutation-kill every new guard.",
       "scope_fa": "در رخداد certified_final=False یک مصنوع تشخیصی کامل gate-by-gate پشت env flag پیش‌فرض خاموش تولید شود؛ یک تست قطعی با واریانس صفر latency مسیر G6/G10 را اثبات کند؛ هر گارد جدید با mutation کشته شود.",
       "prerequisites": [],
@@ -9425,11 +9425,11 @@
         "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
         "docs/audits/benchmarks/"
       ],
-      "agent_branch": "feat/l4-cert-diagnostics-20261207",
-      "claimed_at": "2026-12-07T19:01:44Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 1,
+      "generation": 2,
       "note": "Owner mission 2026-12-07: PR #1 was already merged as caad1544. L4 diagnostics follow-up; generated truth projection, script registry and Wave-9 evidence are in scope because the new test/script changes them."
     }
   ],
@@ -10586,6 +10586,18 @@
         "merge_commit_sha": "b8dee44c5f430e65acb28e80356fd502f17cfefa",
         "recorded_by": "openhands/pr-backlog-convergence-2026-11-27",
         "recorded_at": "2026-11-27T11:43:54Z"
+      }
+    },
+    {
+      "kind": "pull_request",
+      "repository": "loopyy1x-sudo/nexus-ai-agent",
+      "number": 2,
+      "state": "merged_into_main",
+      "evidence": {
+        "source": "github_api",
+        "merge_commit_sha": "03608c109aedb58b867b9a6910cd212096bc0603",
+        "recorded_by": "feat/l4-cert-diagnostics-20261207",
+        "recorded_at": "2026-12-07T23:30:55Z"
       }
     }
   ]
