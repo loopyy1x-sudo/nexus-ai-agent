@@ -30,6 +30,7 @@ def reconcile_queue_provenance(
     graph_db_path: str | Path | None = None,
     *,
     limit: int = 100,
+    retry_dead: bool = False,
 ) -> OutboxReconcileReport:
     """Drain committed queue outbox events into the durable CreativeGraph.
 
@@ -47,10 +48,10 @@ def reconcile_queue_provenance(
     if not queue_path.exists():
         raise FileNotFoundError(f"queue sidecar does not exist: {queue_path}")
     graph_path = (
-        Path(graph_db_path)
-        if graph_db_path is not None
-        else creative_graph_db_path(queue_path)
+        Path(graph_db_path) if graph_db_path is not None else creative_graph_db_path(queue_path)
     )
     store = ProvenanceOutboxStore(queue_path)
+    if retry_dead:
+        store.requeue_dead_letters(limit=limit)
     graph = CreativeGraph(graph_path)
     return OutboxReconciler(store, graph).reconcile_pending(limit=limit)

@@ -47,6 +47,8 @@ gate both layers use.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import os
 import re
@@ -494,25 +496,36 @@ class QuarantineRetention:
         """Apply the policy, journal every decision, and return them.
 
         A forensic hold is absolute: a held tree is never selected by either
-        bound, and its decision says so.  The journal is written through the
-        same :class:`WorkspaceFilesystem` boundary as the deletions, so a
-        symlinked journal path cannot redirect evidence outside the root.
+        bound, and its decision says so.  Deletion is preceded by a durable
+        intent record and followed by a durable outcome record.  A crash after
+        the intent but before the outcome is reconciled on the next sweep by
+        checking whether the named tree still exists; a crash after deletion
+        but before the outcome is therefore recoverable rather than silent.
+
+        The journal is written through the same :class:`WorkspaceFilesystem`
+        boundary as the deletions, so a symlinked journal path cannot redirect
+        evidence outside the root.  A corrupt journal is refused, not ignored.
         """
+        self._recover_interrupted_sweeps()
         trees = self._tree_entries()
+        if not trees:
+            return []
         now = self._clock()
-        decisions: list[QuarantineDecision] = []
+        planned: dict[tuple[str, str], QuarantineDecision] = {}
         survivors: list[tuple[str, str, int, float]] = []
+        held: dict[tuple[str, str], QuarantineDecision] = {}
         for job_id, name, size, newest in trees:
             age = max(0.0, now - newest)
             if job_id in self.policy.forensic_holds:
-                decisions.append(
-                    QuarantineDecision(job_id, name, size, age, False, "forensic_hold", True)
+                held[(job_id, name)] = QuarantineDecision(
+                    job_id, name, size, age, False, "forensic_hold", True
                 )
                 survivors.append((job_id, name, size, newest))
                 continue
             if self.policy.max_age_seconds is not None and age > self.policy.max_age_seconds:
-                self._remove(job_id, name)
-                decisions.append(QuarantineDecision(job_id, name, size, age, True, "age_exceeded"))
+                planned[(job_id, name)] = QuarantineDecision(
+                    job_id, name, size, age, True, "age_exceeded"
+                )
             else:
                 survivors.append((job_id, name, size, newest))
         if self.policy.max_total_bytes is not None:
@@ -523,48 +536,209 @@ class QuarantineRetention:
                 if job_id in self.policy.forensic_holds:
                     continue
                 age = max(0.0, now - newest)
-                self._remove(job_id, name)
-                total -= size
-                decisions.append(
-                    QuarantineDecision(job_id, name, size, age, True, "size_budget_exceeded")
+                planned[(job_id, name)] = QuarantineDecision(
+                    job_id, name, size, age, True, "size_budget_exceeded"
                 )
-        removed = {(d.job_id, d.tree) for d in decisions if d.removed}
-        held = {(d.job_id, d.tree) for d in decisions if d.held}
-        for job_id, name, size, newest in trees:
-            if (job_id, name) in removed or (job_id, name) in held:
-                continue
-            decisions.append(
-                QuarantineDecision(job_id, name, size, max(0.0, now - newest), False, "retained")
+                total -= size
+        sweep_id = self._sweep_id(now, planned)
+        if planned:
+            self._append_journal_record(
+                {
+                    "phase": "intent",
+                    "sweep_id": sweep_id,
+                    "recorded_at_epoch_s": now,
+                    "policy": self._policy_dict(),
+                    "decisions": [decision.to_dict() for decision in planned.values()],
+                }
             )
-        self._append_journal(decisions, now)
+        outcomes: dict[tuple[str, str], QuarantineDecision] = {}
+        try:
+            for key, decision in planned.items():
+                self._remove(*key)
+                outcomes[key] = decision
+        except BaseException as exc:
+            for key, decision in planned.items():
+                if key not in outcomes:
+                    outcomes[key] = QuarantineDecision(
+                        decision.job_id,
+                        decision.tree,
+                        decision.size_bytes,
+                        decision.age_seconds,
+                        False,
+                        f"delete_failed:{type(exc).__name__}",
+                    )
+            self._append_outcome(sweep_id, now, outcomes, held, trees, recovered=False)
+            raise
+        decisions: list[QuarantineDecision] = []
+        for job_id, name, size, newest in trees:
+            key = (job_id, name)
+            if key in planned:
+                decisions.append(planned[key])
+            elif key in held:
+                decisions.append(held[key])
+            else:
+                decisions.append(
+                    QuarantineDecision(
+                        job_id, name, size, max(0.0, now - newest), False, "retained"
+                    )
+                )
+        self._append_outcome(sweep_id, now, planned, held, trees, recovered=False)
         return decisions
 
-    def _append_journal(self, decisions: list[QuarantineDecision], now: float) -> None:
-        """Append a durable, append-only JSONL record of this sweep."""
-        if self.journal_relpath is None or not decisions:
-            return
+    def _policy_dict(self) -> dict[str, object]:
+        return {
+            "max_age_seconds": self.policy.max_age_seconds,
+            "max_total_bytes": self.policy.max_total_bytes,
+            "forensic_holds": sorted(self.policy.forensic_holds),
+        }
+
+    @staticmethod
+    def _sweep_id(now: float, planned: dict[tuple[str, str], QuarantineDecision]) -> str:
+        material = f"{now!r}:{sorted(planned)}".encode()
+        return hashlib.sha256(material).hexdigest()[:16]
+
+    def _append_outcome(
+        self,
+        sweep_id: str,
+        now: float,
+        planned: dict[tuple[str, str], QuarantineDecision],
+        held: dict[tuple[str, str], QuarantineDecision],
+        trees: list[tuple[str, str, int, float]],
+        *,
+        recovered: bool,
+    ) -> None:
+        decisions: list[QuarantineDecision] = []
+        for job_id, name, size, newest in trees:
+            key = (job_id, name)
+            if key in planned:
+                decisions.append(planned[key])
+            elif key in held:
+                decisions.append(held[key])
+            else:
+                decisions.append(
+                    QuarantineDecision(
+                        job_id, name, size, max(0.0, now - newest), False, "retained"
+                    )
+                )
+        self._append_journal_record(
+            {
+                "phase": "outcome",
+                "sweep_id": sweep_id,
+                "recorded_at_epoch_s": now,
+                "recovered": recovered,
+                "policy": self._policy_dict(),
+                "decisions": [decision.to_dict() for decision in decisions],
+            }
+        )
+
+    def _read_journal_records(self) -> list[dict[str, object]]:
+        if self.journal_relpath is None:
+            return []
         path = self.root / self.journal_relpath
+        if not os.path.lexists(path):
+            return []
         _assert_no_symlink_components(self.root, tuple(Path(self.journal_relpath).parts))
         try:
-            existing = (
-                self._fs.read_text(self.journal_relpath) if os.path.lexists(path) else ""
-            )
+            raw = self._fs.read_text(self.journal_relpath)
         except (FilesystemBoundaryError, OSError) as exc:
             raise StagingBoundaryError(f"retention journal is unreadable: {exc}") from exc
-        record = {
-            "recorded_at_epoch_s": now,
-            "policy": {
-                "max_age_seconds": self.policy.max_age_seconds,
-                "max_total_bytes": self.policy.max_total_bytes,
-                "forensic_holds": sorted(self.policy.forensic_holds),
-            },
-            "decisions": [decision.to_dict() for decision in decisions],
+        records: list[dict[str, object]] = []
+        for line_number, line in enumerate(raw.splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise StagingBoundaryError(
+                    f"retention journal is corrupt at line {line_number}"
+                ) from exc
+            if not isinstance(record, dict):
+                raise StagingBoundaryError(
+                    f"retention journal record at line {line_number} is not an object"
+                )
+            records.append(record)
+        return records
+
+    def _recover_interrupted_sweeps(self) -> None:
+        """Close intents that have no outcome by inspecting the filesystem."""
+        records = self._read_journal_records()
+        outcomes = {
+            str(record.get("sweep_id")) for record in records if record.get("phase") == "outcome"
         }
-        line = json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        for record in records:
+            if record.get("phase") != "intent":
+                continue
+            sweep_id = str(record.get("sweep_id") or "")
+            if not sweep_id or sweep_id in outcomes:
+                continue
+            raw_decisions = record.get("decisions")
+            if not isinstance(raw_decisions, list):
+                raise StagingBoundaryError("retention intent has no decisions list")
+            recovered: list[dict[str, object]] = []
+            for raw in raw_decisions:
+                if not isinstance(raw, dict):
+                    raise StagingBoundaryError("retention intent decision is not an object")
+                job_id = str(raw.get("job_id") or "")
+                tree = str(raw.get("tree") or "")
+                _safe_component(job_id, field_name="quarantine job_id")
+                _safe_component(tree, field_name="quarantine tree")
+                path = self.root / _QUARANTINE_DIR / job_id / tree
+                if path.is_symlink():
+                    removed = False
+                    reason = "recovery_symlink_refused"
+                elif os.path.lexists(path):
+                    removed = False
+                    reason = "crash_before_delete"
+                else:
+                    removed = True
+                    reason = "recovered_after_crash"
+                recovered.append(
+                    {
+                        **raw,
+                        "removed": removed,
+                        "reason": reason,
+                    }
+                )
+            now = self._clock()
+            self._append_journal_record(
+                {
+                    "phase": "outcome",
+                    "sweep_id": sweep_id,
+                    "recorded_at_epoch_s": now,
+                    "recovered": True,
+                    "policy": record.get("policy", self._policy_dict()),
+                    "decisions": recovered,
+                }
+            )
+            outcomes.add(sweep_id)
+
+    def _append_journal_record(self, record: dict[str, object]) -> None:
+        """Atomically append one JSONL record and fsync the replacement.
+
+        The journal is append-only from the reader's perspective.  Each append
+        writes the complete old+new content through ``write_stream`` (temp file,
+        fsync, atomic replace), so a partial record can never become visible.
+        A single retention writer is assumed; concurrent writers must be
+        serialized by the caller.
+        """
+        if self.journal_relpath is None:
+            return
+        _assert_no_symlink_components(self.root, tuple(Path(self.journal_relpath).parts))
+        path = self.root / self.journal_relpath
         try:
-            self._fs.write_text(self.journal_relpath, existing + line + "\n")
-        except FilesystemBoundaryError as exc:
-            raise StagingBoundaryError(str(exc)) from exc
+            existing = self._fs.read_text(self.journal_relpath) if os.path.lexists(path) else ""
+        except (FilesystemBoundaryError, OSError) as exc:
+            raise StagingBoundaryError(f"retention journal is unreadable: {exc}") from exc
+        line = json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        payload = (existing + line + "\n").encode("utf-8")
+        try:
+            self._fs.write_stream(
+                self.journal_relpath,
+                io.BytesIO(payload),
+                max_bytes=max(len(payload), 1),
+            )
+        except (FilesystemBoundaryError, OSError) as exc:
+            raise StagingBoundaryError(f"retention journal is unwritable: {exc}") from exc
 
     def _remove(self, job_id: str, name: str) -> None:
         tree_rel = f"{_QUARANTINE_DIR}/{job_id}/{name}"

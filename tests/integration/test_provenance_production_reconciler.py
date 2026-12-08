@@ -86,9 +86,7 @@ async def test_production_reconciler_drains_queue_outbox_into_one_graph(tmp_path
     # A crash between the graph write and the outbox mark leaves a row pending;
     # replay must be idempotent, not duplicate nodes.
     with sqlite3.connect(queue_db) as connection:
-        connection.execute(
-            "UPDATE provenance_outbox SET status = 'PENDING', applied_at = NULL"
-        )
+        connection.execute("UPDATE provenance_outbox SET status = 'PENDING', applied_at = NULL")
         connection.commit()
     second = reconcile_queue_provenance(queue_db)
     assert second.failed == 0
@@ -107,3 +105,118 @@ def test_production_reconciler_refuses_missing_or_memory_queue(tmp_path: Path) -
         reconcile_queue_provenance(tmp_path / "missing.sqlite3")
     with pytest.raises(ValueError, match="limit"):
         reconcile_queue_provenance(tmp_path / "missing.sqlite3", limit=0)
+
+
+@pytest.mark.asyncio
+async def test_dead_lettered_event_is_recoverable_after_operator_repair(
+    tmp_path: Path,
+) -> None:
+    """A malformed event dead-letters; an explicit retry can apply it after repair."""
+    queue_db = tmp_path / "jobs.sqlite3"
+    artifact = tmp_path / "output.mp4"
+    artifact.write_bytes(b"ftyp-dead-letter")
+    digest = "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest()
+
+    async def handler(payload: dict[str, object]) -> dict[str, object]:
+        return {"artifact_path": str(artifact), "sha256": digest}
+
+    queue = InProcessJobQueue(
+        queue_db,
+        handlers={"creative_render": handler},
+        artifact_verifiers={
+            "creative_render": lambda payload, result: VerificationOutcome(
+                ok=True,
+                reason_code=None,
+                summary={
+                    "status": "verified",
+                    "physical_identity": {
+                        "artifact_path": str(artifact),
+                        "sha256": digest,
+                        "size_bytes": artifact.stat().st_size,
+                    },
+                },
+            )
+        },
+    )
+
+    async def enqueue_and_drain() -> None:
+        job_id = await queue.enqueue(
+            job_type="creative_render",
+            idempotency_key="dead-letter",
+            payload={"idempotency_key": "dead-letter", "user_id": 1, "chat_id": 2},
+        )
+        for _ in range(200):
+            if await queue.get_status(job_id) == JobStatus.COMPLETED:
+                break
+            await asyncio.sleep(0.02)
+        assert await queue.get_status(job_id) == JobStatus.COMPLETED
+
+    await enqueue_and_drain()
+    await queue.shutdown()
+
+    with sqlite3.connect(queue_db) as connection:
+        row = connection.execute(
+            "SELECT outbox_id, payload_json FROM provenance_outbox ORDER BY created_at LIMIT 1"
+        ).fetchone()
+        assert row is not None
+        outbox_id, original_payload = row
+        connection.execute(
+            "UPDATE provenance_outbox SET status = 'PENDING', payload_json = '{}'"
+            " WHERE outbox_id = ?",
+            (outbox_id,),
+        )
+        connection.commit()
+
+    failed = reconcile_queue_provenance(queue_db)
+    assert failed.failed >= 1
+    with sqlite3.connect(queue_db) as connection:
+        status = connection.execute(
+            "SELECT status FROM provenance_outbox WHERE outbox_id = ?", (outbox_id,)
+        ).fetchone()[0]
+        assert status == "FAILED_DEAD"
+        connection.execute(
+            "UPDATE provenance_outbox SET payload_json = ? WHERE outbox_id = ?",
+            (original_payload, outbox_id),
+        )
+        connection.commit()
+
+    recovered = reconcile_queue_provenance(queue_db, retry_dead=True)
+    assert recovered.failed == 0
+    with sqlite3.connect(queue_db) as connection:
+        status = connection.execute(
+            "SELECT status FROM provenance_outbox WHERE outbox_id = ?", (outbox_id,)
+        ).fetchone()[0]
+        assert status == "APPLIED"
+
+
+@pytest.mark.asyncio
+async def test_completion_reconciliation_survives_a_notifier_failure(tmp_path: Path) -> None:
+    """A Telegram/notification failure must not suppress the outbox drain."""
+    from nexus_ai_agent.bot.app import _run_completion_evidence
+    from nexus_ai_agent.provenance.outbox import (
+        OUTBOX_EVENT_ATTEMPT_RESERVED,
+        ProvenanceOutboxStore,
+    )
+
+    queue_db = tmp_path / "jobs.sqlite3"
+    InProcessJobQueue(queue_db)
+    store = ProvenanceOutboxStore(queue_db)
+    store.enqueue(
+        event_type=OUTBOX_EVENT_ATTEMPT_RESERVED,
+        job_id="job-notifier-failure",
+        attempt_id="job-notifier-failure:attempt1",
+        attempt_epoch=1,
+        payload={"job_type": "creative_render"},
+    )
+
+    async def broken_notifier(_completion: object) -> None:
+        raise RuntimeError("telegram unavailable")
+
+    await _run_completion_evidence(broken_notifier, object(), queue_db)
+
+    with sqlite3.connect(queue_db) as connection:
+        status = connection.execute(
+            "SELECT status FROM provenance_outbox WHERE job_id = ?",
+            ("job-notifier-failure",),
+        ).fetchone()[0]
+    assert status == "APPLIED"

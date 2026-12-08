@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-08T07:23:13Z",
+  "updated_at": "2026-12-06T13:43:00Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9578,7 +9578,7 @@
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 1,
-      "note": "CLOSED 2026-12-08 by implementation evidence: QuarantineRetentionPolicy (age/size bounds, default KEEP, forensic holds) + append-only retention_journal.jsonl through WorkspaceFilesystem; production creative/render_jobs.py stale-attempt path now reads NEXUS_QUARANTINE_* instead of a hardcoded policy. Boundary tests cover symlinked root/job dir/journal/tree leaf and path escapes. Command: pytest tests/unit/test_execution_staging.py (67 passed). GitHub CI not live-verified (owner account suspended, API 403)."
+      "note": "CLOSED 2026-12-06 with crash-consistency repair: QuarantineRetentionPolicy (age/size, default KEEP, forensic holds) + intent/outcome JSONL journal written by atomic WorkspaceFilesystem.replace, interrupted intents reconciled on the next sweep, corrupt journal refused, and the production creative_render publication path invokes the sweep. A duplicate per-file governor remains; tracked by task-262-retention-authority-consolidation."
     },
     {
       "task": "wave3-provenance-production-reconciler",
@@ -9608,7 +9608,116 @@
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 0,
-      "note": "CLOSED 2026-12-08: reconcile_queue_provenance() drains the existing queue-owned provenance_outbox into the one durable CreativeGraph sidecar. Wired into bot startup, every terminal job completion, and CLI `nexus jobs reconcile-provenance`. Evidence failures degrade startup status/logging, never execution. No second outbox/graph/queue. Replay test resets applied rows to PENDING and proves node counts do not grow. Command: pytest tests/integration/test_provenance_production_reconciler.py tests/integration/test_composition_root_runtime.py tests/integration/test_production_dr_composition_root.py tests/integration/test_gate5_closure.py (42 passed). GitHub CI not live-verified (owner account suspended, API 403)."
+      "note": "CLOSED 2026-12-08: reconcile_queue_provenance() drains the existing queue-owned provenance_outbox into the one durable CreativeGraph sidecar. Wired into bot startup, every terminal job completion, and CLI `nexus jobs reconcile-provenance`. Evidence failures degrade startup status/logging, never execution. No second outbox/graph/queue. Replay test resets applied rows to PENDING and proves node counts do not grow. Command: pytest tests/integration/test_provenance_production_reconciler.py tests/integration/test_composition_root_runtime.py tests/integration/test_production_dr_composition_root.py tests/integration/test_gate5_closure.py (42 passed). GitHub CI not live-verified (owner account suspended, API 403). | 2026-12-06 repair: completion notification and reconciliation are independent (a notifier failure cannot suppress the drain); dead-letter requeue/CLI added; failure/recovery tests added."
+    },
+    {
+      "task": "wave2-provenance-outbox-reconciler",
+      "title": "Close Queue-vs-Provenance transaction gap with SQLite ProvenanceOutboxStore and OutboxReconciler",
+      "title_fa": "بستن شکاف تراکنش صف و پیشینه با ProvenanceOutboxStore و OutboxReconciler",
+      "zone": "provenance-ledger",
+      "priority": "P1",
+      "status": "done",
+      "scope": "Queue-owned transactional outbox + production reconciliation root",
+      "scope_fa": "outbox در همان تراکنش صف نوشته می‌شود و ریشهٔ تولیدی آن را به گراف پایدار می‌رساند.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "provenance_outbox shares the queue transaction",
+        "reconciler is idempotent and production-wired"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/provenance/outbox.py",
+        "src/nexus_ai_agent/adapters/in_process_job_queue.py"
+      ],
+      "owner_hint": "",
+      "agent_branch": "",
+      "claimed_at": null,
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "CLOSED 2026-12-06: queue writes provenance_outbox in the durable transaction; provenance/reconcile.py is the production root called by bot startup/completion and CLI; integration test proves drain + replay. Dead-letter requeue added in this session."
+    },
+    {
+      "task": "wave2-spine-creative-graph-unification",
+      "title": "Unify CreativeGraph authority and convert spine CreativeGraph to planning DTO",
+      "title_fa": "یکسان‌سازی مرجعیت CreativeGraph و تبدیل گراف ستون فقرات به DTO برنامه‌ریزی",
+      "zone": "pr-backlog-studio",
+      "priority": "P1",
+      "status": "done",
+      "scope": "One durable CreativeGraph authority + lossless spine DTO projection",
+      "scope_fa": "گراف پایدار تنها مرجع است و DTO برنامه‌ریزی رفت‌وبرگشت بی‌اتلاف دارد.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "durable graph is the sole authority",
+        "spine DTO round-trips losslessly"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/creative/spine/models.py",
+        "src/nexus_ai_agent/provenance/graph.py"
+      ],
+      "owner_hint": "",
+      "agent_branch": "",
+      "claimed_at": null,
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "CLOSED 2026-12-06: SpineCreativeGraphUnifier + to_provenance_records/from_provenance_records exist; tests/unit/provenance/test_stage2b_closure.py proves lossless round-trip and tests/unit/test_creative_spine.py now proves a durable sync round-trip."
+    },
+    {
+      "task": "wave3-reconcile-dead-letter-recovery",
+      "title": "Make dead-lettered provenance outbox events explicitly recoverable",
+      "title_fa": "قابل‌بازیابی کردن صریح رخدادهای dead-letter در outbox پیشینه",
+      "zone": "pr-backlog-studio",
+      "priority": "P2",
+      "status": "done",
+      "scope": "Operator-driven requeue of FAILED_DEAD outbox rows",
+      "scope_fa": "ردیف dead-letter بدون مسیر بازیابی رها می‌شد؛ اکنون اپراتور می‌تواند پس از تعمیر دوباره تلاش کند.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "dead letters are terminal by default",
+        "explicit retry reopens them and applies exactly once"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/provenance/outbox.py",
+        "src/nexus_ai_agent/cli.py",
+        "tests/integration/test_provenance_production_reconciler.py"
+      ],
+      "owner_hint": "",
+      "agent_branch": "",
+      "claimed_at": null,
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "CLOSED 2026-12-06: ProvenanceOutboxStore.requeue_dead_letters + reconcile_queue_provenance(retry_dead=True) + `jobs reconcile-provenance --retry-dead`; integration test corrupts a payload, observes FAILED_DEAD, repairs it, and applies it exactly once."
+    },
+    {
+      "task": "task-259-postgres-schema-lane",
+      "title": "Prove the in-flight started_at invariant on the PostgreSQL lane",
+      "title_fa": "اثبات invariant شروع در مسیر PostgreSQL",
+      "zone": "storage-observability",
+      "priority": "P2",
+      "status": "deferred",
+      "scope": "PostgreSQL queue-lane invariant proof",
+      "scope_fa": "صف authoritative فقط SQLite است؛ مسیر PostgreSQL برای صف وجود ندارد.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "the in-flight started_at trigger/constraint is validated on PostgreSQL",
+        "corrupted-row fail-closed behavior is proven on both lanes",
+        "migration/upgrade path preserves existing rows"
+      ],
+      "evidence_required": [],
+      "exclusive_paths": [
+        "migrations/"
+      ],
+      "owner_hint": "",
+      "agent_branch": "",
+      "claimed_at": null,
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "DEFERRED 2026-12-06: the authoritative queue is SQLite-only (InProcessJobQueue); no PostgreSQL queue adapter or migration target exists. SQLite trigger invariant is implemented and tested. Resume only if a PostgreSQL queue adapter is introduced."
     }
   ],
   "deferred_log": [
@@ -9725,6 +9834,14 @@
       "reason_en": "Slice 3: link Revision<->Job<->Attempt<->Verification<->CausalJournal<->Passport and wire a closure passport for the durable path. Waits on the durable creative-graph package in PR #294 (open, not merged).",
       "reason_fa": "اسلایس ۳: پیوند Revision↔Job↔Attempt↔Verification↔CausalJournal↔Passport و سیم‌کشی پاسپورت بستن برای مسیر پایدار. منتظر بستهٔ creative-graph پایدار در PR #294 (باز، ادغام‌نشده).",
       "resume_when": "PR #294 (durable creative-graph) is merged and the provenance/passport owners are authoritative on main."
+    },
+    {
+      "task": "task-259-postgres-schema-lane",
+      "deferred_by_branch": "openhands/nagar-truth-reconciliation-20261208",
+      "at": "2026-12-06T13:43:00Z",
+      "reason_fa": "صف authoritative فقط SQLite است و آداپتر PostgreSQL برای صف وجود ندارد؛ تست PostgreSQL یک مؤلفهٔ غیرموجود را می‌سنجد.",
+      "reason_en": "The authoritative queue is SQLite-only; there is no PostgreSQL queue adapter to test.",
+      "resume_when": "a PostgreSQL queue adapter is introduced"
     }
   ],
   "next_work": [
@@ -9740,42 +9857,6 @@
       ],
       "exclusive_paths": [
         "src/nexus_ai_agent/provenance/passport.py",
-        "src/nexus_ai_agent/provenance/graph.py"
-      ],
-      "prerequisites": [
-        "Stage 2-A merged"
-      ]
-    },
-    {
-      "id": "wave2-provenance-outbox-reconciler",
-      "priority": "P1",
-      "zone": "provenance-ledger",
-      "title": "Close Queue-vs-Provenance transaction gap with SQLite ProvenanceOutboxStore and OutboxReconciler",
-      "title_fa": "بستن شکاف تراکنش صف و پیشینه با ProvenanceOutboxStore و OutboxReconciler",
-      "acceptance_criteria": [
-        "provenance_outbox table shares the queue BEGIN IMMEDIATE transaction for milestone transitions",
-        "OutboxReconciler.reconcile_pending deterministically replays unrecovered events into CreativeGraph"
-      ],
-      "exclusive_paths": [
-        "src/nexus_ai_agent/provenance/outbox.py",
-        "src/nexus_ai_agent/adapters/in_process_job_queue.py"
-      ],
-      "prerequisites": [
-        "Wave 1 execution core wiring"
-      ]
-    },
-    {
-      "id": "wave2-spine-creative-graph-unification",
-      "priority": "P1",
-      "zone": "provenance-ledger",
-      "title": "Unify CreativeGraph authority and convert spine CreativeGraph to planning DTO",
-      "title_fa": "یکسان‌سازی مرجعیت CreativeGraph و تبدیل گراف ستون فقرات به DTO برنامه‌ریزی",
-      "acceptance_criteria": [
-        "provenance/graph.py::CreativeGraph is the sole durable provenance authority",
-        "creative/spine/models.py::CreativeGraph exposes lossless bidirectional conversion"
-      ],
-      "exclusive_paths": [
-        "src/nexus_ai_agent/creative/spine/models.py",
         "src/nexus_ai_agent/provenance/graph.py"
       ],
       "prerequisites": [
@@ -9819,24 +9900,6 @@
         "src/nexus_ai_agent/provenance/passport.py",
         "src/nexus_ai_agent/provenance/graph.py",
         "tests/integration/test_provenance_passport_e2e.py"
-      ],
-      "prerequisites": []
-    },
-    {
-      "id": "task-259-postgres-schema-lane",
-      "priority": "P2",
-      "zone": "storage-observability",
-      "title": "Prove the in-flight started_at invariant on the PostgreSQL lane",
-      "title_fa": "اثبات invariant شروع در مسیر PostgreSQL",
-      "why_fa": "The authoritative queue is SQLite; the task requires SQLite + PostgreSQL migration/invariant evidence.",
-      "acceptance_criteria": [
-        "the in-flight started_at trigger/constraint is validated on PostgreSQL",
-        "corrupted-row fail-closed behavior is proven on both lanes",
-        "migration/upgrade path preserves existing rows"
-      ],
-      "exclusive_paths": [
-        "migrations/",
-        "tests/integration/test_postgres_schema_authority.py"
       ],
       "prerequisites": []
     },
@@ -9915,6 +9978,70 @@
       ],
       "prerequisites": [
         "wave3-provenance-production-reconciler"
+      ]
+    },
+    {
+      "id": "task-262-retention-authority-consolidation",
+      "title": "Consolidate the two quarantine retention implementations onto one authority",
+      "title_fa": "یکسان‌سازی دو پیاده‌سازی نگهداری قرنطینه روی یک مرجع",
+      "why_fa": "staging.QuarantineRetention (filesystem tree policy) and queue_reliability.QuarantineRetentionGovernor (per-file DB ledger) both implement retention bounds/holds. Two authorities can disagree about what may be deleted.",
+      "zone": "execution-core",
+      "priority": "P2",
+      "prerequisites": [
+        "task-262-quarantine-retention"
+      ],
+      "acceptance_criteria": [
+        "one production retention authority owns both selection and deletion",
+        "the other mechanism delegates to it or is removed with a migration note",
+        "tests prove a held tree cannot be deleted through either public path"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/execution/staging.py",
+        "src/nexus_ai_agent/execution/queue_reliability.py",
+        "tests/unit/execution/test_queue_reliability.py"
+      ]
+    },
+    {
+      "id": "wave3-spine-production-caller",
+      "title": "Wire the creative spine durable port into a real planning caller",
+      "title_fa": "اتصال پورت پایدار ستون فقرات خلاق به یک فراخوان واقعی برنامه‌ریزی",
+      "why_fa": "CreativeExecutionSpine now accepts a durable graph port and fails closed, but no production Studio/NAGAR caller constructs it; the durable-sync path is exercised only by tests.",
+      "zone": "provenance-ledger",
+      "priority": "P2",
+      "prerequisites": [
+        "wave3-spine-durable-planning-sync"
+      ],
+      "acceptance_criteria": [
+        "a real Studio or NAGAR planning entry point constructs the spine with the durable graph port",
+        "a composition test proves the production caller writes the durable graph",
+        "no second planning authority or command path is introduced"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/creative/studio_workbench/",
+        "src/nexus_ai_agent/api/",
+        "tests/integration/"
+      ]
+    },
+    {
+      "id": "wave3-passport-production-envelope-source",
+      "title": "Give the production passport path an explicit revision-envelope source",
+      "title_fa": "تأمین منبع صریح پاکت revision برای مسیر تولید پاسپورت",
+      "why_fa": "RevisionPassportLinker is only constructed by the L4 harness. ArtifactPassport has no revision/asset/attempt fields, so a production seal would have to fabricate inputs unless the queue/graph contract supplies them.",
+      "zone": "provenance-ledger",
+      "priority": "P1",
+      "prerequisites": [
+        "task-282-slice-3-provenance-passport-link",
+        "task-282-slice-4-artifact-version-pin"
+      ],
+      "acceptance_criteria": [
+        "the production passport caller supplies project/base/accepted revision, asset versions, job, attempt, epoch and provenance node from durable records",
+        "the nine-field envelope is sealed with the configured key ring and verified against the durable graph",
+        "missing inputs refuse sealing; no field is inferred from a filename or a clock"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/provenance/passport.py",
+        "src/nexus_ai_agent/nagar/ibpc/service.py",
+        "tests/integration/test_provenance_passport_e2e.py"
       ]
     }
   ],
@@ -10389,6 +10516,11 @@
         "rev": 5,
         "date": "2026-11-27",
         "note": "PR backlog convergence 2026-11-27: live inventory of 44 open PRs at main 54073d1f; #368 and #366 merge evidence recorded; pr-repair-247-phase3 completed; 6 family resume anchors registered for the PRs closed as deferred; evidence in .agents/evidence/pr-convergence-2026-11-27/."
+      },
+      {
+        "rev": 6,
+        "date": "2026-12-06",
+        "note": "Forensic repair: closed the already-implemented Wave-2 outbox/unifier tasks, deferred the inapplicable PostgreSQL lane, added crash-consistent retention evidence, dead-letter recovery, and three honest follow-up gaps (retention authority, spine production caller, passport envelope source)."
       }
     ]
   },

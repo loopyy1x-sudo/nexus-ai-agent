@@ -139,6 +139,28 @@ async def _notify_creative_completion(completion: Any, token: str) -> None:
         cleanup_workspace({**payload, **result})
 
 
+async def _run_completion_evidence(
+    notifier: Callable[[Any], Any], completion: Any, queue_db_path: Path
+) -> None:
+    """Run notification and provenance projection independently.
+
+    Both are evidence-plane work after the durable queue commit.  A Telegram
+    failure must not suppress reconciliation; a graph failure must not turn a
+    completed job into a failure.  Each is therefore attempted and logged on
+    its own.
+    """
+    try:
+        await notifier(completion)
+    except Exception:  # noqa: BLE001 - notification must never break execution
+        logger.warning("job_completion_notification_failed", exc_info=True)
+    try:
+        from nexus_ai_agent.provenance import reconcile_queue_provenance
+
+        await asyncio.to_thread(reconcile_queue_provenance, queue_db_path)
+    except Exception:  # noqa: BLE001 - evidence must degrade, not execution
+        logger.warning("provenance_reconciliation_failed", exc_info=True)
+
+
 def _build_job_completion_notifier(token: str) -> Any:
     """D4: notify the origin chat when a background job finishes.
 
@@ -225,7 +247,7 @@ def _init_v2_engines(settings: Settings) -> dict[str, Any]:
     # Its unavailability DEGRADES EVIDENCE, never the bot: a corrupt, locked
     # or unwritable sidecar logs ``causal_journal_unavailable``, the queue
     # runs without an observer, and the passport plane reports the gap.
-    from nexus_ai_agent.provenance import QueueLedgerObserver, reconcile_queue_provenance
+    from nexus_ai_agent.provenance import QueueLedgerObserver
     from nexus_ai_agent.provenance.paths import (
         causal_journal_db_path,
         try_open_causal_journal,
@@ -239,14 +261,8 @@ def _init_v2_engines(settings: Settings) -> dict[str, Any]:
 
     async def _on_job_finished(completion: Any) -> None:
         # The durable queue row is already committed; notification and the
-        # provenance projection are both evidence-plane work and must never
-        # break execution.  The projection drains the queue-owned outbox into
-        # the one durable CreativeGraph.
-        await _completion_notifier(completion)
-        try:
-            await asyncio.to_thread(reconcile_queue_provenance, job_queue.db_path)
-        except Exception:  # noqa: BLE001 - evidence must degrade, not execution
-            logger.warning("provenance_reconciliation_failed", exc_info=True)
+        # provenance projection are independent evidence-plane steps.
+        await _run_completion_evidence(_completion_notifier, completion, job_queue.db_path)
 
     job_queue = InProcessJobQueue(
         _queue_db,
@@ -459,8 +475,7 @@ def build_application(
                 "phase": "provenance_reconciliation",
                 "degraded": True,
                 "detail": (
-                    "provenance outbox reconciliation unavailable; "
-                    "queue remains authoritative"
+                    "provenance outbox reconciliation unavailable; queue remains authoritative"
                 ),
             }
             logger.exception("provenance_reconciliation_startup_failed")

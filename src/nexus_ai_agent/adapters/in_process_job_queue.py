@@ -3347,7 +3347,11 @@ class InProcessJobQueue:
                 CREATE TRIGGER IF NOT EXISTS nexus_job_queue_inflight_started_at_insert
                 BEFORE INSERT ON nexus_job_queue
                 WHEN NEW.status IN ('processing', 'verifying')
-                  AND (NEW.started_at IS NULL OR length(trim(NEW.started_at)) = 0)
+                  AND (
+                      NEW.started_at IS NULL
+                      OR length(trim(NEW.started_at)) = 0
+                      OR NEW.started_at NOT GLOB '????-??-??T??:??:??*'
+                  )
                 BEGIN
                     SELECT RAISE(ABORT, 'in-flight job requires a non-empty started_at');
                 END
@@ -3358,7 +3362,11 @@ class InProcessJobQueue:
                 CREATE TRIGGER IF NOT EXISTS nexus_job_queue_inflight_started_at_update
                 BEFORE UPDATE OF status, started_at ON nexus_job_queue
                 WHEN NEW.status IN ('processing', 'verifying')
-                  AND (NEW.started_at IS NULL OR length(trim(NEW.started_at)) = 0)
+                  AND (
+                      NEW.started_at IS NULL
+                      OR length(trim(NEW.started_at)) = 0
+                      OR NEW.started_at NOT GLOB '????-??-??T??:??:??*'
+                  )
                 BEGIN
                     SELECT RAISE(ABORT, 'in-flight job requires a non-empty started_at');
                 END

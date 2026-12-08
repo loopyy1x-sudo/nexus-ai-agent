@@ -555,6 +555,13 @@ def test_inflight_rows_cannot_be_inserted_without_started_at(tmp_path: Path) -> 
             _insert_queue_row(db_path, job_id=f"bad-{status}", status=status, started_at=None)
         with pytest.raises(sqlite3.IntegrityError, match="non-empty started_at"):
             _insert_queue_row(db_path, job_id=f"blank-{status}", status=status, started_at="   ")
+        with pytest.raises(sqlite3.IntegrityError, match="non-empty started_at"):
+            _insert_queue_row(
+                db_path,
+                job_id=f"noncanonical-{status}",
+                status=status,
+                started_at="not-a-timestamp",
+            )
 
     _insert_queue_row(
         db_path,
@@ -563,9 +570,12 @@ def test_inflight_rows_cannot_be_inserted_without_started_at(tmp_path: Path) -> 
         started_at="2026-01-01T00:00:01+00:00",
     )
     with sqlite3.connect(db_path) as connection:
-        assert connection.execute(
-            "SELECT started_at FROM nexus_job_queue WHERE id = 'good-processing'"
-        ).fetchone()[0] == "2026-01-01T00:00:01+00:00"
+        assert (
+            connection.execute(
+                "SELECT started_at FROM nexus_job_queue WHERE id = 'good-processing'"
+            ).fetchone()[0]
+            == "2026-01-01T00:00:01+00:00"
+        )
 
 
 def test_inflight_transition_and_started_at_nulling_are_rejected(tmp_path: Path) -> None:
@@ -573,8 +583,9 @@ def test_inflight_transition_and_started_at_nulling_are_rejected(tmp_path: Path)
     InProcessJobQueue(db_path)
     _insert_queue_row(db_path, job_id="pending-row", status="pending", started_at=None)
 
-    with sqlite3.connect(db_path) as connection, pytest.raises(
-        sqlite3.IntegrityError, match="non-empty started_at"
+    with (
+        sqlite3.connect(db_path) as connection,
+        pytest.raises(sqlite3.IntegrityError, match="non-empty started_at"),
     ):
         connection.execute(
             "UPDATE nexus_job_queue SET status = 'processing' WHERE id = 'pending-row'"
@@ -584,12 +595,11 @@ def test_inflight_transition_and_started_at_nulling_are_rejected(tmp_path: Path)
     _insert_queue_row(
         db_path, job_id="valid-row", status="processing", started_at="2026-01-01T00:00:01+00:00"
     )
-    with sqlite3.connect(db_path) as connection, pytest.raises(
-        sqlite3.IntegrityError, match="non-empty started_at"
+    with (
+        sqlite3.connect(db_path) as connection,
+        pytest.raises(sqlite3.IntegrityError, match="non-empty started_at"),
     ):
-        connection.execute(
-            "UPDATE nexus_job_queue SET started_at = NULL WHERE id = 'valid-row'"
-        )
+        connection.execute("UPDATE nexus_job_queue SET started_at = NULL WHERE id = 'valid-row'")
         connection.commit()
 
 

@@ -292,6 +292,32 @@ class ProvenanceOutboxStore:
             )
             return cur.rowcount == 1
 
+    def requeue_dead_letters(self, *, limit: int = 100) -> int:
+        """Return up to ``limit`` dead-lettered rows to PENDING for a retry.
+
+        Dead letters are terminal by default; an operator who has repaired the
+        payload or the graph may explicitly reopen them.  The original attempt
+        counter and last error are retained until the next failure/applied
+        transition, so the audit trail is not erased.
+        """
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+        with self._connection(write=True) as conn:
+            cur = conn.execute(
+                """
+                UPDATE provenance_outbox
+                SET status = 'PENDING', applied_at = NULL
+                WHERE outbox_id IN (
+                    SELECT outbox_id FROM provenance_outbox
+                    WHERE status = 'FAILED_DEAD'
+                    ORDER BY created_at ASC, outbox_id ASC
+                    LIMIT ?
+                )
+                """,
+                (limit,),
+            )
+            return cur.rowcount
+
 
 class OutboxReconciler:
     """Idempotent reconciler draining ``provenance_outbox`` into ``CreativeGraph``."""

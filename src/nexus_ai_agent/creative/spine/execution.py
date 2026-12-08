@@ -20,7 +20,7 @@ instead.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from nexus_ai_agent.creative.spine.compiler import (
     CapabilityCompiler,
@@ -32,11 +32,13 @@ from nexus_ai_agent.creative.spine.models import (
     ArtifactRecord,
     CompiledIntent,
     CreativeGraph,
+    DurableGraphPort,
     EvidenceRecord,
     Intent,
     IntentResolver,
     PlannedOperation,
     RulesIntentResolver,
+    SpineDurableSyncError,
     SpineRollbackError,
 )
 from nexus_ai_agent.creative.studio.bus import CommandBus
@@ -59,6 +61,7 @@ class SpineRun:
     result: CommandResult
     artifact: ArtifactRecord
     evidence: EvidenceRecord
+    durable_ids: dict[str, str] = field(default_factory=dict)
 
 
 class CreativeExecutionSpine:
@@ -84,6 +87,8 @@ class CreativeExecutionSpine:
         resolver: IntentResolver | None = None,
         compiler: CapabilityCompiler | None = None,
         planner: IntentPlanner | None = None,
+        durable_graph: DurableGraphPort | None = None,
+        durable_source: str = "creative_spine",
     ) -> None:
         self._bus = bus
         self._graph = graph
@@ -91,6 +96,8 @@ class CreativeExecutionSpine:
         self._resolver = resolver or RulesIntentResolver()
         self._compiler = compiler or RulesCapabilityCompiler()
         self._planner = planner or GraphIntentPlanner()
+        self._durable_graph = durable_graph
+        self._durable_source = durable_source
         # In-process exactly-once cache: a *successful* run is replayed for a
         # duplicate delivery of the same intent instead of mutating twice. A
         # failed run is never cached, so a retry is a genuine retry.
@@ -206,18 +213,34 @@ class CreativeExecutionSpine:
             state_hash=final.state_hash,
             detail={"operations": list(compiled.operations), "steps": len(results)},
         )
-        self._graph.add_node(
+        evidence_node = self._graph.add_node(
             "evidence",
             label=evidence.evidence_id,
             data=evidence.model_dump(mode="json"),
             parents=(artifact_node.node_id,),
         )
+        durable_ids: dict[str, str] = {}
+        if self._durable_graph is not None:
+            try:
+                durable_ids = self._graph.sync_to_durable_graph(
+                    self._durable_graph, source=self._durable_source
+                )
+            except Exception as exc:
+                # The bus transaction is real; only the evidence projection
+                # failed.  Retract this run's in-memory nodes so a caller never
+                # observes a phantom artifact, then fail closed.
+                self._graph.remove_node(evidence_node.node_id)
+                self._retract_artifacts(artifact_nodes)
+                raise SpineDurableSyncError(
+                    f"durable graph sync failed after a committed run: {exc}"
+                ) from exc
         run = SpineRun(
             intent=intent,
             compiled=compiled,
             result=final,
             artifact=artifact,
             evidence=evidence,
+            durable_ids=durable_ids,
         )
         self._completed[intent.intent_id] = run
         return run

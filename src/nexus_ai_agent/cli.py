@@ -1495,6 +1495,11 @@ def jobs_passport(
 @jobs_app.command("reconcile-provenance")
 def jobs_reconcile_provenance(
     limit: int = typer.Option(100, "--limit", min=1, help="Maximum pending outbox rows to drain."),
+    retry_dead: bool = typer.Option(
+        False,
+        "--retry-dead",
+        help="Reopen FAILED_DEAD rows before draining (operator repair required).",
+    ),
 ) -> None:
     """Drain the queue-owned provenance outbox into the durable CreativeGraph.
 
@@ -1514,7 +1519,7 @@ def jobs_reconcile_provenance(
         typer.echo(f"Queue sidecar does not exist: {queue_db}")
         raise typer.Exit(2)
     try:
-        report = reconcile_queue_provenance(queue_db, limit=limit)
+        report = reconcile_queue_provenance(queue_db, limit=limit, retry_dead=retry_dead)
     except Exception as exc:  # noqa: BLE001 - operator command reports, never hides
         typer.echo(f"Provenance reconciliation failed: {type(exc).__name__}: {exc}")
         raise typer.Exit(2) from exc
@@ -1525,6 +1530,7 @@ def jobs_reconcile_provenance(
                 "applied": report.applied,
                 "already_applied": report.already_applied,
                 "failed": report.failed,
+                "retry_dead": retry_dead,
                 "errors": list(report.errors),
             },
             ensure_ascii=False,

@@ -647,15 +647,15 @@ def test_retention_journal_is_durable_and_append_only(tmp_path: Path) -> None:
     root = tmp_path / "staging_root"
     _aged_tree(root, "job-old", ATTEMPT_1, age_seconds=10_000)
     _aged_tree(root, "job-fresh", ATTEMPT_2, age_seconds=1)
-    retention = QuarantineRetention(
-        root, policy=QuarantineRetentionPolicy(max_age_seconds=100)
-    )
+    retention = QuarantineRetention(root, policy=QuarantineRetentionPolicy(max_age_seconds=100))
     first = retention.prune()
     second = retention.prune()
 
     records = _journal_records(root)
-    assert len(records) == 2, "each sweep appends one durable record"
-    assert [record["decisions"] for record in records[0:1]] == [
+    outcomes = [record for record in records if record.get("phase") == "outcome"]
+    assert len(outcomes) == 2, "each sweep appends one durable outcome record"
+    assert len(records) == 3, "the deleting sweep also appends one intent record"
+    assert [record["decisions"] for record in outcomes[0:1]] == [
         [
             {
                 "job_id": decision.job_id,
@@ -710,6 +710,81 @@ def test_retention_policy_from_env_defaults_to_keep_and_fails_closed() -> None:
         quarantine_retention_policy_from_env({"NEXUS_QUARANTINE_MAX_AGE_SECONDS": "soon"})
     with pytest.raises(ValueError):
         quarantine_retention_policy_from_env({"NEXUS_QUARANTINE_MAX_TOTAL_BYTES": "-1"})
+
+
+def test_retention_journal_recovers_an_intent_whose_delete_never_happened(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "staging_root"
+    tree = _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
+    intent = {
+        "phase": "intent",
+        "sweep_id": "crash-1",
+        "recorded_at_epoch_s": 1.0,
+        "decisions": [
+            {
+                "job_id": "job-1",
+                "tree": f"{ATTEMPT_1}.failed",
+                "size_bytes": 1,
+                "age_seconds": 10_000.0,
+                "removed": True,
+                "reason": "age_exceeded",
+                "held": False,
+            }
+        ],
+    }
+    (root / "retention_journal.jsonl").write_text(json.dumps(intent) + "\n", encoding="utf-8")
+    decisions = QuarantineRetention(root).prune()
+    assert [decision.removed for decision in decisions] == [False]
+    assert tree.exists(), "recovery must not delete a tree it cannot prove was deleted"
+    records = _journal_records(root)
+    recovered = [r for r in records if r.get("phase") == "outcome" and r.get("recovered")]
+    assert recovered, "the interrupted sweep must be closed with an outcome"
+    assert recovered[0]["decisions"][0]["reason"] == "crash_before_delete"
+
+
+def test_retention_journal_recovers_an_intent_whose_delete_completed(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    intent = {
+        "phase": "intent",
+        "sweep_id": "crash-2",
+        "recorded_at_epoch_s": 1.0,
+        "decisions": [
+            {
+                "job_id": "job-gone",
+                "tree": f"{ATTEMPT_1}.failed",
+                "size_bytes": 1,
+                "age_seconds": 10_000.0,
+                "removed": True,
+                "reason": "age_exceeded",
+                "held": False,
+            }
+        ],
+    }
+    (root / "retention_journal.jsonl").write_text(json.dumps(intent) + "\n", encoding="utf-8")
+    assert QuarantineRetention(root).prune() == []
+    records = _journal_records(root)
+    recovered = [r for r in records if r.get("phase") == "outcome" and r.get("recovered")]
+    assert recovered[0]["decisions"][0]["removed"] is True
+    assert recovered[0]["decisions"][0]["reason"] == "recovered_after_crash"
+
+
+def test_retention_refuses_a_corrupt_journal(tmp_path: Path) -> None:
+    root = tmp_path / "staging_root"
+    _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
+    (root / "retention_journal.jsonl").write_text("{not-json}\n", encoding="utf-8")
+    with pytest.raises(StagingBoundaryError, match="corrupt"):
+        QuarantineRetention(root).prune()
+
+
+def test_retention_journal_append_leaves_no_staging_file(tmp_path: Path) -> None:
+    root = tmp_path / "staging_root"
+    _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
+    QuarantineRetention(root, policy=QuarantineRetentionPolicy(max_age_seconds=0)).prune()
+    assert not list(root.glob(".staging-*")), "atomic replace must not leave a temp file"
 
 
 def test_retention_journal_path_is_boundary_checked(tmp_path: Path) -> None:
