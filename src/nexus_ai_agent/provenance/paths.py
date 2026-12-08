@@ -31,6 +31,16 @@ def causal_journal_db_path(job_queue_db_path: Path | str) -> Path:
     return Path(f"{job_queue_db_path}.causal.sqlite3")
 
 
+def creative_graph_db_path(job_queue_db_path: Path | str) -> Path:
+    """The durable CreativeGraph sidecar that belongs to one queue sidecar.
+
+    ``<db>.jobs.sqlite3`` → ``<db>.jobs.sqlite3.creative_graph.sqlite3``: the
+    graph is a projection of committed queue facts, stored next to the
+    authority it projects, never inside it.
+    """
+    return Path(f"{job_queue_db_path}.creative_graph.sqlite3")
+
+
 def try_open_causal_journal(
     db_path: Path | str, *, connect_timeout: float = 30.0
 ) -> CausalJournal | None:
@@ -54,4 +64,4 @@ def try_open_causal_journal(
         return None
 
 
-__all__ = ["causal_journal_db_path", "try_open_causal_journal"]
+__all__ = ["causal_journal_db_path", "creative_graph_db_path", "try_open_causal_journal"]

@@ -1492,6 +1492,48 @@ def jobs_passport(
         raise typer.Exit(2)
 
 
+@jobs_app.command("reconcile-provenance")
+def jobs_reconcile_provenance(
+    limit: int = typer.Option(100, "--limit", min=1, help="Maximum pending outbox rows to drain."),
+) -> None:
+    """Drain the queue-owned provenance outbox into the durable CreativeGraph.
+
+    The queue row is the authority; this command only replays events the queue
+    already committed.  It is idempotent and safe to run repeatedly, including
+    after a crash.  A failed event is reported and exits non-zero so an operator
+    can inspect it; the row stays pending for the next retry.
+    """
+    import json as _json
+
+    from nexus_ai_agent.config.settings import get_settings
+    from nexus_ai_agent.provenance import reconcile_queue_provenance
+    from nexus_ai_agent.worker import job_queue_db_path
+
+    queue_db = job_queue_db_path(get_settings().db_path)
+    if not queue_db.exists():
+        typer.echo(f"Queue sidecar does not exist: {queue_db}")
+        raise typer.Exit(2)
+    try:
+        report = reconcile_queue_provenance(queue_db, limit=limit)
+    except Exception as exc:  # noqa: BLE001 - operator command reports, never hides
+        typer.echo(f"Provenance reconciliation failed: {type(exc).__name__}: {exc}")
+        raise typer.Exit(2) from exc
+    typer.echo(
+        _json.dumps(
+            {
+                "scanned": report.scanned,
+                "applied": report.applied,
+                "already_applied": report.already_applied,
+                "failed": report.failed,
+                "errors": list(report.errors),
+            },
+            ensure_ascii=False,
+        )
+    )
+    if report.failed:
+        raise typer.Exit(1)
+
+
 # ── v3.9.0: nexus maintenance — stateless scheduled jobs (Phase 5) ─────
 
 
