@@ -17,6 +17,7 @@ Attempt ids are the real ``attempt_<hex>`` form minted by
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -29,6 +30,7 @@ from nexus_ai_agent.execution.staging import (
     QuarantineRetention,
     QuarantineRetentionPolicy,
     StagingBoundaryError,
+    quarantine_retention_policy_from_env,
 )
 
 ATTEMPT_1 = "attempt_1a2b3c"
@@ -634,3 +636,97 @@ def test_retention_never_deletes_through_a_symlinked_tree(tmp_path: Path) -> Non
     retention.prune()
     assert (outside / "marker").read_bytes() == b"outside", "the symlink target is untouched"
     assert not tree.exists(), "the real tree is removed"
+
+
+def _journal_records(root: Path) -> list[dict[str, object]]:
+    lines = (root / "retention_journal.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def test_retention_journal_is_durable_and_append_only(tmp_path: Path) -> None:
+    root = tmp_path / "staging_root"
+    _aged_tree(root, "job-old", ATTEMPT_1, age_seconds=10_000)
+    _aged_tree(root, "job-fresh", ATTEMPT_2, age_seconds=1)
+    retention = QuarantineRetention(
+        root, policy=QuarantineRetentionPolicy(max_age_seconds=100)
+    )
+    first = retention.prune()
+    second = retention.prune()
+
+    records = _journal_records(root)
+    assert len(records) == 2, "each sweep appends one durable record"
+    assert [record["decisions"] for record in records[0:1]] == [
+        [
+            {
+                "job_id": decision.job_id,
+                "tree": decision.tree,
+                "size_bytes": decision.size_bytes,
+                "age_seconds": decision.age_seconds,
+                "removed": decision.removed,
+                "reason": decision.reason,
+                "held": decision.held,
+            }
+            for decision in first
+        ]
+    ]
+    assert len(second) == 1
+    assert second[0].removed is False and second[0].reason == "retained"
+
+
+def test_retention_forensic_hold_beats_age_and_size_bounds(tmp_path: Path) -> None:
+    root = tmp_path / "staging_root"
+    held = _aged_tree(root, "job-held", ATTEMPT_1, age_seconds=10_000)
+    doomed = _aged_tree(root, "job-doomed", ATTEMPT_2, age_seconds=10_000)
+    policy = QuarantineRetentionPolicy(
+        max_age_seconds=0, max_total_bytes=0, forensic_holds=frozenset({"job-held"})
+    )
+    decisions = QuarantineRetention(root, policy=policy).prune()
+    by_job = {decision.job_id: decision for decision in decisions}
+    assert held.exists(), "a forensic hold is never evicted"
+    assert not doomed.exists()
+    assert by_job["job-held"].held is True
+    assert by_job["job-held"].removed is False
+    assert by_job["job-held"].reason == "forensic_hold"
+    assert by_job["job-doomed"].removed is True
+
+
+def test_retention_policy_from_env_defaults_to_keep_and_fails_closed() -> None:
+    default = quarantine_retention_policy_from_env({})
+    assert default.enabled is False
+    assert default.forensic_holds == frozenset()
+
+    explicit = quarantine_retention_policy_from_env(
+        {
+            "NEXUS_QUARANTINE_MAX_AGE_SECONDS": "7",
+            "NEXUS_QUARANTINE_MAX_TOTAL_BYTES": "1024",
+            "NEXUS_QUARANTINE_FORENSIC_HOLDS": "job-a, job-b",
+        }
+    )
+    assert explicit.max_age_seconds == 7
+    assert explicit.max_total_bytes == 1024
+    assert explicit.forensic_holds == frozenset({"job-a", "job-b"})
+
+    with pytest.raises(ValueError, match="numeric"):
+        quarantine_retention_policy_from_env({"NEXUS_QUARANTINE_MAX_AGE_SECONDS": "soon"})
+    with pytest.raises(ValueError):
+        quarantine_retention_policy_from_env({"NEXUS_QUARANTINE_MAX_TOTAL_BYTES": "-1"})
+
+
+def test_retention_journal_path_is_boundary_checked(tmp_path: Path) -> None:
+    root = tmp_path / "staging_root"
+    with pytest.raises(StagingBoundaryError):
+        QuarantineRetention(root, journal_relpath="../escape.jsonl")
+    with pytest.raises(StagingBoundaryError):
+        QuarantineRetention(root, journal_relpath="/tmp/escape.jsonl")
+    with pytest.raises(StagingBoundaryError):
+        QuarantineRetention(root, journal_relpath="_quarantine/evidence.jsonl")
+
+
+def test_retention_refuses_a_symlinked_journal(tmp_path: Path) -> None:
+    outside = _outside(tmp_path)
+    root = tmp_path / "staging_root"
+    _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
+    os.symlink(outside / "marker", root / "retention_journal.jsonl")
+    with pytest.raises(StagingBoundaryError):
+        QuarantineRetention(root, policy=QuarantineRetentionPolicy(max_age_seconds=0)).prune()
+    assert (outside / "marker").read_bytes() == b"outside"

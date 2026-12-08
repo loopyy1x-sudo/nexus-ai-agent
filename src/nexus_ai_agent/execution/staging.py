@@ -47,11 +47,12 @@ gate both layers use.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,6 +64,7 @@ __all__ = [
     "QuarantineRetention",
     "QuarantineRetentionPolicy",
     "StagingBoundaryError",
+    "quarantine_retention_policy_from_env",
 ]
 
 #: The single reserved sub-directory name quarantine trees live under.
@@ -327,6 +329,9 @@ class QuarantineRetentionPolicy:
 
     max_age_seconds: float | None = None
     max_total_bytes: int | None = None
+    #: Job ids whose quarantine trees are forensic evidence and must never be
+    #: evicted, even when an age/size bound would otherwise select them.
+    forensic_holds: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if self.max_age_seconds is not None and self.max_age_seconds < 0:
@@ -339,6 +344,32 @@ class QuarantineRetentionPolicy:
         return self.max_age_seconds is not None or self.max_total_bytes is not None
 
 
+def quarantine_retention_policy_from_env(
+    env: Mapping[str, str] | None = None,
+) -> QuarantineRetentionPolicy:
+    """Build an explicit operator policy; **absence means KEEP**.
+
+    ``NEXUS_QUARANTINE_MAX_AGE_SECONDS`` and
+    ``NEXUS_QUARANTINE_MAX_TOTAL_BYTES`` are the only opt-in bounds.
+    ``NEXUS_QUARANTINE_FORENSIC_HOLDS`` is a comma-separated list of job ids
+    that must never be evicted.  Invalid values fail closed at startup rather
+    than silently falling back to a weaker policy.
+    """
+    source = os.environ if env is None else env
+    raw_age = (source.get("NEXUS_QUARANTINE_MAX_AGE_SECONDS") or "").strip()
+    raw_bytes = (source.get("NEXUS_QUARANTINE_MAX_TOTAL_BYTES") or "").strip()
+    raw_holds = (source.get("NEXUS_QUARANTINE_FORENSIC_HOLDS") or "").strip()
+    try:
+        max_age = float(raw_age) if raw_age else None
+        max_bytes = int(raw_bytes) if raw_bytes else None
+    except ValueError as exc:
+        raise ValueError("quarantine retention bounds must be numeric") from exc
+    holds = frozenset(part.strip() for part in raw_holds.split(",") if part.strip())
+    return QuarantineRetentionPolicy(
+        max_age_seconds=max_age, max_total_bytes=max_bytes, forensic_holds=holds
+    )
+
+
 @dataclass(frozen=True)
 class QuarantineDecision:
     """One journaled retention decision for a single quarantine tree."""
@@ -349,6 +380,18 @@ class QuarantineDecision:
     age_seconds: float
     removed: bool
     reason: str
+    held: bool = False
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "job_id": self.job_id,
+            "tree": self.tree,
+            "size_bytes": self.size_bytes,
+            "age_seconds": self.age_seconds,
+            "removed": self.removed,
+            "reason": self.reason,
+            "held": self.held,
+        }
 
 
 def _default_clock() -> float:
@@ -372,11 +415,19 @@ class QuarantineRetention:
         *,
         policy: QuarantineRetentionPolicy | None = None,
         clock: Callable[[], float] | None = None,
+        journal_relpath: str | None = "retention_journal.jsonl",
     ) -> None:
         self.root = Path(root).expanduser().resolve(strict=False)
         self.policy = policy if policy is not None else QuarantineRetentionPolicy()
         self._clock = clock if clock is not None else _default_clock
         self._fs = WorkspaceFilesystem(self.root)
+        self.journal_relpath = journal_relpath
+        if journal_relpath is not None:
+            parts = Path(journal_relpath).parts
+            if Path(journal_relpath).is_absolute() or any(p in {"..", ""} for p in parts):
+                raise StagingBoundaryError("retention journal must be a relative path inside root")
+            if parts and parts[0] == _QUARANTINE_DIR:
+                raise StagingBoundaryError("retention journal must not live inside _quarantine")
 
     def _tree_entries(self) -> list[tuple[str, str, int, float]]:
         """Return ``(job_id, tree_name, size_bytes, newest_mtime)`` per tree.
@@ -440,41 +491,80 @@ class QuarantineRetention:
         return total, newest
 
     def prune(self) -> list[QuarantineDecision]:
-        """Apply the policy and return one journaled decision per tree."""
+        """Apply the policy, journal every decision, and return them.
+
+        A forensic hold is absolute: a held tree is never selected by either
+        bound, and its decision says so.  The journal is written through the
+        same :class:`WorkspaceFilesystem` boundary as the deletions, so a
+        symlinked journal path cannot redirect evidence outside the root.
+        """
         trees = self._tree_entries()
         now = self._clock()
         decisions: list[QuarantineDecision] = []
-        # Age bound: a tree whose newest entry is older than the bound is removed.
         survivors: list[tuple[str, str, int, float]] = []
         for job_id, name, size, newest in trees:
             age = max(0.0, now - newest)
+            if job_id in self.policy.forensic_holds:
+                decisions.append(
+                    QuarantineDecision(job_id, name, size, age, False, "forensic_hold", True)
+                )
+                survivors.append((job_id, name, size, newest))
+                continue
             if self.policy.max_age_seconds is not None and age > self.policy.max_age_seconds:
                 self._remove(job_id, name)
                 decisions.append(QuarantineDecision(job_id, name, size, age, True, "age_exceeded"))
             else:
                 survivors.append((job_id, name, size, newest))
-        # Size bound: prune oldest-first until the aggregate is within budget.
         if self.policy.max_total_bytes is not None:
             total = sum(size for _job, _name, size, _newest in survivors)
-            # Oldest = smallest newest-mtime.
             for job_id, name, size, newest in sorted(survivors, key=lambda t: t[3]):
                 if total <= self.policy.max_total_bytes:
                     break
+                if job_id in self.policy.forensic_holds:
+                    continue
                 age = max(0.0, now - newest)
                 self._remove(job_id, name)
                 total -= size
                 decisions.append(
                     QuarantineDecision(job_id, name, size, age, True, "size_budget_exceeded")
                 )
-        # Every surviving tree gets an explicit keep decision (never silent).
         removed = {(d.job_id, d.tree) for d in decisions if d.removed}
+        held = {(d.job_id, d.tree) for d in decisions if d.held}
         for job_id, name, size, newest in trees:
-            if (job_id, name) in removed:
+            if (job_id, name) in removed or (job_id, name) in held:
                 continue
             decisions.append(
                 QuarantineDecision(job_id, name, size, max(0.0, now - newest), False, "retained")
             )
+        self._append_journal(decisions, now)
         return decisions
+
+    def _append_journal(self, decisions: list[QuarantineDecision], now: float) -> None:
+        """Append a durable, append-only JSONL record of this sweep."""
+        if self.journal_relpath is None or not decisions:
+            return
+        path = self.root / self.journal_relpath
+        _assert_no_symlink_components(self.root, tuple(Path(self.journal_relpath).parts))
+        try:
+            existing = (
+                self._fs.read_text(self.journal_relpath) if os.path.lexists(path) else ""
+            )
+        except (FilesystemBoundaryError, OSError) as exc:
+            raise StagingBoundaryError(f"retention journal is unreadable: {exc}") from exc
+        record = {
+            "recorded_at_epoch_s": now,
+            "policy": {
+                "max_age_seconds": self.policy.max_age_seconds,
+                "max_total_bytes": self.policy.max_total_bytes,
+                "forensic_holds": sorted(self.policy.forensic_holds),
+            },
+            "decisions": [decision.to_dict() for decision in decisions],
+        }
+        line = json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        try:
+            self._fs.write_text(self.journal_relpath, existing + line + "\n")
+        except FilesystemBoundaryError as exc:
+            raise StagingBoundaryError(str(exc)) from exc
 
     def _remove(self, job_id: str, name: str) -> None:
         tree_rel = f"{_QUARANTINE_DIR}/{job_id}/{name}"

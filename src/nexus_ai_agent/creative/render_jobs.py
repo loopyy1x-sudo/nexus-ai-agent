@@ -1895,16 +1895,15 @@ def creative_render_publication_callback(
         from nexus_ai_agent.adapters.in_process_job_queue import FencedAttemptCommitError
         from nexus_ai_agent.execution.staging import (
             QuarantineRetention,
-            QuarantineRetentionPolicy,
+            quarantine_retention_policy_from_env,
         )
 
         staging.quarantine(reason="stale_attempt_fenced")
+        # Default KEEP: quarantine is forensic evidence.  An operator opts into
+        # a bound explicitly through the NEXUS_QUARANTINE_* environment keys.
         QuarantineRetention(
             artifact_root / _STAGING_SUBDIR,
-            policy=QuarantineRetentionPolicy(
-                max_age_seconds=7 * 86400,
-                max_total_bytes=512 * 1024 * 1024,
-            ),
+            policy=quarantine_retention_policy_from_env(),
         ).prune()
         raise FencedAttemptCommitError(
             f"stale worker fenced out before publication for job={staging.job_id} attempt={_qatt}"
