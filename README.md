@@ -1,572 +1,313 @@
-# NEXUS AI Agent
+NEXUS AI Agent
 
-**A deterministic creative-engine platform.** The core is a verified render and
-provenance pipeline — an intent becomes a compiled graph, a graph becomes a
-rendered artifact, and every artifact carries a signed passport and a Merkle
-root. Telegram is **one adapter** over that engine (`bot/`), not the product:
-the same engine is reached over HTTP (`/api/studio/...`), and the Studio
-workbench, the IBPC lane and the real-media slice are all surfaces on it.
+A local-first creative execution platform. Built around inspectable workflows, controlled media execution, and evidence-based verification.
 
-Multi-provider conversations, cloud storage, 15-language support, image
-generation and speech synthesis remain available surfaces. Local/free paths are
-available; optional hosted services may require credentials and incur charges.
+NEXUS AI Agent is an evolving Python platform for turning creative intent into executable workflows and verifiable digital artifacts.
 
-**What this is not.** L4 (measured, production-grade certification) is **0**.
-The real-media vertical slice is deliberately narrow: 12 frames, 96×64, 24 fps.
-Status is **NOT READY** until an independent Prober and Conductor pass. There is
-no multi-region claim and no production-readiness claim anywhere in this README.
+Its central product direction is NAGAR One: a local-first creative studio built on a reusable execution engine rather than a collection of disconnected bot commands.
 
-> **Version: v3.13.0** (see `VERSION` and [the changelog](CHANGELOG.md)). Nagar Wave 2.5 and Wave 3 image generation; local upscaling remains deferred.
+Telegram is one adapter over the platform, not the product boundary. The same architectural direction supports HTTP/API access, the Studio workbench, and specialized execution and verification lanes.
+
+The project prioritizes explicit state transitions, bounded execution, artifact integrity, reproducible evidence, and honest capability reporting.
+
+«Current status: NOT READY for production certification.
+L4 production-grade certification has not been achieved. Implemented modules, passing tests, and successful CI runs must not be interpreted as proof of end-to-end production readiness.»
 
 ---
 
-## Features
+1. Product Vision
 
-### Core (v1.0–v1.2)
-- 💬 **AI Chat** — Multi-persona conversations with auto-routing (Qwen, Gemma, Phi)
-- 👤 **Anonymous Chat** — Random queue-based pairing, live message delivery, report system
-- 🎮 **Games** — Quiz, number guessing, Persian Wordle, quick polls (all real, stateful engines)
-- 🛠️ **Tools** — Reminders (persistent, cancellable, restart-safe), translation, unit conversion, safe calculator (no `eval`)
-- 📢 **Channel Management** — Posts, scheduling, pin, ban/unban, stats and welcome messages through the real `ChannelManager` (`bot/surface/channel_management.py`)
-- 📋 **Inline Menu System** — Full interactive keyboard navigation
+The intended creative execution lifecycle is:
 
-### Community OS (v1.3.0)
-- 👑 **Owner Control** — Admin dashboard, broadcast, system status, admin logs
-- 📢 **Force Join** — Real channel membership verification (bot-injected `get_chat_member`), 5-minute cache, verify button, and a message-flow gate while enabled
-- 🎭 **AI Personalities** — 10 distinct personalities with per-group config and persistence
-- 💬 **Auto Engagement** — Ice breakers, jokes, challenges, daily questions, events with rate limiting
-- 🔥 **Viral Engine** — Post generation/scoring/storage via `/viral_now`; `/viral_preview`, `/viral_stats`, `/viral_post` read and publish the real `ViralPost` queue (owner-only publish)
-- 📢 **Ad System** — Persistent campaigns (`/ad_create` … `/ad_stats`) on the real `AdEngine`
-- 🛡️ **Smart Moderation** — `/mod_config`, `/warn`, `/mute`, `/unmute`, `/reputation` on the real `ModerationEngine`, plus a wired group-message ingress (spam/toxicity verdicts stop propagation; Telegram restrictions reported honestly)
-- 🏆 **Gamification** — XP, daily reward, profile, achievements and leaderboard on the real `GamificationEngine`
-- 📊 **Analytics** — Active users, engagement rate, peak hours, cohort retention, command usage, dashboard
-- 🎨 **Advanced UI** — 6-row main menu, nested submenus, admin dashboard panel
+Creative Intent
+      |
+      v
+Capability Resolution
+      |
+      v
+Execution Planning
+      |
+      v
+Compiled Execution Graph
+      |
+      v
+Queue & Controlled Execution
+      |
+      v
+Staged Artifact Publication
+      |
+      v
+Independent Artifact Verification
+      |
+      v
+Provenance & Revision Binding
+      |
+      v
+Accepted Artifact / Revision
 
-### 🌍 Global Expansion (v2.0.0)
+This is the target architectural lifecycle. Not every stage is yet certified as a complete production path.
 
-#### 🤖 Google Gemini AI Integration
-- **Gemini 2.0 Flash** — Free tier: 15 RPM, 1M TPM, 1500 requests/day
-- `/ai <text>` — Conversational AI with context memory (20 messages per session)
-- `/ask <question>` — Single-turn factual Q&A
-- `/vision` — Image analysis via Gemini Vision (reply to any photo)
-- `/code <prompt>` — AI code generation
-- `/translate <text>` — AI-powered translation with auto-detect
-- `/summarize <text|URL>` — Smart summarization with 5 modes
+The system is designed to distinguish:
 
-#### 🎨 Free Image Generation (Pollinations.ai)
-- **10 style presets**: realistic, anime, digital, oil, watercolor, pixel, 3d, comic, minimal, fantasy
-- **5 size options**: 1024×1024, 1792×1024, 1024×1792, 512×512, 1280×720
-- `/image <description>` — e.g., `/image style:anime a cat samurai`
-- Legacy Pollinations integration; provider availability, terms and quotas may change.
+- A request from an approved execution plan.
+- A planned operation from an executed operation.
+- A generated file from a verified artifact.
+- An artifact from an accepted revision.
+- A test result from independent certification.
+- An implemented component from a fully integrated production capability.
 
-#### 🎤 Speech-to-Text & Text-to-Speech
-- `/tts <text>` — Convert text to voice message (100+ languages via gTTS)
-- `/stt` — Transcribe voice/audio messages (reply to voice, powered by Gemini)
-- Automatic MIME type detection for all audio formats
+Deterministic behavior is expected from controlled, parameterized operations. Generative AI and external providers may produce variable outputs and are not inherently deterministic.
 
-#### ☁️ Unified Cloud Storage (57GB+ Free)
-- **5+ free providers**: Dropbox (2GB), pCloud (10GB), Internxt (10GB), MEGA (20GB), GitHub Releases
-- Round-robin distribution with capacity-aware routing and automatic failover
-- `/cloud` — Upload file to unified cloud (reply to document)
-- `/myfiles` — List all your cloud files
-- `/download <filename>` — Download from cloud
-- `/cloud_status` — View storage status across all providers
+2. Platform Surfaces
 
-#### 🔗 Referral Viral Loop System
-- **6 exponential growth tiers**: 🥉 Inviter → 🥈 Networker → 🥇 Star → 💎 Diamond → 👑 Legendary → 🚀 Viral Master
-- Dual-reward system: both referrer and referee get prizes
-- `/referral` — View your code, link, and tier progress
-- `/referral_board` — Global referral leaderboard
-- Deep-link support: `t.me/bot?start=ref_CODE`
+NEXUS is organized around a shared engine with multiple potential entry points.
 
-#### 🌐 i18n Multi-Language (15 Languages)
-- English, Persian, Arabic, Spanish, French, German, Russian, Chinese, Japanese, Korean, Portuguese, Hindi, Turkish, Indonesian, Italian
-- Per-user language preference persistence
-- `/language` — Interactive inline keyboard for language selection
+Core Execution Engine
 
----
+The core contains the domain models, capability definitions, planning and execution components, queue infrastructure, media operations, and verification primitives.
 
-## NAGAR One — local-first creative studio (V1 animatic slice)
+The intended architecture keeps product behavior out of individual adapters wherever practical.
 
-NAGAR One is the local-first studio: a screenplay becomes a verified animatic MP4 on your own machine. It needs `ffmpeg` and `ffprobe` on `PATH`.
+NAGAR One Studio
 
-```text
-nexus studio init --workspace ./studio-workspace
-nexus studio doctor --workspace ./studio-workspace
-nexus studio serve --host 127.0.0.1 --port 8765 --workspace ./studio-workspace
-```
+NAGAR One is the local-first creative studio direction.
 
-`init` creates the workspace folders with mode 0700. `doctor` checks FFmpeg, the workspace, atomic writes, the queue database and the storyboard compiler. `serve` starts the Studio web app at `/studio/`; sign-in uses the dashboard token (`NEXUS_DASHBOARD_TOKEN`). Capability status, the verification truth levels and the known limits are in the [web app README](src/nexus_ai_agent/web/README.md) and [product contract §8](docs/product/NAGAR_ONE_PRODUCT_CONTRACT.md).
+Its goal is to let a user create a project, manage revisions and assets, execute media workflows, inspect results, and accept verified outputs without requiring a permanently hosted cloud service.
 
-## Nagar image generation and slideshow (v3.13.0)
+Local media execution depends on the availability of the required system tools, including FFmpeg and FFprobe.
 
-### `/imagine`: text to image
+Telegram Adapter
 
-```text
-/imagine a watercolor sunrise over the Caspian Sea
-```
+Telegram provides a messaging-based interface to selected platform and community features.
 
-The new command uses `ImageGenProvider`, not the legacy `/image` engine. It sends
-only your text prompt to the configured service and replies with image bytes.
-Prompts must be non-empty and at most 2,000 characters. `/imagine` and slideshow
-`--fill` require the owner or an entry in `NEXUS_ALLOWED_USER_IDS`; `/imagine`
-also uses the bot's request limiter. Existing `/image` style syntax is unchanged.
+It is an adapter, not the canonical definition of the creative engine. A command being registered in Telegram does not automatically establish that the complete Studio workflow is available or certified.
 
-**Default provider:** Pollinations, with no automatic paid fallback. External
-availability is not guaranteed; HTTP failures surface as errors, not fake images.
+HTTP / API Surface
 
-**Optional paid Gemini:** configure all of the following and restart the process:
+HTTP endpoints provide an additional integration boundary for dashboard, Studio, and application workflows.
 
-| Variable | Default / meaning |
-|---|---|
-| `NEXUS_IMAGE_GEN_PROVIDER` | `pollinations`; set to `gemini` to select Gemini |
-| `NEXUS_IMAGE_GEN_PAID_TIER` | `false`; must be `true` to authorize paid generation |
-| `NEXUS_CREATIVE_GEMINI_API_KEY` | Required for Gemini; use your secret environment, not Git |
-| `NEXUS_IMAGE_GEN_MODEL` | `gemini-2.5-flash-image` (Gemini only) |
-| `NEXUS_IMAGE_GEN_ESTIMATED_COST_USD` | `0`; Gemini requires a **positive operator-supplied estimate per response** |
+API availability, authentication, supported operations, and production status must be evaluated from the actual runtime configuration and capability registry.
 
-The estimate is not a live price lookup. Confirm current model availability,
-provider pricing and account billing before enabling Gemini. Merely supplying an
-API key never authorizes paid generation. There were no live image-provider calls
-in the offline verification suite.
+Specialized Execution and Verification Lanes
 
-### `/slideshow`: uploads plus optional generated images
+The repository also contains specialized workstreams, including IBPC and real-media execution experiments.
 
-1. Send `/slideshow` to open a photo collection session.
-2. Upload one to five photos in that chat (sessions are per chat/user).
-3. Send `/slideshow Ocean holiday` for the existing upload-only behavior.
-4. To fill a deficit, instead send:
-
-   ```text
-   /slideshow --slides 5 --fill Ocean holiday
-   ```
-
-With **three uploaded photos**, that final command generates **exactly two**
-complementary images. `--slides N` specifies the total number of input images,
-not additional images; `N` is 1–5 and cannot discard already collected uploads.
-Flags precede the title. A title is at most 60 characters, using letters, digits,
-spaces, dots, colons or hyphens. The same syntax works in a photo caption.
-
-`--fill` is opt-in consent to send the title as a generation prompt and, if the
-operator enabled Gemini, incur its generation cost. A count alone is **not**
-consent: the bot asks for `--fill` and retains the collected photos. No extra
-confirmation round-trip is needed once the flag is present. Existing photographs
-are **never uploaded to the image generator**. The separate slideshow-analysis
-upload setting still controls optional hosted analysis. Without `--fill`, no
-image generation occurs; when there is no deficit, no provider is contacted.
-
-Generation runs in the existing `slideshow_render` queue before the same planner
-and FFmpeg renderer. The Telegram flow remains capped at **five images / 30
-seconds**, at 1280×720. The worker removes inputs and generated intermediates;
-on success the notifier delivers the MP4 and then deletes it. On generation
-failure or cancellation, partial generated images are removed. Session photo IDs
-expire after 30 minutes; queued jobs follow the existing queue lifecycle.
-
-### Reliability, caching and cost events
-
-- Up to three HTTP attempts for transport errors, 429 and 5xx, with jittered
-  exponential backoff and a numeric `Retry-After` capped at eight seconds.
-  Other 4xx, redirects, invalid images and safety refusals are not retried.
-- Each process/provider owns an in-memory SHA-256 cache over provider, model,
-  prompt, dimensions and seed. It is limited to **16 entries / 32 MiB / one hour**;
-  LRU eviction, restart or expiration permits a new request. It is not durable
-  across queue restarts and is not a disk cache.
-- Concurrent requests are serialized per adapter, so identical requests share
-  their result. Failed or cancelled requests are never cached. Gemini's paid-tier
-  guard runs **before** cache access as well as before waiting requests proceed.
-- `image_generation_cost` records provider, model, attempt and
-  `estimated_cost_usd` once per successful HTTP response, including malformed
-  responses that might still be billable. Cache hits and rejected guards emit no
-  cost event. Adapter cost/retry events contain neither API keys nor prompt text.
-- These events are **estimates, not an invoice or spending cap**. A timeout can
-  occur after the provider has billed a request; retries and resumed jobs may
-  incur additional charges. Reconcile actual charges with the provider.
-
-See [the decision log](docs/DECISION_LOG.md#2026-09-20--wave-3-image-generation-refinement)
-for filenames, ownership boundaries and the cleanup policy.
+These lanes provide implementation and verification evidence. Their existence does not independently establish production certification.
 
 ---
 
-## Architecture
+3. Current Verification Status
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                       Telegram Bot API                           │
-└──────────────────────────────────┬───────────────────────────────┘
-                                   │
-                                   ▼
-┌──────────────────────────────────────────────────────────────────┐
-│              python-telegram-bot Handlers                        │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────────────────┐  │
-│  │  Auth    │ │  Rate    │ │  Force   │ │  Moderation        │  │
-│  │Middleware│ │ Limiter  │ │  Join    │ │  Pipeline          │  │
-│  └──────────┘ └──────────┘ └──────────┘ └────────────────────┘  │
-└──────────────────────────────────┬───────────────────────────────┘
-                                   │
-           ┌───────────────────────┼───────────────────────┐
-           │                       │                       │
-           ▼                       ▼                       ▼
-┌──────────────────────┐ ┌──────────────────┐ ┌─────────────────────┐
-│  LangGraph           │ │  Feature         │ │  Inline Keyboard UI │
-│  StateGraph          │ │  Engines         │ │  ┌────────┐         │
-│  (router→agent       │ │                  │ │  │ Main   │ v2.0.0  │
-│   →memory→tools)     │ │  v1.x:           │ │  │ Menu   │ Menu    │
-│                      │ │  • Owner         │ │  └───┬────┘ System  │
-│  LLMProvider:        │ │  • Personality   │ │      │              │
-│  • llama.cpp         │ │  • Engagement    │ │  ┌───┴──────────┐   │
-│  • FakeLLM           │ │  • Viral/Ads     │ │  │6 Sections:   │   │
-│                      │ │  • Moderation    │ │  │🤖AI 🎨Image  │   │
-│  v2.0.0:             │ │  • Gamification  │ │  │🎤Speech ☁️Cloud│   │
-│  • Gemini 2.0 Flash  │ │  • Analytics     │ │  │🔗Referral    │   │
-│                      │ │                  │ │  │🌐Language     │   │
-│                      │ │  v2.0.0:         │ │  └──────────────┘   │
-│                      │ │  • GeminiEngine  │ │                     │
-│                      │ │  • ImageGen      │ └─────────────────────┘
-│                      │ │  • SpeechEngine  │
-│                      │ │  • Summarizer    │
-│                      │ │  • ReferralEngine│
-│                      │ │  • I18n          │
-└──────────────────────┘ └──────────────────┘
-                           │
-                           ▼
-┌──────────────────────────────────────────────────────────────────┐
-│              Unified Cloud Storage (57GB+ Free)                  │
-│  ┌─────────┐ ┌────────┐ ┌─────────┐ ┌──────┐ ┌──────────────┐  │
-│  │ Dropbox │ │ pCloud │ │ Internxt│ │ MEGA │ │ GitHub Rel.  │  │
-│  │  2GB    │ │ 10GB   │ │  10GB   │ │ 20GB │ │  Unlimited   │  │
-│  └─────────┘ └────────┘ └─────────┘ └──────┘ └──────────────┘  │
-└──────────────────────────────────────────────────────────────────┘
-                           │
-                           ▼
-┌──────────────────────────────────────────────────────────────────┐
-│                    SQLModel + SQLite                             │
-│  ┌────┐ ┌────┐ ┌────┐ ┌────┐ ┌─────┐ ┌──────┐ ┌──────┐        │
-│  │User│ │Chat│ │Msg │ │XP  │ │Event│ │Referr│ │Cloud │ ...     │
-│  └────┘ └────┘ └────┘ └────┘ └─────┘ └──────┘ └──────┘        │
-└──────────────────────────────────────────────────────────────────┘
-```
+The repository maintains a machine-readable operation truth projection:
+
+"OPERATION_TRUTH.json"
+
+This projection distinguishes registered capabilities and their maturity levels. It is a more authoritative status reference than a manually maintained feature list.
+
+Repository audit snapshot — 2026-12-08
+
+Measurement| Verified status
+Operation records| 114
+L0| 20
+L1| 82
+L3| 12
+L4| 0
+Catalog operations absent from runtime registry| 20
+Production-grade certification| Not achieved
+
+The maturity counts describe the recorded operation projection. They do not mean that every operation is a complete, user-accessible, production-ready feature.
+
+Certification Policy
+
+NEXUS does not claim L4 certification merely because:
+
+- Unit tests pass.
+- CI checks are green.
+- A component has an implementation.
+- A benchmark completes.
+- An integration test uses a real database.
+- An isolated verification harness succeeds.
+
+L4 requires independently measurable, production-like evidence and the required independent Prober and Conductor reviews.
+
+Until those requirements pass, the project remains NOT READY for production certification.
 
 ---
 
-## Quick Start
+4. Real-Media Evidence
 
-### 1) Clone + install
+The current real-media benchmark is deliberately narrow.
 
-```bash
-git clone https://github.com/bot523h/nexus-ai-agent.git
-cd nexus-ai-agent
-make setup
-```
+The verified fixture uses:
 
-### 2) Configure environment
+- 12 video frames.
+- 96 × 64 frame dimensions.
+- 24 frames per second.
+- A short stereo audio input at 48 kHz.
+- A local execution and verification workflow.
 
-```bash
-cp .env.example .env
-```
+The benchmark measures a constrained media-processing path. It does not establish performance for full-resolution video, long-form editing, complex compositions, or production workloads.
 
-Edit `.env` and set:
+Portrait and scene operations in the current benchmark include synthetic components. Their timings must not be presented as real inference performance.
 
-```env
-# Required
-TELEGRAM_BOT_TOKEN=your_bot_token
+The benchmark uses three measured trials after a warm-up. With N=3, the reported maximum must not be interpreted as a statistically reliable production p95 latency.
 
-# v2.0.0: Google Gemini AI (free — get key at https://aistudio.google.com/apikey)
-GEMINI_API_KEY=your_gemini_api_key
-
-# v2.0.0: Bot username for referral links
-BOT_USERNAME=your_bot_username
-
-# v2.0.0: Cloud storage (optional — add providers you want)
-DROPBOX_TOKEN=           # https://www.dropbox.com/developers
-PCLOUD_TOKEN=            # https://www.pcloud.com/developers
-INTERNXT_TOKEN=          # https://developer.internxt.com
-MEGA_EMAIL=              # MEGA account email
-MEGA_PASSWORD=           # MEGA account password
-
-# v3.13.0: Security — the bot is DENY-BY-DEFAULT. Only the owner
-# (NEXUS_OWNER_TELEGRAM_ID) and explicitly allowed user ids can use it.
-NEXUS_OWNER_TELEGRAM_ID=your_telegram_id
-NEXUS_ALLOWED_USER_IDS=12345,67890     # optional extra users
-
-# Dashboard API bearer token (fail-closed): with it unset, /api/dashboard/*
-# answers 503 — the API is never open by accident. Responses are PII-free.
-NEXUS_DASHBOARD_TOKEN=                 # python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-> **Security (v3.13.0):** a global deny-by-default access guard now
-> runs before every command, callback and free message. Unlisted users
-> get one rate-limited denial and nothing else — this closes the hole
-> where only `/ai`-family and `/imagine` were checked. The dashboard
-> API no longer returns `telegram_id`/`username`, is bearer-token gated
-> by `NEXUS_DASHBOARD_TOKEN` (disabled with `503` while the token is
-> unset — audit 2026-10-15), and docker-compose binds port
-> 8000 to `127.0.0.1` by default. `/cloud` and `/download` sanitize
-> file names (no path traversal). **AIMemory egress (P0-7)** is
-> default-deny: `/memory` extraction only sends text to the external
-> Gemini model after an explicit per-user consent vote via inline keyboard
-> (`aimem:grant`/`aimem:deny`); see `NEXUS_AI_MEMORY_ENABLED` and
-> `NEXUS_AI_MEMORY_MIN_EGRESS_SECONDS` below. **Event-loop non-blocking
-> (P1-2):** all sync-DB feature engines (reminders, referrals, force-join,
-> anon chat) are offloaded to worker threads via `asyncio.to_thread`.
-
-### 3) Initialize DB
-
-```bash
-make migrate
-```
-
-### 4) Run bot (polling)
-
-```bash
-make run
-```
+All performance claims must identify their fixture, environment, sample count, and limitations.
 
 ---
 
-## Commands Reference
+5. Engineering Principles
 
-### ✅ Real vs. Simulated — status honesty (v3.13.0)
+Evidence Before Claims
 
-This bot has been caught overselling before; this table is the
-source of truth. **Real** = wired to a working engine with tests.
-**Simulated** = replies with a canned message; no backend effect.
+Every important capability should have a traceable relationship between:
 
-| Status | Commands |
-|---|---|
-| ✅ Real | `/ai`, `/ask`, `/code`, `/translate`, `/summarize`, `/image`, `/imagine`, `/vision`, `/slideshow`, `/tts`, `/stt`, `/cloud`, `/myfiles`, `/download`, `/cloud_status`, `/referral`, `/referral_board`, `/start` (referral deep-link), `/calc`, `/remind`, `/cancel_remind`, `/reminds`, `/tr`, `/convert`, `/quiz`, `/guess_start`, `/guess`, `/guess_stop`, `/wordle`, `/wordle_stop`, `/poll`, `/anon_start`, `/anon_stop`, `/anon_report` (plus live anonymous delivery), force-join (`/forcejoin_on` + verify gate), `/owner`, `/system`, `/broadcast`, `/broadcast_all`, `/admin_logs`, `/personality`, `/engagement_*`, `/joke`, `/challenge`, `/analytics*`, `/track`, `/viral_now`, `/viral_preview`, `/viral_stats`, `/viral_post`, `/post`, `/schedule`, `/pin`, `/ban`, `/unban`, `/stats`, `/welcome`, `/daily`, `/profile`, `/achievements`, `/xp_leaderboard`, `/leaderboard` (alias), `/docs`, `/doc_delete`, `/chat_with_doc`, `/ad_create`, `/ad_list`, `/ad_pause`, `/ad_resume`, `/ad_delete`, `/ad_stats`, `/mod_config`, `/warn`, `/mute`, `/unmute`, `/reputation`, `/health`, `/agents`, `/myagent`, `/memory`, `/forget_me`, `/newchat` (drops the chat's checkpoint thread), `/story` |
-| ⚠️ Simulated | — none. The last ten canned replies (`/vision`, `/leaderboard`, `/mod_config`, `/warn`, `/mute`, `/unmute`, `/reputation`, `/viral_preview`, `/viral_stats`, `/viral_post`) were replaced by real surfaces in the 2026-10-15 full-audit remediation (`bot/surface/moderation.py`, `bot/surface/viral.py`). |
-| ❌ Not registered | `/companion`, `/analyze` — listed in older READMEs, never registered as handlers; the personas are reached through auto-routing of ordinary messages. |
+1. Its declared contract.
+2. Its implementation.
+3. Its runtime registration.
+4. Its tests.
+5. Its integration path.
+6. Its operational evidence.
 
-Every registered command resolves to a real engine (scope: Telegram commands; creative engine status: see docs known-limitations register); the
-`tests/unit/test_surface_registration.py` guard fails CI if a stub string
-reappears. Moderation and viral commands are owner-only except `/reputation`
-for your own score (see `bot/surface/moderation.py`, `bot/surface/viral.py`).
+A source file alone is not proof that a product capability is reachable.
 
-### 🤖 AI (v2.0.0)
-| Command | Description |
-|---------|-------------|
-| `/ai <text>` | Chat with Gemini AI (with memory) |
-| `/ask <question>` | Single-turn Q&A |
-| `/vision` | Analyze image (reply to photo) |
-| `/code <prompt>` | Generate code |
-| `/translate <text>` | Translate text |
-| `/summarize <text\|URL>` | Summarize content |
+Explicit Revision Lifecycle
 
-### 🎨 Image (v2.0.0)
-| Command | Description |
-|---------|-------------|
-| `/image <description>` | Generate AI image |
-| `/image style:anime a cat` | Generate with style preset |
-| `/imagine <description>` | Generate via retry/cache-aware provider (authorized users) |
-| `/slideshow` | Start collecting one to five photos |
-| `/slideshow <title>` | Queue an upload-only slideshow |
-| `/slideshow --slides 5 --fill <title>` | Opt in to generating only missing images |
+Projects and revisions should have explicit identities and state transitions.
 
-### 🎤 Speech (v2.0.0)
-| Command | Description |
-|---------|-------------|
-| `/tts <text>` | Text to speech |
-| `/stt` | Speech to text (reply to voice) |
+An artifact must not silently replace an accepted revision. Publication, verification, acceptance, and rejection are separate operations.
 
-### ☁️ Cloud Storage (v2.0.0)
-| Command | Description |
-|---------|-------------|
-| `/cloud` | Upload file to cloud (reply to file) |
-| `/myfiles` | List your cloud files |
-| `/download <name>` | Download file from cloud |
-| `/cloud_status` | Cloud storage status |
+Safe Execution
 
-### 🔗 Referral (v2.0.0)
-| Command | Description |
-|---------|-------------|
-| `/referral` | Your referral code & stats |
-| `/referral_board` | Global referral leaderboard |
-| `/start ref_<code>` | Deep-link: records the referral + rewards on first start |
+Execution paths should enforce:
 
-### 🌐 Language (v2.0.0)
-| Command | Description |
-|---------|-------------|
-| `/language` | Change bot language |
+- Queue ownership and attempt fencing.
+- Safe staging and controlled publication.
+- Atomic writes where required.
+- Path and workspace boundaries.
+- Explicit authorization and consent.
+- Failure isolation and cleanup.
+- Protection against stale workers publishing obsolete results.
 
-### 💬 Chat (v1.x)
-| Command | Description |
-|---------|-------------|
-| (any message) | Chat with AI |
-| `/story` | Story mode (Qwen) |
-| `/companion` | Social mode (Gemma) |
-| `/analyze` | Analysis mode (Phi) |
-| `/personality list` | List AI personalities |
-| `/personality set <name>` | Set group personality |
+Provenance and Integrity
 
-### 👤 Anonymous Chat
-| Command | Description |
-|---------|-------------|
-| `/anon_start` | Join anonymous queue |
-| `/anon_stop` | Leave anonymous chat |
-| `/anon_report` | Report partner |
+The architecture is intended to provide verifiable relationships between execution requests, revisions, input assets, rendered outputs, and provenance records.
 
-### 🎮 Games
-| Command | Description |
-|---------|-------------|
-| `/quiz` | Start quiz (real engine, inline answers) |
-| `/guess_start` | Number guessing game |
-| `/guess <n>` | Submit a guess |
-| `/guess_stop` | Stop number guessing |
-| `/wordle` | Persian Wordle (start) |
-| `/wordle <5-letter>` | Submit a Wordle guess |
-| `/wordle_stop` | Stop Wordle |
-| `/poll Q \| A \| B` | Quick poll with inline votes + results |
+A signed passport, a content digest, and a Merkle-based integrity structure are separate mechanisms. Their existence as individual components must not be presented as proof that every production artifact is already connected to a complete, independently verified provenance chain.
 
-### 🛠️ Tools
-| Command | Description |
-|---------|-------------|
-| `/remind 30m text` | Set reminder (30m / 2h / 1d; fires into this chat) |
-| `/reminds` | List your pending reminders |
-| `/cancel_remind <id>` | Cancel one of your reminders |
-| `/tr text` | Translate (fa→en) |
-| `/tr <from> <to> text` | Translate between any pair, e.g. `/tr en fa سلام` |
-| `/convert 100 usd irt` | Unit conversion (currency / length / weight / temp) |
-| `/calc expression` | Real safe calculator (e.g. `/calc 2+2*3`, `/calc sqrt(144)`) |
+Local-First, Optional Cloud
 
-### 👑 Owner (admin only)
-| Command | Description |
-|---------|-------------|
-| `/owner` | Owner dashboard |
-| `/system` | System status |
-| `/broadcast <text>` | Broadcast to all chats |
-| `/admin_logs` | Recent admin logs |
+The platform should support local execution wherever practical.
 
-### 📢 Channel & Force Join
-| Command | Description |
-|---------|-------------|
-| `/post <text>` | Post to channel |
-| `/schedule <date> <time> <text>` | Schedule post |
-| `/forcejoin_on` | Enable force join |
-| `/forcejoin_off` | Disable force join |
+External model providers, cloud storage, and hosted services are optional integrations. Their availability, quotas, terms, and pricing may change. Some operations require credentials and may incur charges.
 
-### 🔥 Viral & Ads (owner only)
-| Command | Description |
-|---------|-------------|
-| `/viral_now` | Generate viral post |
-| `/viral_preview` | Preview the best pending post (what `publish` would send next) |
-| `/viral_stats` | Viral engine stats (pending / published / average score) |
-| `/viral_post` | List the pending queue; `/viral_post publish [id]` sends one (owner only) |
-| `/ad_create <hours> <text>` | Create ad campaign |
-| `/ad_list` | List ad campaigns |
-| `/ad_pause <id>` | Pause campaign |
-| `/ad_resume <id>` | Resume campaign |
-
-### 🛡️ Moderation
-| Command | Description |
-|---------|-------------|
-| `/mod_on` | Enable smart moderation |
-| `/mod_off` | Disable moderation |
-| `/mod_config` | Show moderation settings; `/mod_config <anti_spam\|anti_flood\|link_filter\|profanity_filter> <on\|off>`, `max_warnings <1-10>`, `mute_minutes <1-10080>` (owner) |
-| `/warn <user_id>` | Warn user — auto-mute at `max_warnings` (owner) |
-| `/mute <user_id> [min]` | Mute user — recorded + Telegram `restrict_chat_member` attempted and reported honestly (owner) |
-| `/unmute <user_id>` | Unmute user (owner) |
-| `/reputation [user_id]` | Your reputation; another user's is owner-only |
-
-### 🏆 Gamification
-| Command | Description |
-|---------|-------------|
-| `/profile` | Your gamification profile |
-| `/daily` | Claim daily XP reward |
-| `/xp_leaderboard` | XP leaderboard |
-| `/achievements` | View achievements |
-
-### 📊 Analytics (owner only)
-| Command | Description |
-|---------|-------------|
-| `/analytics` | Analytics dashboard |
-| `/analytics_active [h]` | Active users |
-| `/analytics_retention [d]` | User retention |
-| `/track <event>` | Track custom event |
+No external provider is assumed to be permanently free or universally available.
 
 ---
 
-## Free API Stack (v2.0.0)
+6. Known Gaps
 
-| Service | Free Tier | Purpose |
-|---------|-----------|---------|
-| Google Gemini 2.0 Flash | 15 RPM, 1500/day | AI chat, vision, code, translation |
-| Pollinations.ai | Unlimited | Image generation (10 styles) |
-| gTTS | Unlimited | Text-to-speech (100+ languages) |
-| Dropbox | 2GB | Cloud storage |
-| pCloud | 10GB | Cloud storage |
-| Internxt | 10GB | Cloud storage |
-| MEGA | 20GB | Cloud storage |
-| GitHub Releases | Unlimited | Cloud storage overflow |
+The following areas require additional integration or independent evidence before the platform can claim complete production readiness:
 
-**Total free storage: 57GB+**
+- Complete production wiring between passport creation, pinned revisions, AssetVersion ancestry, and accepted artifacts.
+- Normal runtime scheduling and execution of the provenance outbox reconciliation path.
+- Production integration of the creative graph unification path with the actual planning and execution workflow.
+- Durable and auditable quarantine-retention decisions in the normal render-publication path.
+- Full end-to-end verification of the creative workflow across its supported user-facing surfaces.
+- Independent Prober and Conductor review for the required certification level.
+
+These are engineering closure requirements, not documentation-only tasks.
+
+The implementation status of each item should be tracked in the project board and evidence records.
 
 ---
 
-## Testing
+7. Development and Testing
 
-```bash
-make test        # unit tests
-make lint        # ruff check
-make types       # mypy
-```
+The project uses Python and an asynchronous execution architecture.
 
-## Tech Stack
+The repository includes automated tests, static checks, and specialized integration and reliability tests.
 
-- **Runtime:** Python 3.11+ with asyncio
-- **Bot Framework:** python-telegram-bot v21+
-- **Database:** SQLModel + SQLAlchemy async/sync SQLite
-- **AI (v2.0.0):** Google Gemini 2.0 Flash API
-- **AI Orchestration:** LangGraph StateGraph
-- **LLM (local):** llama.cpp GGUF with FakeLLMProvider fallback
-- **Image Gen:** Pollinations.ai (free, no API key)
-- **Speech:** gTTS (free TTS) + Gemini (STT)
-- **Cloud Storage:** Unified 5+ provider orchestrator
-- **Linting:** ruff + mypy
-- **Testing:** pytest
+Common development checks:
 
-## Project Structure
+make test
+make lint
+make types
 
-```
-src/nexus_ai_agent/
-├── adapters/                # Out-of-band adapters (caption unavailable shim, in-process job queue)
-├── agent/                   # Governance: approval, self-monitor, updater
-├── agents/                  # Persona agents (planner/executor/chat + model-tuned variants) & agent store
-├── api/                     # FastAPI dashboard app
-├── application/             # Hexagon core: image-generation app service + ports/ (typed seams)
-├── bot/                     # Telegram surface: handlers, middleware, access guard, rate limiter
-├── config/                  # pydantic-settings configuration (env aliases, fail-closed defaults)
-├── continuum/               # Continuum snapshot state (.nexus/continuum.json contract)
-├── core/                    # Hardened primitives: async DB, HTTP client w/ SSRF guard, instrumentation
-├── creative/                # Nagar creative studio: capability packs (data-only manifests), slideshow
-│   │                        #   render lane, image generation, caption/audio/edit/motion/delivery packs
-├── domain/                  # Pure domain: glossary, retention/lifecycle/reconciler policies
-├── features/                # Product feature engines (chat, games, referral, moderation, RAG, ...)
-├── i18n/                    # 15-locale message catalogs
-├── infrastructure/          # Observability: metrics, structured events, log redaction
-├── integrations/            # Free third-party tool integrations
-├── knowledge/               # Knowledge manager + web/Wikipedia trainers
-├── llm/                     # LLM providers: litellm router, Gemini, local llama.cpp, fallback, fake
-├── maintenance/             # R2 backups + scheduled housekeeping
-├── memory/                  # Short-term + long-term memory stores
-├── observability/           # structlog setup
-├── orchestration/           # LangGraph StateGraph, router, NexusState
-├── personality/             # Personality engine
-├── storage/                 # SQLModel tables, checkpoint lifecycle, cloud providers (R2, HF, MEGA)
-├── tools/                   # Sandboxed tool registry (files, shell)
-├── cli.py                   # Single CLI entrypoint (`nexus ...`)
-└── worker.py                # Job-queue worker entrypoint
-```
+The precise scope and result of each check must be taken from the current Makefile and CI workflow definitions.
 
-## Documentation Map
+For media workflows, install FFmpeg and FFprobe and verify their availability in the execution environment.
 
-Everything lives under `docs/` (index: [`docs/README.md`](docs/README.md)):
+Never treat a successful subset of tests as equivalent to a complete release or certification gate.
 
-- `docs/DECISION_LOG.md` — the authoritative architecture decision log
-- `docs/architecture.md` + `docs/architecture/` — current architecture & data lifecycle
-- `docs/audits/` — dated audits and handoff analyses
-- `docs/history/` — archived plans from the v1/v2 era (kept for traceability only)
-- `docs/ops/` — deployment & operations runbooks (Koyeb, Neon, R2)
+---
 
-## License
+8. Repository Documentation
 
-MIT
+The documentation hierarchy is intended to separate architecture, operations, historical decisions, and audit evidence.
+
+Location| Purpose
+"docs/README.md"| Documentation index
+"docs/DECISION_LOG.md"| Architecture decisions
+"docs/architecture/"| Architecture and lifecycle contracts
+"docs/audits/"| Audits, benchmark evidence, and technical reviews
+"docs/history/"| Historical plans and archived work
+"docs/ops/"| Operational and deployment documentation
+"OPERATION_TRUTH.json"| Generated capability and maturity projection
+".agents/board.json"| Agent ownership, task, claim, and execution tracking
+
+The project board tracks work. It does not replace code-level verification.
+
+The runtime implementation and its independently reproducible evidence take precedence over stale task descriptions or historical status reports.
+
+---
+
+9. Security and Configuration
+
+Credentials must be supplied through the approved environment or secret-management mechanism.
+
+Never commit:
+
+- API keys.
+- Telegram bot tokens.
+- Cloud provider credentials.
+- User passwords.
+- Private signing keys.
+- Production secrets.
+
+Optional paid integrations must have explicit operator authorization. An available API key alone must not silently authorize paid operations.
+
+Authentication, authorization, user consent, resource limits, and privacy boundaries must be enforced at the actual execution boundary, not merely documented in the README.
+
+---
+
+10. Roadmap Direction
+
+The immediate engineering priority is not adding more disconnected features.
+
+It is closing the complete creative execution lifecycle:
+
+1. Reconcile the task board with the actual source tree.
+2. Complete execution reliability and publication guarantees.
+3. Wire provenance reconciliation into the normal runtime.
+4. Close the production revision-to-passport relationship.
+5. Connect the creative graph to the real Studio execution path.
+6. Expand the real-media test surface with explicitly defined fixtures.
+7. Obtain independent verification and certification evidence.
+8. Publish a release only when the declared release gates are satisfied.
+
+The intended result is a coherent local-first creative platform, not a feature list whose individual entries have disconnected implementations.
+
+---
+
+Project Status
+
+Active development — NOT READY for production certification.
+
+NEXUS AI Agent is being developed toward a verifiable, local-first creative execution platform. Its current capabilities and limitations are reported through repository evidence, runtime truth projections, tests, and audit records.
+
+No multi-region, production-grade, or universal end-to-end certification claim is made.
+
+Version: See "VERSION" and the project changelog.
+
+License: MIT.
