@@ -83,3 +83,64 @@ Note: these are GitHub check conclusions only. They do not satisfy G1–G5 of th
 - 2026-12-08T23:12Z — Owner answered the branch question with free text that does not select an option ("whichever of them is engineered and correct"). Session remains bound to arena/f52c14c9-nexus-ai-agent; no re-bind performed. Treated as stay-on-branch only for read-only work; W1+ writes to PR #4 head still blocked.
 - 2026-12-08T23:12Z — Owner approved posting the evidence summary. Posted PR #4 issue comment https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/4#issuecomment-7541912596 (not an approval; no merge requested). Human-gate approval for merge NOT received.
 - 2026-12-09T06:26Z — CORRECTION (owner D3). The PR #4 comment 7541912596 was created 2026-12-09T05:56:06Z but its body says "Captured 2026-12-08T23:10Z". The facts in that comment are stale as of their posting time and must not be cited as current. Fresh writer check at 06:26Z: PR #4 head 4dc6e550a13dd80208ef422c3975d88705ab7290 unchanged since 2026-12-08T21:48:16Z (branch push 21:48:18Z); no in-progress runs on the head branch; no other writer detected.
+
+## Update 2026-12-09T22:37Z (session recovery, W1/W2 continuation)
+
+Times are sandbox UTC. Remote SHAs were re-read with `git ls-remote` immediately before each write.
+
+### Environment and repair (REAL-DISK)
+- The sandbox was re-provisioned. The local branch ref was `10529dc` (index and HEAD), while the working tree held the `674e1d95` content minus 9 files. Before any repair, the state was saved to `/home/user/recovery/` (outside the repo, session-local): `status-before.txt`, `worktree-vs-10529dc.patch`, `worktree-vs-674e1d95.patch`, `untracked.txt`, `reflog.txt`.
+- Repair: `git reset --mixed 674e1d95` (no `--hard`). After it, `git status` was empty. Rollback: `git reset --mixed 10529dc5792ab239533dc3776a17a223edc1a0c7`.
+- `.git/shallow` was removed with `git fetch --unshallow` (history complete). The old pr4-logs and venv were lost in the re-provisioning. Session-local paths are not evidence.
+
+### Commit counts (REAL-GITHUB, REAL-DISK)
+- PR #4 unique commits: 20 (`compare/10529dc...4dc6e55` `ahead_by=20`). Local full-history `rev-list --count 10529dc..4dc6e55` = 20. The earlier 2227 figure was a shallow-clone over-count and is retracted.
+- `10529dc..674e1d95` = 25 (20 + merge `a6272dd`, checkpoint `2288a29`, F-0031 `78bce543`, F-0032 `25bda85f`, F-0033 `674e1d95`).
+
+### Fix placement (REAL-DISK, verified by content)
+- F-0031 fix and test: present at `674e1d95` (`78bce543`). Absent at `4dc6e55`.
+- F-0032 test: present at `674e1d95` (`25bda85f`). Absent at `4dc6e55`.
+- F-0033 fix and test: present at `674e1d95` (`674e1d95`). Absent at `4dc6e55`.
+
+### PR state (REAL-GITHUB, read 2026-12-09T22:02Z)
+- main: `10529dc5792ab239533dc3776a17a223edc1a0c7`
+- PR #4: OPEN, not draft, base `main`, head `openhands/nagar-truth-reconciliation-20261208` @ `4dc6e550a13dd80208ef422c3975d88705ab7290`, CLEAN, updated 2026-12-09T05:56:07Z. All 30 checks on `4dc6e55` succeeded.
+- PR #5 (stacked fix PR, opened by this agent): OPEN, draft, base `openhands/nagar-truth-reconciliation-20261208`, head `arena/f52c14c9-nexus-ai-agent`. The number 5 collides with the planned post-merge PR; renumbering is an owner decision.
+
+### CI on the stacked head (REAL-GITHUB)
+- `674e1d95`: 5 failures. `merge-base-guard` failed by policy (`scripts/merge_base_guard.py` fails closed on any PR base other than `main`). `python-parity` (3.10, 3.11, 3.12) and `test (pytest -m "not slow")` failed on `tests/architecture/test_wave9_benchmark_evidence.py::test_committed_artifacts_are_clean_tiered_and_head_bound`. Reproduced locally: fails on `674e1d95`, passes on `4dc6e55` (same test file).
+- Mechanism: artifact `1367febb0c7b` → `dbf352362c0f` → `750f9b9f199e`. `750f9b9f` was head-bound to `4dc6e55`. Five code files changed after it (`git diff --stat 750f9b9f 674e1d95 -- src tests scripts constraints pyproject.toml`), so the chain no longer reaches live evidence. The fix is a fresh wave9 real-media run at the new head. The test allows no rebinding.
+- Job logs are not readable from this sandbox (`results-receiver.actions.githubusercontent.com` is not on the egress allowlist). The step-level and annotation data come from the API.
+
+### New commits on the branch (REAL-COMPUTE, local)
+- `bfba9c8c` `fix(pr4): report a critical-section OSError unchanged, not as a lock fault [F-0035]`. Defect present at `4dc6e55` (`filesystem_policy.py:650`). Regression test `test_lock_body_oserror_is_not_relabeled_as_a_lock_failure` fails on `674e1d95` and passes after the fix.
+- `8945274b` `fix(pr4): bound the retention journal by archiving closed sweeps [F-0034]`. Growth measured before the change (N=5000: 1,031,390 B, 5000 lines, last-10% 5.95 ms, CV 1.4%). After: 28,084 B, 136 lines, 1.62 ms (CV 6.2%). Evidence: `.agents/evidence/runs/bench-*.json`, script `journal_append_bench.py`. Nine new tests: 9/9 pass after the change. On `674e1d95`, behaviour tests fail (`600 < 256`, no archive, corrupt journal accepted) and API tests fail on missing names.
+- Pushed; remote verified at `8945274b8fb204f8cca177a6b281cfd5a7a227c1`.
+
+### Blocked or not run
+- ffmpeg-gated titan items (3) and the wave9 real-media run need `ffprobe`. `objects.githubusercontent.com`, `archive.ubuntu.com`, and `deb.debian.org` are unreachable. BLOCKED-ENV.
+- `download.pytorch.org` is not on the egress allowlist (HTTP 000). The CI-equivalent CPU torch install is BLOCKED-ENV. Local torch is PyPI cu130, a deviation.
+- Python 3.12 is not available here (only 3.11.2). Gates are local-only, not CI-equivalent.
+- Titan 13-failure run (earlier, disk full): not reproduced. Full titan file on `4dc6e55`: 81 passed, 3 skipped (ffprobe), 0 failed. The original cause was not isolated.
+
+### Next steps
+1. Finish G2 on `8945274b` (`/home/user/pr4-logs2/G2-8945.log`, worktree `/home/user/wt-8945`). Record EXIT.
+2. G1 static and G5 execution-core mutations on `8945274b`.
+3. Update the PR #5 body with the finding table (no rebinding of artifacts).
+4. Record the merge-path constraint: a stacked PR cannot pass `merge-base-guard`, so the owner decides between integrating the fixes into the PR #4 branch and re-validating that head, or an alternative path. This agent does not merge or retarget.
+
+### Session update 2026-12-09T22:55Z: candidate and gates
+Code candidate: `4f665b56` (local). Targeted acceptance on that exact SHA: `242 passed` (staging, spine, spine mutations, startup lifecycle, render jobs, queue, reconciler, mutation anchors). Ruff (`src tests scripts`), format and mypy (changed modules) are clean. REAL-COMPUTE, local, not CI-equivalent.
+
+- Architecture on `4f665b56` (`/home/user/wt-final`): 535 passed, 1 failed. The failure is `test_wave9_benchmark_evidence.py::test_committed_artifacts_are_clean_tiered_and_head_bound`, the wave9 binding blocker. Same failure as CI.
+- G5 execution-core mutations on `4f665b56` (`/home/user/wt-final`): 34/34 CAUGHT, EXIT 0, worktree byte-identical afterwards. M34 is re-anchored (`bfba9c8c`→`4f665b56`) and reports `CAUGHT (exit 1)`.
+- G2 `pytest -m "not slow"` (serial, local) on `8945274b`: stopped by the agent at 483 passed, 0 failed, 0 errors. No EXIT line, so this is INCOMPLETE. The full run was not feasible on 2 CPUs in this session (about 14 tests per minute at that point). CI runs the same command on Python 3.12 with apt ffmpeg, so the authoritative full-suite evidence is CI on the pushed head.
+- F-0031 interleaving test (`6c75d47f`): the rollback never rewinds a foreign edit committed during durable sync. Fails on `4dc6e55` (SpineDurableSyncError, bus step left committed). Passes on the candidate.
+- F-0033 hardening (`023c8171`): the readiness wait is bounded (20 s). 10/10 isolated passes.
+- Bugs found and fixed before commit (in this session's own code, no finding ID): the archive directory check used `WorkspaceFilesystem.exists`, which returns False for directories, so segments were overwritten (caught by the four-process test). Fixed in `8945274b`.
+- Merge-path constraint (REAL-GITHUB): `merge-base-guard` fails closed for every PR whose base is not `main`. PR #5 cannot pass it. The owner must choose: integrate the fixes into the PR #4 branch and re-validate that head, or another path. This agent does not merge or retarget.
+
+### Blockers that remain
+1. Wave9 artifact binding: the test requires a fresh real-media run at the final head. The real-media run needs `ffprobe`, which cannot be obtained here (BLOCKED-ENV). Rebinding without a run is forbidden.
+2. CI-equivalent torch install and Python 3.12: BLOCKED-ENV (sandbox egress).
+3. Full serial G2 on the final head: NOT RUN locally (time), CI is the source.
