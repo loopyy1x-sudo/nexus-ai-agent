@@ -80,6 +80,15 @@ _QUARANTINE_DIR = "_quarantine"
 #: forensic evidence, and must never be removed by a retention sweep.
 _JOURNAL_LOCK_RELPATH = ".retention_journal.lock"
 
+#: Directory of immutable archive segments holding closed retention sweeps.
+_JOURNAL_ARCHIVE_DIR = "retention_journal_archive"
+_JOURNAL_SEGMENT_RE = re.compile(r"^[0-9]{8}\.jsonl$")
+
+#: Active-journal record count at which closed sweeps move to an archive segment.
+#: Every append reads and rewrites the active journal, so this bounds the cost
+#: of one append.  Open intents are never archived.
+DEFAULT_JOURNAL_COMPACT_THRESHOLD = 256
+
 #: A single path component must be a conservative token: no separators, no
 #: traversal, no NUL.  This is deliberately stricter than a filesystem allows.
 _SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -448,12 +457,20 @@ class QuarantineRetention:
         policy: QuarantineRetentionPolicy | None = None,
         clock: Callable[[], float] | None = None,
         journal_relpath: str | None = "retention_journal.jsonl",
+        journal_compact_threshold: int = DEFAULT_JOURNAL_COMPACT_THRESHOLD,
     ) -> None:
         self.root = Path(root).expanduser().resolve(strict=False)
         self.policy = policy if policy is not None else QuarantineRetentionPolicy()
         self._clock = clock if clock is not None else _default_clock
         self._fs = WorkspaceFilesystem(self.root)
         self.journal_relpath = journal_relpath
+        if (
+            isinstance(journal_compact_threshold, bool)
+            or not isinstance(journal_compact_threshold, int)
+            or journal_compact_threshold < 2
+        ):
+            raise StagingBoundaryError("journal_compact_threshold must be an integer of at least 2")
+        self.journal_compact_threshold = journal_compact_threshold
         if journal_relpath is not None:
             parts = Path(journal_relpath).parts
             if Path(journal_relpath).is_absolute() or any(p in {"..", ""} for p in parts):
@@ -680,18 +697,22 @@ class QuarantineRetention:
             }
         )
 
-    def _read_journal_records(self) -> list[dict[str, object]]:
+    def _read_journal_text(self) -> str:
         if self.journal_relpath is None:
-            return []
+            return ""
         path = self.root / self.journal_relpath
         if not os.path.lexists(path):
-            return []
+            return ""
         _assert_no_symlink_components(self.root, tuple(Path(self.journal_relpath).parts))
         try:
-            raw = self._fs.read_text(self.journal_relpath)
+            return self._fs.read_text(self.journal_relpath)
         except (FilesystemBoundaryError, OSError) as exc:
             raise StagingBoundaryError(f"retention journal is unreadable: {exc}") from exc
-        records: list[dict[str, object]] = []
+
+    @staticmethod
+    def _parse_journal_text(raw: str) -> list[tuple[str, dict[str, object]]]:
+        """Parse JSONL text into ``(original_line, record)`` pairs; refuse corruption."""
+        entries: list[tuple[str, dict[str, object]]] = []
         for line_number, line in enumerate(raw.splitlines(), start=1):
             if not line.strip():
                 continue
@@ -705,8 +726,44 @@ class QuarantineRetention:
                 raise StagingBoundaryError(
                     f"retention journal record at line {line_number} is not an object"
                 )
-            records.append(record)
+            entries.append((line, record))
+        return entries
+
+    def _read_journal_records(self) -> list[dict[str, object]]:
+        """Return the active journal's records (open intents and recent sweeps)."""
+        return [record for _, record in self._parse_journal_text(self._read_journal_text())]
+
+    def archived_journal_records(self) -> list[dict[str, object]]:
+        """Return archived closed-sweep records in segment order.
+
+        Archive segments are write-once.  A crash between writing a segment and
+        rewriting the active journal can leave an identical line in two segments;
+        exact duplicate lines are dropped here.  Nothing in this class deletes an
+        archive segment: removing one is an explicit operator action.
+        """
+        records: list[dict[str, object]] = []
+        seen: set[str] = set()
+        for name in self._archive_segment_names():
+            raw = self._fs.read_text(f"{_JOURNAL_ARCHIVE_DIR}/{name}")
+            for line, record in self._parse_journal_text(raw):
+                if line in seen:
+                    continue
+                seen.add(line)
+                records.append(record)
         return records
+
+    def _archive_segment_names(self) -> list[str]:
+        # ``WorkspaceFilesystem.exists`` is for regular files only, so a directory
+        # must be checked here.  Treating it as absent would make the next
+        # compaction reuse segment 00000001 and overwrite the archive.
+        _assert_no_symlink_components(self.root, (_JOURNAL_ARCHIVE_DIR,))
+        if not os.path.isdir(self.root / _JOURNAL_ARCHIVE_DIR):
+            return []
+        try:
+            names = self._fs.list_names(_JOURNAL_ARCHIVE_DIR)
+        except FilesystemBoundaryError as exc:
+            raise StagingBoundaryError(f"retention journal archive is unreadable: {exc}") from exc
+        return [name for name in names if _JOURNAL_SEGMENT_RE.match(name)]
 
     def _recover_interrupted_sweeps_locked(self) -> None:
         """Close intents that have no outcome by inspecting the filesystem."""
@@ -777,22 +834,69 @@ class QuarantineRetention:
     def _append_journal_record_locked(self, record: dict[str, object]) -> None:
         """Atomically append one JSONL record; caller holds ``_sweep_lock``.
 
-        The journal is append-only from the reader's perspective.  Each append
-        writes the complete old+new content through ``write_stream`` (temp file,
-        fsync, atomic replace), so a partial record can never become visible.
-        The full read-modify-write is serialized by the per-root cross-process
-        lock; atomic replacement alone is not enough.
+        Each append rewrites the *active* journal through ``write_stream`` (temp
+        file, fsync, atomic replace), so a partial record never becomes visible.
+        The active journal is bounded: once it reaches
+        ``journal_compact_threshold`` records, every closed sweep (an intent
+        together with its outcome) moves to a new immutable archive segment
+        *before* the active file is rewritten.  Open intents are never moved, so
+        recovery reads only the active journal.  A crash between the two writes
+        can duplicate closed records in the archive but can never lose one.
+        The read-modify-write is serialized by the per-root cross-process lock.
         """
         if self.journal_relpath is None:
             return
-        _assert_no_symlink_components(self.root, tuple(Path(self.journal_relpath).parts))
-        path = self.root / self.journal_relpath
-        try:
-            existing = self._fs.read_text(self.journal_relpath) if os.path.lexists(path) else ""
-        except (FilesystemBoundaryError, OSError) as exc:
-            raise StagingBoundaryError(f"retention journal is unreadable: {exc}") from exc
+        raw = self._read_journal_text()
+        entries = self._parse_journal_text(raw)
         line = json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-        payload = (existing + line + "\n").encode("utf-8")
+        entries.append((line, record))
+        if len(entries) < self.journal_compact_threshold:
+            prefix = raw if (not raw or raw.endswith("\n")) else raw + "\n"
+            self._write_active_journal(prefix + line + "\n")
+            return
+        self._compact_journal_locked(entries)
+
+    def _compact_journal_locked(self, entries: list[tuple[str, dict[str, object]]]) -> None:
+        """Move closed sweeps to an archive segment; keep everything still open."""
+        sweep_phases = {"intent", "outcome"}
+        closed = {
+            str(record.get("sweep_id"))
+            for _, record in entries
+            if record.get("phase") == "outcome" and record.get("sweep_id")
+        }
+
+        def is_closed_sweep(record: dict[str, object]) -> bool:
+            return (
+                record.get("phase") in sweep_phases
+                and bool(record.get("sweep_id"))
+                and str(record.get("sweep_id")) in closed
+            )
+
+        moved = [line for line, record in entries if is_closed_sweep(record)]
+        kept = [line for line, record in entries if not is_closed_sweep(record)]
+        if moved:
+            self._write_archive_segment(moved)
+        self._write_active_journal("".join(f"{line}\n" for line in kept))
+
+    def _write_archive_segment(self, lines: list[str]) -> None:
+        """Write ``lines`` as the next immutable, numbered archive segment."""
+        _assert_no_symlink_components(self.root, (_JOURNAL_ARCHIVE_DIR,))
+        existing = self._archive_segment_names()
+        next_index = int(max(existing)[:8]) + 1 if existing else 1
+        payload = "".join(f"{line}\n" for line in lines).encode("utf-8")
+        try:
+            self._fs.write_stream(
+                f"{_JOURNAL_ARCHIVE_DIR}/{next_index:08d}.jsonl",
+                io.BytesIO(payload),
+                max_bytes=max(len(payload), 1),
+            )
+        except (FilesystemBoundaryError, OSError) as exc:
+            raise StagingBoundaryError(f"retention journal archive is unwritable: {exc}") from exc
+
+    def _write_active_journal(self, text: str) -> None:
+        assert self.journal_relpath is not None
+        _assert_no_symlink_components(self.root, tuple(Path(self.journal_relpath).parts))
+        payload = text.encode("utf-8")
         try:
             self._fs.write_stream(
                 self.journal_relpath,
