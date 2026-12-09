@@ -872,6 +872,22 @@ def test_retention_journal_recovers_an_intent_whose_delete_completed(
     assert recovered[0]["decisions"][0]["reason"] == "recovered_after_crash"
 
 
+def test_lock_body_oserror_is_not_relabeled_as_a_lock_failure(tmp_path: Path) -> None:
+    """A disk or I/O error raised inside the critical section reaches the caller unchanged.
+
+    Only failures to acquire the lock may be reported as "lock file operation
+    failed safely"; relabeling the body's error hides the real cause.
+    """
+    (tmp_path / "root").mkdir()
+    filesystem = WorkspaceFilesystem(tmp_path / "root", lock_timeout_seconds=5)
+    disk_full = OSError(28, "No space left on device")
+    with pytest.raises(OSError) as info:
+        with filesystem.exclusive_lock(".body.lock"):
+            raise disk_full
+    assert info.value is disk_full
+    assert not isinstance(info.value, FilesystemBoundaryError)
+
+
 def test_retention_refuses_a_corrupt_journal(tmp_path: Path) -> None:
     root = tmp_path / "staging_root"
     _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
