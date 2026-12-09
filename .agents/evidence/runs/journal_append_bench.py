@@ -73,4 +73,5 @@ for key in ("ms_last_10pct_mean", "ms_total", "active_bytes", "active_lines"):
     summary[f"{key}_mean"] = mean
     summary[f"{key}_cv_pct"] = round(cv, 2)
 out.write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
-print(json.dumps({k: v for k, v in summary.items() if k.endswith("_mean") or k.endswith("_cv_pct")}, indent=1))
+printed = {k: v for k, v in summary.items() if k.endswith(("_mean", "_cv_pct"))}
+print(json.dumps(printed, indent=1))
