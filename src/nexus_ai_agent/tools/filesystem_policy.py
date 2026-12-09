@@ -644,7 +644,8 @@ class WorkspaceFilesystem:
                             fcntl.flock(fd, fcntl.LOCK_UN)
                     finally:
                         os.close(fd)
-            except FilesystemBoundaryError:
+            except (FilesystemBoundaryError, TimeoutError):
+                # A lock held by another process is a timeout, not an unsafe path (F-0033).
                 raise
             except OSError as exc:
                 raise FilesystemBoundaryError("lock file operation failed safely") from exc

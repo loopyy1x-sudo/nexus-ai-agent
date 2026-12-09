@@ -1108,3 +1108,36 @@ def test_retention_refuses_a_symlinked_journal(tmp_path: Path) -> None:
     with pytest.raises(StagingBoundaryError):
         QuarantineRetention(root, policy=QuarantineRetentionPolicy(max_age_seconds=0)).prune()
     assert (outside / "marker").read_bytes() == b"outside"
+
+
+def test_cross_process_lock_timeout_is_reported_as_a_timeout(tmp_path: Path) -> None:
+    """F-0033: a lock held by another process times out as ``TimeoutError``.
+
+    The timeout used to be re-wrapped as a generic boundary error, so an operator
+    could not tell "another sweep holds the lock" from "the path is unsafe".
+    """
+    import subprocess
+
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    lock_relpath = ".retention_journal.lock"
+    holder_script = (
+        "import fcntl, os, sys, time\n"
+        f"fd = os.open({str(root / lock_relpath)!r}, os.O_CREAT | os.O_RDWR, 0o600)\n"
+        "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+        "print('held', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    holder = subprocess.Popen(
+        [sys.executable, "-c", holder_script], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "held"
+        filesystem = WorkspaceFilesystem(root, lock_timeout_seconds=0.2)
+        with pytest.raises(TimeoutError):
+            with filesystem.exclusive_lock(lock_relpath):
+                pass
+    finally:
+        holder.kill()
+        holder.wait()
