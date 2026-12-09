@@ -1,9 +1,299 @@
 {
   "audit_id": "NAGAR-INTEGRATION-001",
   "date_utc": "2026-12-09",
-  "generated_at_utc": "2026-12-09T23:25:52.488672+00:00",
+  "generated_at_utc": "2026-12-09T23:26:39.152753+00:00",
   "repository": "loopyy1x-sudo/nexus-ai-agent",
-  "phase": "1 inventory complete; owner approval required before Phase 3",
+  "phase": "1 inventory complete; draft new#6 opened; owner approval required before Phase 3",
+  "draft_pr": {
+    "number": 6,
+    "title": "docs(audit): NAGAR integration branch ledger (2026-12-09)",
+    "state": "OPEN",
+    "isDraft": true,
+    "baseRefName": "main",
+    "headRefName": "arena/5f2fcc0b-nexus-ai-agent",
+    "headRefOid": "c96478d926ba871179f2c09da2c349312fc9c70c",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "BLOCKED",
+    "url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/6",
+    "checks_total": 29,
+    "checks_success": 2,
+    "checks_failure": 0,
+    "checks_in_progress": 13,
+    "non_success_checks": [
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258548",
+        "name": "lint (ruff + mypy + version lockstep)",
+        "startedAt": "2026-12-09T23:26:17Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258066",
+        "name": "test (pytest -m \"not slow\")",
+        "startedAt": "2026-12-09T23:26:16Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259181",
+        "name": "extras-matrix (core)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259028",
+        "name": "extras-matrix (pdf)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259029",
+        "name": "extras-matrix (speech)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258868",
+        "name": "extras-matrix (translate)",
+        "startedAt": "2026-12-09T23:26:17Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259273",
+        "name": "python-parity (3.10)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258883",
+        "name": "python-parity (3.11)",
+        "startedAt": "2026-12-09T23:26:17Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258890",
+        "name": "python-parity (3.12)",
+        "startedAt": "2026-12-09T23:26:17Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259180",
+        "name": "continuum-evidence (3.10)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259081",
+        "name": "continuum-evidence (3.11)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259088",
+        "name": "continuum-evidence (3.12)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258835",
+        "name": "trust-mutations (pack trust plane + IBPC security closure)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258763",
+        "name": "b2-blob-tier-mutations (maintenance blob tier)",
+        "startedAt": "2026-12-09T23:26:37Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258576",
+        "name": "temporal-mutations (temporal truth algebra)",
+        "startedAt": "2026-12-09T23:26:16Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258838",
+        "name": "governance-mutations (board referee 42 + Gate-5 fencing 17)",
+        "startedAt": "2026-12-09T23:26:17Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258823",
+        "name": "execution-core-mutations (V1 execution core 27)",
+        "startedAt": "2026-12-09T23:26:17Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258505",
+        "name": "l4-certification-mutations (4/4 must be killed)",
+        "startedAt": "2026-12-09T23:26:16Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259278",
+        "name": "wave7-dr-catalog-mutations (fencing + AEAD DR + catalog runtime 70)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258578",
+        "name": "wave9-real-media-mutations (real-media slice 77)",
+        "startedAt": "2026-12-09T23:26:16Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258938",
+        "name": "remediation-guard-mutations (G1/G2/G3/G4/LK-1/X8/X9 guards, 17 + 1 equivalent)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259155",
+        "name": "remote-key-mutations (ingress + cache containment)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259113",
+        "name": "api-gate-mutations (A-06 security surface)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258931",
+        "name": "hardening-mutations (maintenance containment + Studio surface auth)",
+        "startedAt": "2026-12-09T23:26:17Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755259371",
+        "name": "migrate-postgres",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258897",
+        "name": "lint-fast (lockstep + pinned ruff, no install)",
+        "startedAt": "2026-12-09T23:26:33Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48430429985/job/148755258899",
+        "name": "dependency-audit (pip-audit vs reviewed allow-list)",
+        "startedAt": "2026-12-09T23:26:13Z",
+        "status": "QUEUED",
+        "workflowName": "CI"
+      }
+    ],
+    "created_after_inventory": true,
+    "branch_deviation": "Arena fixes the session to arena/5f2fcc0b-nexus-ai-agent; the requested audit/branch-ledger-2026-12-09 branch cannot be created in this session."
+  },
   "snapshot": {
     "bundle_path": "/home/user/nexus-ai-agent/.cache/nagar-audit-2026-12-09/nexus-ai-agent.git/all-refs-2026-12-09.bundle",
     "bundle_sha256": "43c92c544e01cf1d8d1ad636d3aeb25a12fed4dd1d67fdaee2aeff9b62bd979f",

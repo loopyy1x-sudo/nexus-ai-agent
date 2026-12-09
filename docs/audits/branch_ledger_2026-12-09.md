@@ -1,7 +1,7 @@
 # Branch ledger — 2026-12-09
 
 - Audit: `NAGAR-INTEGRATION-001`
-- Generated: `2026-12-09T23:25:52.488672+00:00`
+- Generated: `2026-12-09T23:26:39.152753+00:00`
 - Main: `10529dc5792ab239533dc3776a17a223edc1a0c7`
 
 ## Summary
@@ -12,7 +12,8 @@
 - Branches inventoried, excluding `main`: **336**.
 - Classification counts: **ACTIVE=2**, **EXPERIMENTAL=4**, **MERGED=154**, **SUPERSEDED=10**, **UNIQUE_UNMERGED=166**.
 - Exact `UNIQUE_UNMERGED` approval queue: **166** branches.
-- Phase 3 has not started. No branch/ref/tag was changed; no PR was merged or closed.
+- Draft ledger PR: **new#6** (https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/6), opened after the inventory snapshot from the fixed session branch.
+- Phase 3 has not started. No existing branch/ref/tag was changed; no PR was merged or closed.
 
 ### Snapshot commands and real outputs
 
@@ -651,12 +652,12 @@ trae/agent-Ig0p0A
 
 1. Approve, defer, or reject each exact `UNIQUE_UNMERGED` branch above. No port PR will be opened before approval.
 2. Choose active-chain option **(a)** or **(b)**. Recommendation: **(a)**. No retarget, fold, merge, or branch rewrite has been attempted.
-3. Arena fixes this session to branch `arena/5f2fcc0b-nexus-ai-agent`; the requested new branch `audit/branch-ledger-2026-12-09` cannot be created in this session. The ledger is therefore prepared on the fixed branch. Decide whether to accept a draft PR from that fixed branch or move the two ledger files to the requested audit branch outside this session.
+3. Arena fixes this session to branch `arena/5f2fcc0b-nexus-ai-agent`; the requested new branch `audit/branch-ledger-2026-12-09` cannot be created in this session. Draft **new#6** was therefore opened from the fixed branch. Decide whether to accept it or move the two ledger files to the requested audit branch outside this session.
 
 ## Phase status
 
 - Phase 0: complete (read-only mirror + verified bundle).
-- Phase 1: inventory complete; ledger files prepared; draft-PR publication awaits the branch decision above because this session cannot create the requested audit branch.
+- Phase 1: inventory complete; ledger committed with DCO sign-off; draft new#6 opened from the fixed branch because this session cannot create the requested audit branch.
 - Phase 2: observation and recommendation only; waiting for owner choice.
 - Phase 3: not started.
 - Phase 4: not started.
