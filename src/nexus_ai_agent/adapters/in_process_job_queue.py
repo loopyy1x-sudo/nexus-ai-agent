@@ -3336,6 +3336,42 @@ class InProcessJobQueue:
                     connection.execute(
                         f"ALTER TABLE nexus_job_queue ADD COLUMN {name} {declaration}"
                     )
+            # task-259: the queue row is the authority, so the in-flight
+            # invariant is enforced here, not only in an independent test DB.
+            # A processing/verifying row without a non-empty started_at cannot
+            # be inserted or transitioned into existence.  The trigger is
+            # additive and leaves pre-existing legacy rows readable so recovery
+            # can still fail closed instead of hiding the corruption.
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS nexus_job_queue_inflight_started_at_insert
+                BEFORE INSERT ON nexus_job_queue
+                WHEN NEW.status IN ('processing', 'verifying')
+                  AND (
+                      NEW.started_at IS NULL
+                      OR length(trim(NEW.started_at)) = 0
+                      OR NEW.started_at NOT GLOB '????-??-??T??:??:??*'
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'in-flight job requires a non-empty started_at');
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS nexus_job_queue_inflight_started_at_update
+                BEFORE UPDATE OF status, started_at ON nexus_job_queue
+                WHEN NEW.status IN ('processing', 'verifying')
+                  AND (
+                      NEW.started_at IS NULL
+                      OR length(trim(NEW.started_at)) = 0
+                      OR NEW.started_at NOT GLOB '????-??-??T??:??:??*'
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'in-flight job requires a non-empty started_at');
+                END
+                """
+            )
             connection.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_nexus_job_queue_request_id "
                 "ON nexus_job_queue(request_id)"

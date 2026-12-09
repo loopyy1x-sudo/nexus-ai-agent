@@ -170,9 +170,11 @@ def test_execution_core_mutations_anchor_exactly_once(
             if count != 1:
                 drift[f"{probe.name}:{Path(target).name}"] = count
     assert drift == {}, f"execution-core anchors must occur exactly once: {drift}"
-    # 27 after the task-262 quarantine-retention probes (operator-bound switch +
-    # journal completeness) joined the M1–M25 execution-core closure (was 25).
-    assert len(execution_core["PROBES"]) == 27
+    # 34 after the task-262 quarantine-retention probes (operator-bound switch,
+    # journal completeness, interrupted-sweep recovery) and the retention
+    # integrity probes (finite bounds, constructor guard, cross-process lock,
+    # corrupt-journal refusal, append-only writes) joined M1–M25 (was 25).
+    assert len(execution_core["PROBES"]) == 34
 
 
 def test_execution_core_pins_pythonpath_to_the_tree_under_mutation(

@@ -43,6 +43,15 @@ class GraphError(SpineError):
     """The creative graph was asked for a node it does not contain."""
 
 
+class SpineDurableSyncError(SpineError):
+    """A successful run could not be persisted into the durable CreativeGraph.
+
+    The bus transaction is real, so this is not a rollback; it is a fail-closed
+    evidence failure.  The in-memory planning nodes are retracted before the
+    error is raised, and a retry can re-derive and re-sync them.
+    """
+
+
 class SpineRollbackError(SpineError):
     """A failed multi-step run could not be rolled back through the bus.
 

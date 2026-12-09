@@ -1646,6 +1646,30 @@ def _creative_render_staging(
     )
 
 
+def _prune_quarantine_best_effort(artifact_root: Path) -> None:
+    """Apply the operator retention policy after a publication attempt.
+
+    Retention is evidence-plane work: a failure is logged and never converts a
+    successfully published artifact into a failed job.  The default policy is
+    KEEP, so this is inert unless the operator opted into a bound.
+    """
+    quarantine_root = artifact_root / _STAGING_SUBDIR
+    if not (quarantine_root / "_quarantine").exists():
+        return
+    try:
+        from nexus_ai_agent.execution.staging import (
+            QuarantineRetention,
+            quarantine_retention_policy_from_env,
+        )
+
+        QuarantineRetention(
+            quarantine_root,
+            policy=quarantine_retention_policy_from_env(),
+        ).prune()
+    except Exception:  # noqa: BLE001 - retention must not fail a published render
+        logger.warning("quarantine_retention_failed", exc_info=True)
+
+
 _OWNERSHIP_SIDECAR_SCHEMA = 1
 
 
@@ -1893,19 +1917,11 @@ def creative_render_publication_callback(
     fence_check = result.get("_queue_fence_check")
     if callable(fence_check) and not fence_check():
         from nexus_ai_agent.adapters.in_process_job_queue import FencedAttemptCommitError
-        from nexus_ai_agent.execution.staging import (
-            QuarantineRetention,
-            QuarantineRetentionPolicy,
-        )
 
         staging.quarantine(reason="stale_attempt_fenced")
-        QuarantineRetention(
-            artifact_root / _STAGING_SUBDIR,
-            policy=QuarantineRetentionPolicy(
-                max_age_seconds=7 * 86400,
-                max_total_bytes=512 * 1024 * 1024,
-            ),
-        ).prune()
+        # Default KEEP: quarantine is forensic evidence.  An operator opts into
+        # a bound explicitly through the NEXUS_QUARANTINE_* environment keys.
+        _prune_quarantine_best_effort(artifact_root)
         raise FencedAttemptCommitError(
             f"stale worker fenced out before publication for job={staging.job_id} attempt={_qatt}"
         )
@@ -1958,6 +1974,7 @@ def creative_render_publication_callback(
         patch["attempt_id"] = attempt_id_value
     if parsed_epoch is not None:
         patch["attempt_epoch"] = parsed_epoch
+    _prune_quarantine_best_effort(artifact_root)
     return patch
 
 
