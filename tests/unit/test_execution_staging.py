@@ -1133,6 +1133,7 @@ def test_cross_process_lock_timeout_is_reported_as_a_timeout(tmp_path: Path) -> 
     The timeout used to be re-wrapped as a generic boundary error, so an operator
     could not tell "another sweep holds the lock" from "the path is unsafe".
     """
+    import select
     import subprocess
 
     root = tmp_path / "staging_root"
@@ -1150,6 +1151,10 @@ def test_cross_process_lock_timeout_is_reported_as_a_timeout(tmp_path: Path) -> 
     )
     try:
         assert holder.stdout is not None
+        # Bounded readiness wait: a child that stalls before taking the lock must
+        # fail this test, not hang the suite.
+        ready, _, _ = select.select([holder.stdout], [], [], 20.0)
+        assert ready, "lock holder never reported that it acquired the lock"
         assert holder.stdout.readline().strip() == "held"
         filesystem = WorkspaceFilesystem(root, lock_timeout_seconds=0.2)
         with pytest.raises(TimeoutError):
@@ -1158,6 +1163,8 @@ def test_cross_process_lock_timeout_is_reported_as_a_timeout(tmp_path: Path) -> 
     finally:
         holder.kill()
         holder.wait()
+        if holder.stdout is not None:
+            holder.stdout.close()
 
 
 def _closed_outcome(sweep_id: str) -> dict[str, object]:
