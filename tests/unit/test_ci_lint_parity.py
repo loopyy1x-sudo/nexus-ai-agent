@@ -80,6 +80,20 @@ def merge_gate_needs(workflow: str) -> set[str]:
     return {line.strip()[2:] for line in match.group("items").splitlines()}
 
 
+def merge_gate_is_pull_request_only(workflow: str) -> bool:
+    """True when the aggregate gate runs on PRs only.
+
+    ``merge-base-guard`` is pull_request-only, so a gate that also runs on a
+    ``push`` event sees it as ``skipped`` and rejects every main build. The gate
+    must therefore be limited to the event its dependencies support.
+    """
+    block = job_block(workflow, MERGE_GATE_JOB)
+    match = re.search(r"^    if: (.+)$", block, re.MULTILINE)
+    assert match is not None, "merge-gate must declare an if condition"
+    condition = match.group(1)
+    return "always()" in condition and "github.event_name == 'pull_request'" in condition
+
+
 def pinned_ruff_versions(workflow: str) -> set[str]:
     return set(_RUFF_PIN.findall(workflow))
 
@@ -172,12 +186,24 @@ def test_merge_gate_covers_exactly_every_other_ci_job() -> None:
     needs = merge_gate_needs(workflow)
     assert MERGE_GATE_JOB in jobs
     assert needs == jobs - {MERGE_GATE_JOB}
-    assert "if: ${{ always() }}" in job_block(workflow, MERGE_GATE_JOB)
+    assert merge_gate_is_pull_request_only(workflow)
+
+
+def test_merge_base_guard_is_pull_request_only() -> None:
+    """The dependency the gate cannot satisfy on a push must stay PR-only."""
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    block = job_block(workflow, "merge-base-guard")
+    assert "github.event_name == 'pull_request'" in block
 
 
 # --------------------------------------------------------------------------- #
 # red-proofs: the checks above must be able to fail
 # --------------------------------------------------------------------------- #
+def test_the_merge_gate_condition_check_is_red_on_push_runs() -> None:
+    fixture = "jobs:\n  merge-gate:\n    if: ${{ always() }}\n"
+    assert not merge_gate_is_pull_request_only(fixture)
+
+
 def test_the_gate_check_is_red_on_a_gated_fixture() -> None:
     fixture = "jobs:\n  lint:\n    runs-on: ubuntu-latest\n  test:\n    needs: lint\n"
     assert needs_lint(fixture, "test")

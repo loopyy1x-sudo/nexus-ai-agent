@@ -302,3 +302,4 @@ placeholder text.
 - [Branch inventory JSON](audits/branch-inventory-2026-12-10.json) | Same inventory in JSON form.
 - [PR inventory](audits/pr-inventory-2026-12-10.json) | Snapshot of all repository PRs at audit time.
 - [Redacted Gitleaks findings](audits/gitleaks-redacted-2026-12-10.json) | Secret-scan output with matched values redacted; every finding remains subject to manual disposition.
+- [Gitleaks disposition](audits/GITLEAKS_DISPOSITION_2026-12-10.md) | Per-category disposition of the 92 `generic-api-key` findings: fixtures, redacted evidence, and source-context false positives; no live credential indicated.

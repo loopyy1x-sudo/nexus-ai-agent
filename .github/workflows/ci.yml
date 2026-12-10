@@ -1284,7 +1284,10 @@ jobs:
   # results are blocking and cannot be hidden by an annotation-only job.
   merge-gate:
     name: merge-gate (all CI gates)
-    if: ${{ always() }}
+    # A push run skips `merge-base-guard` (it is pull_request-only), so an
+    # `always()` gate would reject every push to main. The aggregate check is a
+    # pull-request gate by design; branch protection applies it there.
+    if: ${{ always() && github.event_name == 'pull_request' }}
     needs:
       - lint
       - test
