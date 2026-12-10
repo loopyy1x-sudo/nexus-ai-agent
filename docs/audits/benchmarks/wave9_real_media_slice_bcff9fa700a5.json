@@ -74,8 +74,8 @@
   "python": "3.11.2",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "bcff9fa700a535b4734710892e0f670ce1e9177c",
-  "superseded_by": "4c70c4701738cfb27f036f39cbe3e0e5261e8e05",
-  "superseded_reason": "superseded on the remediation branch: every code change after this revision is covered by the clean-tree Wave 9 run repeated unchanged at 4c70c470, and the pointer names that live run so the declared chain stays inside the gate's hop budget",
+  "superseded_by": "68d5e11c247102ba8c3cbc7c0f18e28b44f2fb67",
+  "superseded_reason": "superseded on the remediation branch: the L4-1 fixed-code bodies and the EV-1 review changed code after this revision, and the run was repeated unchanged on the new head",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
