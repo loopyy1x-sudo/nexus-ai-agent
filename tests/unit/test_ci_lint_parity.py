@@ -28,6 +28,7 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 
 FAST_RAIL_JOB = "lint-fast"
 GATED_JOB = "test"
+MERGE_GATE_JOB = "merge-gate"
 
 _JOB_HEADER = re.compile(r"^  (?P<job>[A-Za-z0-9_-]+):[ \t]*$", re.MULTILINE)
 _RUFF_PIN = re.compile(r"ruff==([0-9][0-9.]*)")
@@ -59,6 +60,38 @@ def job_block(workflow: str, job: str) -> str:
 def needs_lint(workflow: str, job: str) -> bool:
     """True when *job* is gated on the ``lint`` job."""
     return bool(_NEEDS_LINT.search(job_block(workflow, job)))
+
+
+def ci_job_ids(workflow: str) -> set[str]:
+    """Return job ids from the ``jobs`` section, excluding event keys."""
+    jobs_section = workflow.split("\njobs:\n", 1)[1]
+    return {match.group("job") for match in _JOB_HEADER.finditer(jobs_section)}
+
+
+def merge_gate_needs(workflow: str) -> set[str]:
+    """Return job ids listed in the merge gate's YAML ``needs`` block."""
+    block = job_block(workflow, MERGE_GATE_JOB)
+    match = re.search(
+        r"^    needs:\n(?P<items>(?:^      - [A-Za-z0-9_-]+\n)+)",
+        block,
+        re.MULTILINE,
+    )
+    assert match is not None, "merge-gate must declare an explicit needs list"
+    return {line.strip()[2:] for line in match.group("items").splitlines()}
+
+
+def merge_gate_is_pull_request_only(workflow: str) -> bool:
+    """True when the aggregate gate runs on PRs only.
+
+    ``merge-base-guard`` is pull_request-only, so a gate that also runs on a
+    ``push`` event sees it as ``skipped`` and rejects every main build. The gate
+    must therefore be limited to the event its dependencies support.
+    """
+    block = job_block(workflow, MERGE_GATE_JOB)
+    match = re.search(r"^    if: (.+)$", block, re.MULTILINE)
+    assert match is not None, "merge-gate must declare an if condition"
+    condition = match.group(1)
+    return "always()" in condition and "github.event_name == 'pull_request'" in condition
 
 
 def pinned_ruff_versions(workflow: str) -> set[str]:
@@ -146,9 +179,31 @@ def test_the_test_job_is_not_gated_by_lint() -> None:
     )
 
 
+def test_merge_gate_covers_exactly_every_other_ci_job() -> None:
+    """A new CI job must not silently escape the protected aggregate gate."""
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    jobs = ci_job_ids(workflow)
+    needs = merge_gate_needs(workflow)
+    assert MERGE_GATE_JOB in jobs
+    assert needs == jobs - {MERGE_GATE_JOB}
+    assert merge_gate_is_pull_request_only(workflow)
+
+
+def test_merge_base_guard_is_pull_request_only() -> None:
+    """The dependency the gate cannot satisfy on a push must stay PR-only."""
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    block = job_block(workflow, "merge-base-guard")
+    assert "github.event_name == 'pull_request'" in block
+
+
 # --------------------------------------------------------------------------- #
 # red-proofs: the checks above must be able to fail
 # --------------------------------------------------------------------------- #
+def test_the_merge_gate_condition_check_is_red_on_push_runs() -> None:
+    fixture = "jobs:\n  merge-gate:\n    if: ${{ always() }}\n"
+    assert not merge_gate_is_pull_request_only(fixture)
+
+
 def test_the_gate_check_is_red_on_a_gated_fixture() -> None:
     fixture = "jobs:\n  lint:\n    runs-on: ubuntu-latest\n  test:\n    needs: lint\n"
     assert needs_lint(fixture, "test")
