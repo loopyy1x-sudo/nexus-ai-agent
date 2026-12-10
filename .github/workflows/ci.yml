@@ -350,7 +350,6 @@ jobs:
   # ── Continuum evidence (DECISION_LOG D-0023) ───────────────────────────────
   # The acceptance contract of the Continuum evidence foundation, on every
   # supported minor (coverage line tables differ per interpreter):
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
   #   1. the canonical pack-coverage run must be ACCEPTED (every pack >= 95%,
   #      complete target set, clean commit), twice with byte-identical output,
   #      and the artifact must reproduce through --verify-artifact and be bound
@@ -581,7 +580,6 @@ jobs:
   # Same evidence rule for the temporal authority (MODULE_MAP law R15).  The
   # invariants are pinned by tests/unit/test_temporal_exactness.py,
   # test_temporal_algebra.py and the NTSC-loss export test, and re-attacked here:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
   # all ten mutants must die (scripts/temporal_mutations.py restores every file).
   temporal-mutations:
     if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
@@ -1073,7 +1071,6 @@ jobs:
 
   # Prove the initial Alembic chain on real PostgreSQL.
   # real PostgreSQL before any Neon URL is provided.  Zero cloud credentials:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
   # a local service container plays the part of Neon.  When NEXUS_DATABASE_URL
   # is later set to Neon, the exact same `nexus migrate` path runs against it.
   # Pinned to ubuntu-24.04: its postgresql-client is PG16, matching the
