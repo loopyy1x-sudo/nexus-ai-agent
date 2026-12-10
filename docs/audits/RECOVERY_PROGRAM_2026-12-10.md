@@ -9,6 +9,12 @@
 
 The 136 branches share merge-bases up to ~2,000 commits behind `main` and overlap heavily (the Ledger reports up to 231 conflict paths in one group). A single merge would import stale versions of files that have since gained new invariants (`attempt`/`heartbeat_at` fencing, two terminal failure states, the idempotent-inbox DFA). Each wave therefore starts from today's `main` and carries only the capability that is still additive, with its own tests.
 
+## Reproducibility of the numbers
+
+- The **136 `UNIQUE_VALUABLE`** count and the **20 feature groups** are reproducible from `docs/audits/branch_ledger_2026-12-10.md` (PR #6, head `854d7cdd`), the dated summary.
+- The **per-wave branch counts** (49 requested + 87 Phase 2) are derived from the machine ledger `branch_ledger_2026-12-10.json` (artifact `nexus-nagar-backup-48447335362`, SHA-256 `dbf5cda0…`), because the Markdown summary has no branch-to-feature column. Re-running the grouping requires that artifact.
+- **336 non-main refs** is the Ledger snapshot at `4c7980cf`; the live remote count moves as branches are added or removed (340 at the 2026-12-10 re-audit).
+
 ## Wave order (owner-specified)
 
 | # | Wave | Ledger feature | Branches | Conflict paths | Tests | Verdict (2026-12-10) |
