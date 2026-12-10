@@ -244,3 +244,13 @@ Gitleaks نسخهٔ `8.30.1` روی mirror کامل اجرا شد. نتیجه:
 `main` در وضعیت قابل استفاده است، اما برای پذیرش کارهای بعدی باید merge train کنترل‌شده داشته باشد. PR #4 و #6 بخشی از تاریخچهٔ معتبر `main` هستند و ادغام مجدد نمی‌خواهند. PR #5 و #8 فعلاً باید از merge خارج شوند و به دو PR تازه، کوچک و مبتنی بر `main` فعلی تبدیل شوند. PR #7 تا rebase، رفع failureها و خارج شدن از حالت draft merge نشود. ۱۵۶ branch ادغام‌نشدهٔ `arena/*` و سایر branchهای بدون PR باید archive/candidate-review شوند، نه اینکه مستقیم وارد `main` شوند.
 
 تا تعیین تکلیف ۹۲ finding Gitleaks و تکمیل `merge-gate`، وضعیت نهایی پروژه برای ادغام گسترده `NOT READY FOR BULK MERGE` است.
+
+## وضعیت یکپارچه‌سازی پس از ممیزی (2026-12-10)
+
+این بخش توصیهٔ بالا را با نتیجهٔ واقعی یکپارچه‌سازی به‌روز می‌کند؛ خود ممیزی به‌عنوان سند تاریخی دست‌نخورده می‌ماند.
+
+- **PR #5:** `main` در آن merge شد؛ تعارض `docs/README.md` و دو artifact با نگه‌داشتن زنجیرهٔ معتبر `main` حل شد، artifact کهنهٔ `4c70c470` حذف شد و یک اجرای تازهٔ N=3 روی head ادغام‌شده ثبت شد. گیت Wave 9 روی همان head سبز است.
+- **PR #8:** تغییر یکتای آن (گارد چرخه در `_reaches_head_bound_evidence`) در PR #5 وارد شد؛ باقی آن رکورد برنامهٔ بازیابی و یک مسیر `EVIDENCE_ONLY_PATHS` است و artifact کهنهٔ `297aca38` حذف می‌شود.
+- **PR #7:** `AGENTS.md` با واقعیت فعلی (گیت Wave 9 و `merge-gate`) به‌روز شد و پس از rebase وارد می‌شود.
+- **`merge-gate`:** کد آن پیاده‌سازی و به `pull_request` محدود شد. required کردن آن در branch protection اقدام owner است؛ توکن integration اجازهٔ خواندن یا نوشتن protection را ندارد (403).
+- **Gitleaks:** ۹۲ finding در [GITLEAKS_DISPOSITION_2026-12-10.md](GITLEAKS_DISPOSITION_2026-12-10.md) تعیین تکلیف شد؛ هیچ credential زنده‌ای نشان داده نشد.
