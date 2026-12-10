@@ -38,6 +38,10 @@ ARTIFACTS: Final[Path] = ROOT / "docs" / "audits" / "benchmarks"
 #: are themselves evidence, so rebinding them must not look like a code change.
 EVIDENCE_ONLY_PATHS: Final[tuple[str, ...]] = (
     "docs/audits/benchmarks/",
+    # The capability-recovery program is a dated record derived from the
+    # immutable branch ledger; refreshing it must not invalidate media
+    # benchmarks (same rule the branch ledger follows).
+    "docs/audits/RECOVERY_PROGRAM_2026-12-10.md",
     # The NAGAR branch-ledger summary is evidence derived from the immutable
     # machine ledger; refreshing it must not invalidate media benchmarks.
     "docs/audits/branch_ledger_2026-12-10.md",
