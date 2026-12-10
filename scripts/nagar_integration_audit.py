@@ -668,10 +668,9 @@ def render_summary(
         f"`{artifact_name or 'PENDING_ARTIFACT_VERIFICATION'}`.",
         f"- Full ledger SHA-256: `{ledger_sha256 or 'PENDING_ARTIFACT_VERIFICATION'}`.",
         f"- Artifact URL: `{artifact_url or 'PENDING_ARTIFACT_VERIFICATION'}`.",
-        "- The Actions-generated ledger is canonical. It was produced before artifact "
-        "metadata was made summary-only; local regeneration with the corrected generator "
-        "can differ at the byte level. The hash above comes from independent verification "
-        "of the downloaded artifact bytes.",
+        "- The Actions-generated ledger is canonical. Local regeneration can differ at "
+        "the byte level because runner Git tooling and ref state can differ; the hash "
+        "above comes from independent verification of the downloaded artifact bytes.",
         "- In the corrected generator, artifact metadata values are summary-only and are "
         "not embedded in the machine ledger, so `--ledger-sha256` cannot become "
         "self-referential.",
