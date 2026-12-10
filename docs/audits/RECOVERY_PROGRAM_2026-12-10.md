@@ -11,20 +11,31 @@ The 136 branches share merge-bases up to ~2,000 commits behind `main` and overla
 
 ## Wave order (owner-specified)
 
-| # | Wave | Ledger feature | Branches | Conflict paths | Tests | Status |
+| # | Wave | Ledger feature | Branches | Conflict paths | Tests | Verdict (2026-12-10) |
 |---:|---|---|---:|---:|---|---|
-| 1 | Claim / Lease / Inbox | `claim-lease/inbox` | 1 | 12 | Y | **in PR** |
-| 2 | Execution Core V1 | `execution-core-v1 (old#241)` | 1 | 20 | Y | queued |
-| 3 | Observability M0 | `observability M0` | 2 | 12 | Y | queued |
-| 4 | Access Guard | `access guard` | 1 | 30 | Y | queued |
-| 5 | Collision Governance | `collision governance` | 1 | 18 | Y | queued |
-| 6 | Creative Graph Integration | `creative integration` | 1 | 85 | Y | queued |
-| 7 | Portrait / Scene Packs + OTIO | `portrait/scene packs + OTIO` | 2 | 45 | Y | queued |
-| 8 | Reachability | `reachability` | 1 | 22 | Y | queued |
-| 9 | Stateful Storage / Scale-Zero PG | `stateful scale-zero PG` | 1 | 51 | Y | queued |
-| 10 | Creative Runtime / Packs | `creative runtime/packs` | 38 | 169 | Y | queued |
+| 1 | Claim / Lease / Inbox | `claim-lease/inbox` | 1 | 12 | Y | **PORTED — PR #8** (lease/claim; inbox deferred to main's authority) |
+| 2 | Execution Core V1 | `execution-core-v1 (old#241)` | 1 | 20 | Y | **SUPERSEDED** — main's `cancel()` deliberately does not auto-retry before effect reconciliation |
+| 3 | Observability M0 | `observability M0` | 2 | 12 | Y | **ADDITIVE** — correlation/readiness/diagnostics/canonical metrics; drop `reliability.py` (duplicates W1 + main inbox) |
+| 4 | Access Guard | `access guard` | 1 | 30 | Y | **SUPERSEDED** — every guard is already on main, more evolved |
+| 5 | Collision Governance | `collision governance` | 1 | 18 | Y | **ADDITIVE (small)** — 3 governance test/ADR paths absent; re-derive against current board |
+| 6 | Creative Graph Integration | `creative integration` | 1 | 85 | Y | **ADDITIVE (partial)** — 8 new paths, 3 duplicate-added, 26 modified |
+| 7 | Portrait / Scene Packs + OTIO | `portrait/scene packs + OTIO` | 2 | 45 | Y | **ADDITIVE (partial)** — `creative/otio/` absent; 30 new paths across 2 branches |
+| 8 | Reachability | `reachability` | 1 | 22 | Y | **ADDITIVE** — 8 new reachability tests + ads feature absent |
+| 9 | Stateful Storage / Scale-Zero PG | `stateful scale-zero PG` | 1 | 51 | Y | **ADDITIVE (high risk)** — new `stateful/` PG queue/presence + migration |
+| 10 | Creative Runtime / Packs | `creative runtime/packs` | 38 | 169 | Y | **ADDITIVE (largest)** — split into capability sub-waves before any port |
 
 Requested waves cover **49** branches. The remaining **87** valuable branches are catalogued in Phase 2 below with the same protocol, so none of the 136 is dropped.
+
+## Triage evidence (2026-12-10)
+
+The verdicts above are checks against current `main`, not the Ledger's content-level class. Two of the first four waves needed no code at all:
+
+- **Wave 2 (Execution Core V1) — superseded.** The branch would `await` a cancelled task and immediately `_schedule(job_id)`. Current `main` deliberately does the opposite: `InProcessJobQueue.cancel()` resets the row to `pending` and does **not** schedule a retry until irreversible effects are reconciled. The invariant is enforced by `tests/integration/test_job_queue_heartbeat.py::test_manual_unknown_recovery_cancel_reconcile_resume_and_repeated_cancel` (`assert gate.calls == 0`), which passes on `main` at `4c7980cf`. The branch's other change (concurrent `mkdir` in `tools/filesystem_policy.py`) is already on `main` at lines 192 and 553.
+- **Wave 4 (Access Guard) — superseded.** Every guard is already present on `main`: `core/ssrf_guard.py` unwraps `ipv4_mapped` (lines 70/77), `bot/access_guard.py` raises `ApplicationHandlerStop` (lines 103/112/120), `infrastructure/observability/redaction.py` carries `_BOT_URL_TOKEN` / `_QUERY_KEY` / `_GOOGLE_API_KEY`, and `api/app.py` already calls `validate_url` + `SafeAsyncTransport`.
+- **Wave 3 (Observability M0) — additive but not a blind port.** 15–23 added paths are absent from `main` (`observability/correlation.py`, `readiness.py`, `diagnostics.py`, `metrics.py`, `slo.py`), but `observability/reliability.py` re-implements the claim/lease and inbox contracts that Wave 1 and `domain/idempotent_inbox.py` already own. A port must keep the new observability surface and drop that duplicate.
+- **Waves 5–10 — additive candidates.** Their key new paths are absent from `main` (for example `creative/otio/`, `stateful/`, `tests/architecture/test_*_reachability.py`, `adapters/creative_render_job.py`), so they need a real port. They are **not** safe to batch: Wave 10 alone spans 38 branches and 169 conflict paths and must be split into capability sub-waves (OTIO, LUTs, artifacts, rendering lifecycle, …) before the first port.
+
+A path being absent from `main` is a lead, not proof of value: each wave still re-derives the capability and runs its own tests.
 
 ## Execution protocol (identical for every wave)
 

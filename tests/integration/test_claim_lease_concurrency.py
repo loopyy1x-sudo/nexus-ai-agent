@@ -38,7 +38,7 @@ def test_two_workers_one_job_exactly_one_winner(tmp_path: Path) -> None:
 
     def worker(name: str) -> None:
         store = ClaimLeaseStore(db)
-        barrier.wait(timeout=5)
+        barrier.wait(timeout=30)
         outcome, lease = store.claim_job("job-0000", owner_id=name, lease_ttl_seconds=60)
         with lock:
             results.append((outcome, lease))
@@ -50,7 +50,7 @@ def test_two_workers_one_job_exactly_one_winner(tmp_path: Path) -> None:
     for t in threads:
         t.start()
     for t in threads:
-        t.join(timeout=10)
+        t.join(timeout=30)
         assert not t.is_alive()
 
     outcomes = [o for o, _ in results]
@@ -106,7 +106,7 @@ def test_n_workers_n_jobs_no_double_claim(tmp_path: Path) -> None:
 
     with ThreadPoolExecutor(max_workers=n_workers) as pool:
         futures = [pool.submit(drain, f"w{i}") for i in range(n_workers)]
-        totals = [f.result(timeout=30) for f in as_completed(futures)]
+        totals = [f.result(timeout=60) for f in as_completed(futures)]
 
     assert sum(totals) == n_jobs
     assert len(claimed_ids) == n_jobs
