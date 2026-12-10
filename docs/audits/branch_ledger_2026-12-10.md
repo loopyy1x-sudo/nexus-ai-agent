@@ -1,11 +1,11 @@
 # Branch ledger summary — 2026-12-10
 
 - Audit: `NAGAR-INTEGRATION-002`; main: `4c7980cf59287a5168fd2cbe28f74be875b9f058`.
-- Full machine ledger: `branch_ledger_2026-12-10.json` in Actions artifact `nexus-nagar-backup-48443438661`.
-- Full ledger SHA-256: `79be62432404992a2bd6fa5844b282329415e852200bebc0444a7aea611632e6`.
-- Artifact URL: `https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48443438661`.
-- The Actions-generated ledger is canonical. A local regeneration can differ at the byte level when the Git version changes `merge-tree` output; the hash above comes from independent verification of the downloaded artifact bytes.
-- Artifact metadata is summary-only and is never embedded in the machine ledger, so `--ledger-sha256` cannot become self-referential.
+- Full machine ledger: `branch_ledger_2026-12-10.json` in Actions artifact `nexus-nagar-backup-48447335362`.
+- Full ledger SHA-256: `dbf5cda0ab1a81aebc2db7875c3992ec857d2c87e0fb987fb39eb7fa0225d2f6`.
+- Artifact URL: `https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48447335362`.
+- The Actions-generated ledger is canonical. It was produced before artifact metadata was made summary-only; local regeneration with the corrected generator can differ at the byte level. The hash above comes from independent verification of the downloaded artifact bytes.
+- In the corrected generator, artifact metadata values are summary-only and are not embedded in the machine ledger, so `--ledger-sha256` cannot become self-referential.
 - The prior 20,802-line JSON and 663-line Markdown ledgers are preserved in the same 90-day artifact and removed from the working tree without history rewrite.
 
 ## Method
@@ -251,6 +251,7 @@ Parsed old-PR records: **186** (130 merge, 56 squash).
 - `UNKNOWN` rows require owner/component review before any archival or port decision.
 - `DUPLICATE_OF` uses the lexicographically first branch as canonical; the owner may choose another canonical ref.
 - Conflict counts are `git merge-tree --write-tree --name-only` estimates against the cited main SHA, not merge authorization.
+- Local artifact/log download in this sandbox fails at GitHub's blob/result store with `EOF`; the verification evidence is from the independent Actions verify job, not from a local copy.
 
 ## Owner decision sheet
 
