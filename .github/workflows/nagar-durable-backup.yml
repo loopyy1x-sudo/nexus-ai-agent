@@ -1,0 +1,76 @@
+name: NAGAR durable backup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: Create mirror bundle and capture ledger
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Create complete mirror bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          date="$(date -u +%F)"
+          mkdir -p backup/ledger
+          git clone --mirror "https://github.com/${GITHUB_REPOSITORY}.git" backup/mirror.git
+          git --git-dir=backup/mirror.git bundle create "backup/all-refs-${date}.bundle" --all
+          git --git-dir=backup/mirror.git bundle verify "backup/all-refs-${date}.bundle" > backup/bundle-verify.txt
+          git --git-dir=backup/mirror.git bundle list-heads "backup/all-refs-${date}.bundle" | wc -l > backup/ref-count.txt
+          cp docs/audits/branch_ledger_2026-12-09.md backup/ledger/
+          cp docs/audits/branch_ledger_2026-12-09.json backup/ledger/
+          (
+            cd backup
+            sha256sum "all-refs-${date}.bundle" ledger/branch_ledger_2026-12-09.md ledger/branch_ledger_2026-12-09.json > SHA256SUMS
+            printf 'date=%s\n' "$date" > metadata.txt
+            printf 'bundle=all-refs-%s.bundle\n' "$date" >> metadata.txt
+            printf 'refs=%s\n' "$(cat ref-count.txt)" >> metadata.txt
+          )
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nexus-nagar-backup-${{ github.run_id }}
+          path: backup/
+          if-no-files-found: error
+          retention-days: 90
+
+  verify:
+    name: Download and independently re-verify
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: nexus-nagar-backup-${{ github.run_id }}
+          path: downloaded/
+      - name: Verify downloaded bytes and complete history
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd downloaded
+          cat metadata.txt
+          sha256sum -c SHA256SUMS
+          bundle="$(find . -maxdepth 1 -name 'all-refs-*.bundle' -print -quit)"
+          test -n "$bundle"
+          mkdir -p verify-repo
+          git -C verify-repo init --bare
+          git -C verify-repo bundle verify "../$bundle"
+          actual_refs="$(git -C verify-repo bundle list-heads "../$bundle" | wc -l)"
+          expected_refs="$(cat ref-count.txt)"
+          test "$actual_refs" = "$expected_refs"
+          printf 'verified_refs=%s\n' "$actual_refs"
+          {
+            echo '### NAGAR durable backup verification'
+            echo '```text'
+            cat metadata.txt
+            sha256sum -c SHA256SUMS
+            printf 'verified_refs=%s\n' "$actual_refs"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
