@@ -373,13 +373,7 @@ class ClaimLeaseStore:
             )
             if cursor.rowcount == 1:
                 return LeaseMutationOutcome.OK, expires
-            return self._diagnose_mutation_failure(
-                connection,
-                job_id,
-                owner_id=owner,
-                lease_token=lease_token,
-                lease_version=lease_version,
-            ), None
+            return self._diagnose_mutation_failure(connection, job_id), None
 
     def complete(
         self,
@@ -427,13 +421,7 @@ class ClaimLeaseStore:
             )
             if cursor.rowcount == 1:
                 return LeaseMutationOutcome.OK
-            return self._diagnose_mutation_failure(
-                connection,
-                job_id,
-                owner_id=owner,
-                lease_token=lease_token,
-                lease_version=lease_version,
-            )
+            return self._diagnose_mutation_failure(connection, job_id)
 
     def fail(
         self,
@@ -477,13 +465,7 @@ class ClaimLeaseStore:
             )
             if cursor.rowcount == 1:
                 return LeaseMutationOutcome.OK
-            return self._diagnose_mutation_failure(
-                connection,
-                job_id,
-                owner_id=owner,
-                lease_token=lease_token,
-                lease_version=lease_version,
-            )
+            return self._diagnose_mutation_failure(connection, job_id)
 
     def release_to_pending(
         self,
@@ -521,13 +503,7 @@ class ClaimLeaseStore:
             )
             if cursor.rowcount == 1:
                 return LeaseMutationOutcome.OK
-            return self._diagnose_mutation_failure(
-                connection,
-                job_id,
-                owner_id=owner,
-                lease_token=lease_token,
-                lease_version=lease_version,
-            )
+            return self._diagnose_mutation_failure(connection, job_id)
 
     def inspect_lease(self, job_id: str) -> dict[str, object] | None:
         """Read ownership columns for diagnostics / tests."""
@@ -555,13 +531,7 @@ class ClaimLeaseStore:
     # -------------------------------------------------------------- helpers
 
     def _diagnose_mutation_failure(
-        self,
-        connection: sqlite3.Connection,
-        job_id: str,
-        *,
-        owner_id: str,
-        lease_token: str,
-        lease_version: int,
+        self, connection: sqlite3.Connection, job_id: str
     ) -> LeaseMutationOutcome:
         row = connection.execute(
             """
@@ -575,12 +545,8 @@ class ClaimLeaseStore:
         status = str(row["status"])
         if status != JobStatus.PROCESSING.value:
             return LeaseMutationOutcome.WRONG_STATE
-        if (
-            str(row["owner_id"] or "") != owner_id
-            or str(row["lease_token"] or "") != lease_token
-            or int(row["lease_version"] or 0) != int(lease_version)
-        ):
-            return LeaseMutationOutcome.STALE_TOKEN
+        # Still processing, so the UPDATE lost on the fence: owner, token, or
+        # version moved. The caller is stale, never the owner.
         return LeaseMutationOutcome.STALE_TOKEN
 
     @contextmanager
