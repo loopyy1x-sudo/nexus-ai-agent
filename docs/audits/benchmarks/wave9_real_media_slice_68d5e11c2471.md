@@ -1,6 +1,7 @@
 # Wave 9 real-media vertical slice — benchmarks
 
 - source_revision: `68d5e11c247102ba8c3cbc7c0f18e28b44f2fb67` (arena/5f2fcc0b-nexus-ai-agent, dirty=False)
+- Superseded by `fa678219a79f`; retained as historical evidence in the supersession chain.
 - Truth level: single-host local real-media execution; not a production measurement; not L4 evidence
 - Python: 3.11.2 · platform: Linux-6.1.158+-x86_64-with-glibc2.36
 - Trials: 3 timed, 1 untimed warm-up, 1 iteration per trial (each timed trial executes each benchmark exactly once; the p95 is DERIVED as the maximum of the timed samples, not an estimated tail)

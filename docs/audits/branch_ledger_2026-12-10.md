@@ -4,7 +4,7 @@
 - Full machine ledger: `branch_ledger_2026-12-10.json` in Actions artifact `nexus-nagar-backup-48447335362`.
 - Full ledger SHA-256: `dbf5cda0ab1a81aebc2db7875c3992ec857d2c87e0fb987fb39eb7fa0225d2f6`.
 - Artifact URL: `https://github.com/loopyy1x-sudo/nexus-ai-agent/actions/runs/48447335362`.
-- The Actions-generated ledger is canonical. It was produced before artifact metadata was made summary-only; local regeneration with the corrected generator can differ at the byte level. The hash above comes from independent verification of the downloaded artifact bytes.
+- The Actions-generated ledger is canonical. Local regeneration can differ at the byte level because runner Git tooling and ref state can differ; the hash above comes from independent verification of the downloaded artifact bytes.
 - In the corrected generator, artifact metadata values are summary-only and are not embedded in the machine ledger, so `--ledger-sha256` cannot become self-referential.
 - The prior 20,802-line JSON and 663-line Markdown ledgers are preserved in the same 90-day artifact and removed from the working tree without history rewrite.
 
