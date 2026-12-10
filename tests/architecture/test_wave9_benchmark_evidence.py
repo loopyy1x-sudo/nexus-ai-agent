@@ -296,7 +296,9 @@ def _reaches_head_bound_evidence(
     report; the chain must terminate in a run that is still head-bound.  A
     historical artifact therefore cannot be the last word on the current tree.
     """
-    if _depth > 8:
+    # The chain grows by one hop per superseding benchmark; 16 keeps headroom
+    # while still bounding a malformed cycle.
+    if _depth > 16:
         return False
     report = json.loads(artifact.read_text(encoding="utf-8"))
     revision = str(report.get("source_revision") or "")
