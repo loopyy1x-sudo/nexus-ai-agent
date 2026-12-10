@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-08T18:29:44Z",
+  "updated_at": "2026-12-10T07:28:37Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1494,6 +1494,18 @@
         "OPERATION_WAVE_PLAN.md",
         "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
         "docs/audits/benchmarks/"
+      ]
+    },
+    {
+      "id": "capability-recovery",
+      "description": "Capability recovery from the 136-branch ledger (port, never blind-merge)",
+      "paths": [
+        "src/nexus_ai_agent/domain/lease.py",
+        "src/nexus_ai_agent/adapters/job_claim_lease.py",
+        "tests/unit/test_job_claim_lease.py",
+        "tests/integration/test_claim_lease_concurrency.py",
+        "docs/audits/RECOVERY_PROGRAM_2026-12-10.md",
+        "docs/audits/recovery_program_2026-12-10.json"
       ]
     }
   ],
@@ -9718,6 +9730,41 @@
       "gates_owner": false,
       "generation": 1,
       "note": "DEFERRED 2026-12-06: the authoritative queue is SQLite-only (InProcessJobQueue); no PostgreSQL queue adapter or migration target exists. SQLite trigger invariant is implemented and tested. Resume only if a PostgreSQL queue adapter is introduced."
+    },
+    {
+      "task": "recovery-wave1-claim-lease-fencing",
+      "title": "Wave 1 recovery: fenced job claim/lease ownership",
+      "title_fa": "بازیابی موج ۱: مالکیت کار با claim/lease فنس‌دار",
+      "zone": "capability-recovery",
+      "priority": "P0",
+      "status": "active",
+      "scope": "Port the additive, non-duplicating capability from arena/01a0cf30: the pure job lease domain and the atomic ClaimLeaseStore. Do not port the second inbox DFA (main's domain/idempotent_inbox.py is the single inbox authority) and do not rewrite resume_pending (main's attempt/heartbeat recovery already skips lease rows without a minted attempt).",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "domain/lease.py and adapters/job_claim_lease.py exist on a fresh branch from main",
+        "fencing rejects a stale complete/heartbeat after reclaim; version bumps on reclaim",
+        "pre-P1 sidecar upgrades in place via ALTER TABLE (no Alembic)",
+        "targeted unit + integration tests pass, plus ruff and mypy on changed files",
+        "no change to in_process_job_queue.py and no second inbox authority"
+      ],
+      "evidence_required": [
+        "pytest command + observed result",
+        "ruff check/format + mypy observed result",
+        "branch + head SHA"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/domain/lease.py",
+        "src/nexus_ai_agent/adapters/job_claim_lease.py",
+        "tests/unit/test_job_claim_lease.py",
+        "tests/integration/test_claim_lease_concurrency.py",
+        "docs/audits/RECOVERY_PROGRAM_2026-12-10.md",
+        "docs/audits/recovery_program_2026-12-10.json"
+      ],
+      "agent_branch": "recovery/w1-claim-lease-fencing",
+      "claimed_at": "2026-12-10T07:28:37Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "note": "Recovery wave 1 (claim/lease). Source branch arena/01a0cf30-nexus-ai-agent @ 2f591618."
     }
   ],
   "deferred_log": [
