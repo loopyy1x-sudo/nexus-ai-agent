@@ -99,6 +99,7 @@ from nexus_ai_agent.provenance.passport import (
     seal_revision_passport,
     verify_revision_passport_link,
 )
+from nexus_ai_agent.provenance.reconcile import reconcile_queue_provenance
 
 __all__ = [
     "ALLOWED_NODE_STATUS_TRANSITIONS",
@@ -165,6 +166,7 @@ __all__ = [
     "node_identity",
     "normalize_canonical_value",
     "open_stage2b_outbox",
+    "reconcile_queue_provenance",
     "reconcile_stage2b_outbox",
     "seal_revision_passport",
     "verify_revision_passport_link",

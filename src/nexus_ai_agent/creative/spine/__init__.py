@@ -45,6 +45,7 @@ from nexus_ai_agent.creative.spine.models import (
     IntentResolver,
     PlannedOperation,
     RulesIntentResolver,
+    SpineDurableSyncError,
     SpineError,
     SpineRollbackError,
 )
@@ -81,6 +82,7 @@ __all__ = [
     "RulesCapabilityCompiler",
     "RulesIntentResolver",
     "RulesRecipeAnalyzer",
+    "SpineDurableSyncError",
     "SpineError",
     "SpineRollbackError",
     "SpineRun",

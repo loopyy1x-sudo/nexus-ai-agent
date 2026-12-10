@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501  (the anchors/mutants are verbatim source lines, kept intact)
-"""NEXUS V1 execution-core mutation probes (M1–M27).
+"""NEXUS V1 execution-core mutation probes (M1–M34).
 
 A targeted mutation harness in the same shape as the established
 ``scripts/gate5_mutation_probes.py``: for each correctness property this
@@ -37,6 +37,13 @@ M24   observe launders an unreadable status to a verdict  I7 UNKNOWN != FAILED
 M25   dedup insert discards the durable idempotency key   I8 Nexus-owned dedup
 M26   retention deletes without an operator bound         default-keep / age bound
 M27   retention drops the retained journal decision       journal completeness
+M28   interrupted retention sweep is never reconciled     crash-consistency
+M29   retention accepts a non-finite age bound            finite policy bounds
+M30   constructor bypasses age validation                 direct constructor guard
+M31   journal append bypasses the cross-process lock      concurrent journal writes
+M32   full retention sweep bypasses the lock              sweep serialization
+M33   corrupt journal is ignored                          fail-closed journal read
+M34   journal overwrites prior records                     append-only durability
 ====  ================================================  =========================
 
 Layered-defense note: M5 replaces the whole quarantine move (both the
@@ -684,19 +691,136 @@ PROBES: tuple[Probe, ...] = (
         name="M27 quarantine retention drops the retained journal decision",
         target=STAGING,
         anchor=(
-            "            if (job_id, name) in removed:\n"
-            "                continue\n"
-            "            decisions.append("
+            "            else:\n"
+            "                decisions.append(\n"
+            "                    QuarantineDecision(\n"
+            '                        job_id, name, size, max(0.0, now - newest), False, "retained"\n'
+            "                    )\n"
+            "                )\n"
+            "        self._append_journal_record_locked(\n"
+            "            {\n"
+            '                "phase": "outcome",'
         ),
         mutant=(
-            "            if True:  # MUTATION: every retained tree is dropped from the journal\n"
-            "                continue\n"
-            "            decisions.append("
+            "            else:\n"
+            "                continue  # MUTATION: retained trees are dropped from the journal\n"
+            "        self._append_journal_record_locked(\n"
+            "            {\n"
+            '                "phase": "outcome",'
         ),
         tests=(
             f"{STAGING_T}test_retention_journal_records_every_tree_removed_or_kept",
+            f"{STAGING_T}test_retention_journal_is_durable_and_append_only",
             f"{STAGING_T}test_retention_defaults_to_keep_everything",
         ),
+    ),
+    Probe(
+        name="M28 interrupted retention sweep is never reconciled",
+        target=STAGING,
+        anchor=(
+            "        self._recover_interrupted_sweeps_locked()\n        trees = self._tree_entries()"
+        ),
+        mutant=(
+            "        trees = self._tree_entries()  # MUTATION: interrupted sweep is never reconciled"
+        ),
+        tests=(
+            f"{STAGING_T}test_retention_journal_recovers_an_intent_whose_delete_never_happened",
+        ),
+    ),
+    Probe(
+        name="M29 retention accepts a non-finite age bound",
+        target=STAGING,
+        anchor=(
+            "            if not finite:\n"
+            '                raise ValueError("max_age_seconds must be a finite non-negative number")'
+        ),
+        mutant=(
+            "            if False:  # MUTATION: non-finite age is accepted\n"
+            '                raise ValueError("max_age_seconds must be a finite non-negative number")'
+        ),
+        tests=(
+            f"{STAGING_T}test_retention_policy_rejects_non_finite_or_non_numeric_age[nan]",
+            f"{STAGING_T}test_retention_policy_rejects_non_finite_or_non_numeric_age[inf]",
+            f"{STAGING_T}test_retention_env_age_rejects_every_non_finite_spelling[1e400]",
+        ),
+    ),
+    Probe(
+        name="M30 retention constructor bypasses age validation",
+        target=STAGING,
+        anchor=(
+            "        if self.max_age_seconds is not None:\n"
+            "            if isinstance(self.max_age_seconds, bool) or not isinstance("
+        ),
+        mutant=(
+            "        if False:  # MUTATION: direct constructor bypasses age validation\n"
+            "            if isinstance(self.max_age_seconds, bool) or not isinstance("
+        ),
+        tests=(
+            f"{STAGING_T}test_retention_policy_rejects_non_finite_or_non_numeric_age[True]",
+            f"{STAGING_T}test_retention_policy_rejects_non_finite_or_non_numeric_age[nan]",
+        ),
+    ),
+    Probe(
+        name="M31 retention journal append bypasses the cross-process lock",
+        target=STAGING,
+        anchor=(
+            "        if self.journal_relpath is None:\n"
+            "            return\n"
+            "        with self._sweep_lock():\n"
+            "            self._append_journal_record_locked(record)"
+        ),
+        mutant=(
+            "        if self.journal_relpath is None:\n"
+            "            return\n"
+            "        self._append_journal_record_locked(record)  # MUTATION: append is unsynchronized"
+        ),
+        tests=(
+            f"{STAGING_T}test_retention_journal_survives_eight_process_writers[0]",
+            f"{STAGING_T}test_retention_thread_writers_are_serialized",
+        ),
+    ),
+    Probe(
+        name="M32 retention sweep bypasses the transaction lock",
+        target=STAGING,
+        anchor=(
+            "        if not self.root.exists():\n"
+            "            return []\n"
+            "        with self._sweep_lock():\n"
+            "            return self._prune_locked()"
+        ),
+        mutant=(
+            "        if not self.root.exists():\n"
+            "            return []\n"
+            "        return self._prune_locked()  # MUTATION: the full sweep is unsynchronized"
+        ),
+        tests=(
+            f"{STAGING_T}test_prune_waits_for_the_retention_lock",
+            f"{STAGING_T}test_two_retention_sweeps_do_not_duplicate_deletions",
+        ),
+    ),
+    Probe(
+        name="M33 retention ignores a corrupt journal",
+        target=STAGING,
+        anchor=(
+            "            except json.JSONDecodeError as exc:\n"
+            "                raise StagingBoundaryError(\n"
+            '                    f"retention journal is corrupt at line {line_number}"\n'
+            "                ) from exc"
+        ),
+        mutant=(
+            "            except json.JSONDecodeError as exc:\n"
+            "                continue  # MUTATION: a corrupt journal is ignored"
+        ),
+        tests=(f"{STAGING_T}test_retention_refuses_a_corrupt_journal",),
+    ),
+    Probe(
+        name="M34 retention journal overwrites prior records",
+        target=STAGING,
+        anchor='        payload = (existing + line + "\\n").encode("utf-8")',
+        mutant=(
+            '        payload = (line + "\\n").encode("utf-8")  # MUTATION: prior records are overwritten'
+        ),
+        tests=(f"{STAGING_T}test_retention_journal_is_durable_and_append_only",),
     ),
 )
 

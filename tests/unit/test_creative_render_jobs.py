@@ -753,3 +753,27 @@ def test_a_symlink_pointing_outside_the_workspace_is_refused(workspace: Path) ->
     assert result["success"] is False
     assert result["error_code"] in {"input_integrity", "invalid_request", "media_missing"}
     assert not (workspace / "output.mp4").exists()
+
+
+def test_production_publication_retention_helper_prunes_configured_quarantine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The render publication path invokes the same bounded retention policy."""
+    artifact_root = tmp_path / "artifacts"
+    tree = artifact_root / "staging" / "_quarantine" / "job-1" / "attempt-1.failed"
+    tree.mkdir(parents=True)
+    (tree / "bytes.bin").write_bytes(b"forensic")
+    monkeypatch.setenv("NEXUS_QUARANTINE_MAX_AGE_SECONDS", "0")
+    monkeypatch.delenv("NEXUS_QUARANTINE_MAX_TOTAL_BYTES", raising=False)
+    monkeypatch.delenv("NEXUS_QUARANTINE_FORENSIC_HOLDS", raising=False)
+
+    render_jobs._prune_quarantine_best_effort(artifact_root)
+
+    assert not tree.exists()
+    journal = artifact_root / "staging" / "retention_journal.jsonl"
+    assert journal.is_file()
+    records = [json.loads(line) for line in journal.read_text().splitlines()]
+    assert any(
+        record.get("phase") == "outcome" and record["decisions"][0]["removed"] is True
+        for record in records
+    )
