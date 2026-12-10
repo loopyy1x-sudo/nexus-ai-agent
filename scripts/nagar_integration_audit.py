@@ -796,6 +796,9 @@ def render_summary(
             "may choose another canonical ref.",
             "- Conflict counts are `git merge-tree --write-tree --name-only` estimates against "
             "the cited main SHA, not merge authorization.",
+            "- Local artifact/log download in this sandbox fails at GitHub's blob/result "
+            "store with `EOF`; the verification evidence is from the independent Actions "
+            "verify job, not from a local copy.",
             "",
             "## Owner decision sheet",
             "",
