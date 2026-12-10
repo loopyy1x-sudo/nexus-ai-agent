@@ -1277,3 +1277,54 @@ jobs:
           if grep -qE 'STALE|MISMATCH' /tmp/audit.err; then
             echo "::error::empty-allow-list run reported STALE/MISMATCH instead of UNACCEPTED"; cat /tmp/audit.err; exit 1
           fi
+
+  # The protected branch should require one stable aggregate check rather than
+  # relying on a manually maintained subset of this growing matrix. Every job
+  # above is a dependency of this gate; skipped, cancelled, failed, or missing
+  # results are blocking and cannot be hidden by an annotation-only job.
+  merge-gate:
+    name: merge-gate (all CI gates)
+    if: ${{ always() }}
+    needs:
+      - lint
+      - test
+      - extras-matrix
+      - python-parity
+      - continuum-evidence
+      - trust-mutations
+      - b2-blob-tier-mutations
+      - temporal-mutations
+      - governance-mutations
+      - execution-core-mutations
+      - l4-certification-mutations
+      - wave7-dr-catalog-mutations
+      - wave9-real-media-mutations
+      - remediation-guard-mutations
+      - remote-key-mutations
+      - api-gate-mutations
+      - hardening-mutations
+      - migrate-postgres
+      - merge-base-guard
+      - release-lineage
+      - lint-fast
+      - dependency-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: fail closed unless every CI job succeeded
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$NEEDS_JSON" | jq -e '
+            to_entries
+            | map({job: .key, result: .value.result})
+            | if length == 22 and all(.[]; .result == "success") then
+                .
+              else
+                . as $results
+                | ($results | map(select(.result != "success"))) as $bad
+                | "CI merge gate rejected: \($bad | tojson)" | halt_error(1)
+              end
+          ' > /tmp/merge-gate-results.json
+          cat /tmp/merge-gate-results.json

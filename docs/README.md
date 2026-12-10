@@ -294,3 +294,11 @@ placeholder text.
 4. **Numbers are reproducible.** Documents that quote counts (files, operations, tests) include the command that regenerates them ([`TESTING.md`](architecture/TESTING.md) §6).
 5. **Language.** English is canonical for architecture, CI, and PR text; Persian summaries exist for the owner and defer to the English text. The board and AGENTS.md remain bilingual by design.
 6. **Enforcement.** `pytest -q tests/unit/test_docs_integrity.py` — run it before pushing a documentation change.
+
+## Merge readiness audit — 2026-12-10
+
+- [NEXUS merge readiness audit](audits/NEXUS_MERGE_READINESS_AUDIT_2026-12-10.md) | Read-only inventory of refs, PRs, CI protection, merge policy, rollback plan, and security hold disposition.
+- [Branch inventory CSV](audits/branch-inventory-2026-12-10.csv) | Machine-readable branch tip, ancestry, distance from `main`, author, and PR metadata.
+- [Branch inventory JSON](audits/branch-inventory-2026-12-10.json) | Same inventory in JSON form.
+- [PR inventory](audits/pr-inventory-2026-12-10.json) | Snapshot of all repository PRs at audit time.
+- [Redacted Gitleaks findings](audits/gitleaks-redacted-2026-12-10.json) | Secret-scan output with matched values redacted; every finding remains subject to manual disposition.
