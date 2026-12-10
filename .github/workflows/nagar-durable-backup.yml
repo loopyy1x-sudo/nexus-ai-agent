@@ -66,11 +66,16 @@ jobs:
           expected_refs="$(cat ref-count.txt)"
           test "$actual_refs" = "$expected_refs"
           printf 'verified_refs=%s\n' "$actual_refs"
+          bundle_sha="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
           {
             echo '### NAGAR durable backup verification'
             echo '```text'
             cat metadata.txt
             sha256sum -c SHA256SUMS
             printf 'verified_refs=%s\n' "$actual_refs"
+            printf 'bundle_sha256=%s\n' "$bundle_sha"
+            printf 'artifact_run=%s\n' "$GITHUB_RUN_ID"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          printf '::notice title=NAGAR durable backup verified::run=%s artifact=%s refs=%s bundle_sha256=%s\n' \
+            "$GITHUB_RUN_ID" "$bundle" "$actual_refs" "$bundle_sha"
