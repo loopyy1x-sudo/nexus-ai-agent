@@ -13,6 +13,8 @@ operations is refused rather than silently "succeeding".
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from nexus_ai_agent.creative.spine import (
@@ -462,3 +464,49 @@ def test_a_crash_between_commit_and_graph_write_is_bounded(monkeypatch) -> None:
     undo = bus.dispatch(TypedCommand(command_id="u1", operation="system.undo", input={}))
     assert undo.status == "applied"
     assert bus.project.timeline.markers == []
+
+
+def test_spine_syncs_a_successful_run_into_the_durable_graph(tmp_path: Path) -> None:
+    from nexus_ai_agent.provenance.graph import CreativeGraph as DurableCreativeGraph
+    from nexus_ai_agent.provenance.stage2b_closure import SpineCreativeGraphUnifier
+
+    durable = DurableCreativeGraph(tmp_path / "creative-graph.sqlite3")
+    spine = CreativeExecutionSpine(_bus(), CreativeGraph("proj1"), durable_graph=durable)
+    run = spine.run("play the video and mark it")
+
+    assert run.durable_ids, "every planning node must have a durable id"
+    durable_nodes = durable.nodes_for_project("proj1")
+    assert {node.kind for node in durable_nodes} >= {"INTENT", "PLAN", "ARTIFACT", "EVIDENCE"}
+    assert (
+        SpineCreativeGraphUnifier().verify_lossless_roundtrip(durable, project_id="proj1") is True
+    )
+
+    before = len(durable.nodes_for_project("proj1"))
+    again = spine.execute_intent(run.intent)
+    assert again.durable_ids == run.durable_ids
+    assert len(durable.nodes_for_project("proj1")) == before
+
+
+def test_spine_fails_closed_without_a_phantom_artifact_when_sync_fails(
+    tmp_path: Path,
+) -> None:
+    from nexus_ai_agent.creative.spine import SpineDurableSyncError
+
+    class _BrokenDurable:
+        def put_node(self, **_kwargs: object) -> object:
+            raise RuntimeError("graph unavailable")
+
+        def put_edge(self, **_kwargs: object) -> object:
+            raise RuntimeError("graph unavailable")
+
+        def nodes_for_project(self, _project_id: str) -> list[object]:
+            return []
+
+    graph = CreativeGraph("proj1")
+    spine = CreativeExecutionSpine(_bus(), graph, durable_graph=_BrokenDurable())
+    with pytest.raises(SpineDurableSyncError):
+        spine.run("play the video")
+
+    kinds = [node.kind for node in graph.nodes()]
+    assert "artifact" not in kinds
+    assert "evidence" not in kinds

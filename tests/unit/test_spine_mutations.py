@@ -45,8 +45,8 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         "evidence_is_not_recorded",
         SPINE / "execution.py",
-        '        self._graph.add_node(\n            "evidence",',
-        '        if False:\n            self._graph.add_node(\n            "evidence",',
+        '        evidence_node = self._graph.add_node(\n            "evidence",',
+        "        evidence_node = artifact_node  # mutation: evidence is not recorded",
         "every artifact must be bound to evidence in the graph",
     ),
     Mutation(

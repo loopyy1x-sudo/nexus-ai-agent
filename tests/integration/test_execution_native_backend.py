@@ -935,6 +935,12 @@ async def test_reconcile_refuses_an_in_flight_row_whose_age_is_unprovable(tmp_pa
 
     identity = await backend_a.submit(_request())
     await _wait_status(queue_a, identity.job_id, JobStatus.PROCESSING)
+    # Simulate a legacy sidecar written before task-259's trigger existed: the
+    # invariant now blocks this write, but recovery must still fail closed on
+    # a row that already carries the corruption.
+    with sqlite3.connect(db) as connection:
+        connection.execute("DROP TRIGGER nexus_job_queue_inflight_started_at_insert")
+        connection.execute("DROP TRIGGER nexus_job_queue_inflight_started_at_update")
     _set_started_at(db, identity.job_id, None)  # unprovable age
 
     observation = await backend_b.reconcile(identity)

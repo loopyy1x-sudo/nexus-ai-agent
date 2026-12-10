@@ -139,6 +139,28 @@ async def _notify_creative_completion(completion: Any, token: str) -> None:
         cleanup_workspace({**payload, **result})
 
 
+async def _run_completion_evidence(
+    notifier: Callable[[Any], Any], completion: Any, queue_db_path: Path
+) -> None:
+    """Run notification and provenance projection independently.
+
+    Both are evidence-plane work after the durable queue commit.  A Telegram
+    failure must not suppress reconciliation; a graph failure must not turn a
+    completed job into a failure.  Each is therefore attempted and logged on
+    its own.
+    """
+    try:
+        await notifier(completion)
+    except Exception:  # noqa: BLE001 - notification must never break execution
+        logger.warning("job_completion_notification_failed", exc_info=True)
+    try:
+        from nexus_ai_agent.provenance import reconcile_queue_provenance
+
+        await asyncio.to_thread(reconcile_queue_provenance, queue_db_path)
+    except Exception:  # noqa: BLE001 - evidence must degrade, not execution
+        logger.warning("provenance_reconciliation_failed", exc_info=True)
+
+
 def _build_job_completion_notifier(token: str) -> Any:
     """D4: notify the origin chat when a background job finishes.
 
@@ -235,9 +257,16 @@ def _init_v2_engines(settings: Settings) -> dict[str, Any]:
     _queue_db = job_queue_db_path(settings.db_path)
     causal_journal = try_open_causal_journal(causal_journal_db_path(_queue_db))
     causal_observer = QueueLedgerObserver(causal_journal) if causal_journal is not None else None
+    _completion_notifier = _build_job_completion_notifier(_bot_token(settings))
+
+    async def _on_job_finished(completion: Any) -> None:
+        # The durable queue row is already committed; notification and the
+        # provenance projection are independent evidence-plane steps.
+        await _run_completion_evidence(_completion_notifier, completion, job_queue.db_path)
+
     job_queue = InProcessJobQueue(
         _queue_db,
-        on_job_finished=_build_job_completion_notifier(_bot_token(settings)),
+        on_job_finished=_on_job_finished,
         causal_observer=causal_observer,
     )
     for job_type, handler in default_job_handlers().items():
@@ -433,6 +462,23 @@ def build_application(
             }
             logger.exception("queue_recovery_failed")
             raise RuntimeError("mandatory queue recovery failed") from exc
+        # Startup reconciliation of the queue-owned provenance outbox.  It
+        # replays events committed before the restart into the durable graph;
+        # an unavailable graph is degraded evidence, never a failed bot.
+        try:
+            from nexus_ai_agent.provenance import reconcile_queue_provenance
+
+            await asyncio.to_thread(reconcile_queue_provenance, job_queue.db_path)
+        except Exception:  # noqa: BLE001 - evidence plane must not kill the bot
+            application.bot_data["startup_status"] = {
+                "state": "degraded",
+                "phase": "provenance_reconciliation",
+                "degraded": True,
+                "detail": (
+                    "provenance outbox reconciliation unavailable; queue remains authoritative"
+                ),
+            }
+            logger.exception("provenance_reconciliation_startup_failed")
         # Living Core phase 2b: opt-in vital signs (off unless
         # SELF_VITALS_ENABLED=true). Observation only — it never acts.
         try:
