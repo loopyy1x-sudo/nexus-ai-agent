@@ -8,7 +8,7 @@
 
 # AGENTS.md — Multi-Agent Coordination Contract (protocol v2)
 
-> **Product frame (read first).** NEXUS is an *application* (web/mobile) with a living core; the Telegram bot is **one channel adapter**, not the product. Zero `telegram` imports in the core is the F1 target (five legacy importers outside `bot/` are frozen, and `tests/architecture/test_import_boundaries.py` rejects only *new* ones); canonical identity becomes a `Principal` once F1 lands (target, not yet on `main`); and a new capability must be reachable without Telegram (review-enforced until a gate exists). Details, evidence and the migration ladder: [`docs/architecture/PRODUCT_FRAME.md`](docs/architecture/PRODUCT_FRAME.md).
+> **Product frame (read first).** NEXUS is an *application* (web/mobile) with a living core; the Telegram bot is **one channel adapter**, not the product. Zero `telegram` imports in the core is the F1 target (five legacy importers outside `bot/` are frozen, and `tests/architecture/test_import_boundaries.py` rejects only *new* ones); the canonical identity type `Principal` already exists on `main` (`src/nexus_ai_agent/application/principal.py`, channel bindings, the SQL application directory and migration `c3b7a91e2f46`), while moving the remaining Telegram-keyed call sites onto it is still F1; and a new capability must be reachable without Telegram (review-enforced until a gate exists). Details, evidence and the migration ladder: [`docs/architecture/PRODUCT_FRAME.md`](docs/architecture/PRODUCT_FRAME.md).
 
 Several agents work on this repository **in parallel, from separate sandboxes**. The only shared
 medium between sandboxes is **this git repository**, so coordination is file-based: a claim board
@@ -60,70 +60,56 @@ The board is `.agents/board.json` (**schema 2**: `protocol`, `zones`, `claims`, 
 - Numbers in documentation must be reproducible from the tree
   (`docs/architecture/TESTING.md` §6).
 
-## 3. Local gate reproduction (the one gotcha)
+## 3. Local gate reproduction (the gotchas)
 
 ```bash
-python -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"          # editable install matters: 5 tests spawn `python -m nexus_ai_agent.cli`
+python -m venv .venv && . .venv/bin/activate   # or `make dev-bootstrap`: venv + pinned numpy 1.26.4 + `-e .[dev]`
+pip install -e ".[dev]"          # editable install matters: the distribution-metadata test needs it
 make lint && make types && make test
 ```
 
-With a bare `PYTHONPATH=src` (no editable install) four migration-race tests and one
-distribution-version test fail for purely environmental reasons — documented in
-`docs/architecture/TESTING.md` §5. CI installs the package, so it never sees this.
+- `make lint` is `ruff check . && ruff format --check .` (both halves; a bare `ruff check` misses formatting) and `make types` is `mypy src` — `scripts/` is not type-gated.
+- **Run `make truth-check` before pushing.** `OPERATION_TRUTH.json` is a generated projection of the live sources, so adding a suite file that names a creative operation id, or editing a registered operation, invalidates it and reds `test`/`python-parity` on an already-pushed SHA. `make test` runs the same gate (`tests/architecture/test_operation_truth_gate.py`), just slower.
+- `make test` can die with `OSError: [Errno 28] No space left on device` (the mutation campaigns write >15 GB into pytest's temporary root), which pytest reports as *hundreds* of phantom failures. `make test-parity` runs the identical selection one test tree per process and names any tree that did not fit.
+- `make board-check` and `make version-check` are stdlib-only, take about a second, and run in CI before any install.
+- With only `PYTHONPATH=src` and no install, `tests/unit/test_version_command.py::test_running_version_matches_installed_distribution` fails for lack of distribution metadata; `pip install -e . --no-deps` fixes it (`docs/architecture/TESTING.md` §5.5).
+- Known CI failure modes worth reading before a large slice (mutation-anchor counts pinned in two places, the PostgreSQL checkpoint golden embedding the migration head, one `creative.failed.<code>` per locale) are collected in `.agents/skills/nexus-nagar-one-engineering/SKILL.md`.
 
-## 4. Board state (schema 2 — summary; always verify with `show`)
+## 4. Board state (schema 2 — always verify with `show`)
 
-Verified at `2026-10-06T23:20Z`, `main` @ `b733fb0` (after the #126 → #183 → #128 spine stack and the #184 owner-gate fix merged).
+The board is large and moves daily (215 claims at `2026-12-08`: `done`, `queued`, `expired`,
+`completed_merged`, `completed_released` and the live leases), so any task table pasted here is stale
+within weeks. Read the live state instead:
 
-| Task | Zone | Owner (branch) | Status |
-|---|---|---|---|
-| `task-186` intent-first creative spine + `task-207` referee / `task-219` lease fencing / `task-220` gc-note | `nagar-creative-graph` / `coordination-referee` | merged | `done` (PR#126) |
-| `task-221` spine plan atomicity · `task-222` transaction-scoped rollback · `task-223` identity-aware `system.undo` | `nagar-creative-graph` / `nagar-contract-gate` | merged | `done` (#126 / #183 / #128) |
-| `task-190` SQLite WAL init race | `storage-observability` | merged | `done` (#132 → #174) |
-| `task-253` owner identity gate fails closed when unconfigured | `features-owner-control` | merged | `done` (PR#184) |
-| `task-131` documentation & architecture suite + board rewrite | `docs-architecture` | — | `done` |
-| `ci-gates-steward` interim gates stewardship | `ci-quality` | — | `completed_released` (no live `gates_owner`) |
-| `task-122` PR#32 rebase + dedupe | `feature-wiring` | عامل B | `assigned_to_B` (stale lease) |
-| `task-123` PR#33 slim-down | `packaging+interop` | شاخه 3aa | `assigned_to_E_pr33` (stale lease) |
-| `task-124` P0-8 single wiring + P0-9 graph memory | `audit-remainder` | free | `available_sequenced_post_32_33` — **P0** |
-| `task-126` unified pack registry (4 packs pending) | `cli-packs-registry` | free | `available_sequenced_post_33` — **P0** |
-| `task-121` OTIO markers · `task-128` async DB · `task-127` real RAG | — | free / B | sequenced (prerequisites in the board) |
-| `task-134` portrait slice | `nagar-portrait` | free | `queued` |
-| `task-106` studio surface · `task-132` extras CI matrix | — | — | `done` |
+```bash
+python scripts/agent_board.py show                   # claims, zones, owners, generations, leases
+python scripts/agent_board.py next --branch <you>    # sequenced work, with prerequisites
+```
 
-Closed waves, merged PRs (#19–#38 and the spine stack) and the four recorded incidents live in
-`history` inside `.agents/board.json`; the durable narrative is
-`docs/architecture/` plus `docs/audits/`.
+`show`, `next` and `gc` auto-release expired leases, so even a read-only run can modify
+`.agents/board.json` (it bumps `updated_at`) — revert that change when it was not meant for your PR.
 
-## 5. شبکه ۱۰ وظیفه کلیدی بعدی (wave 4 — full detail: `.agents/board.json → next_work`)
+Closed waves, merged PRs and the recorded incidents live in `history` inside `.agents/board.json`; the
+durable narrative is `docs/architecture/` plus `docs/audits/`.
 
-1. **`task-126` [P0] رجیستری یکپارچهٔ پک‌ها** — `nexus packs list` باید `pending=0` بدهد؛ امروز ۸/۷/۸/۷ است و `activate` شکست می‌خورد. وابسته به آزاد شدن `cli.py` (پس از `task-123`).
-2. **`task-124` [P0] بستن P0-8 و P0-9** — تست ONE-OWNER برای سیم‌کشی موتورها + مسیر نوشتن حافظهٔ گراف با round-trip.
-3. **`task-122` [P0] ریبیس و رفع دوگانگی PR#32** — مالک: عامل B.
-4. **`task-123` [P0] کوچک‌سازی PR#33** — مالک: شاخه 3aa؛ قفل `cli.py` را آزاد می‌کند.
-5. **`task-121` [P1] مارکرهای OTIO** — تنها شکاف باقی‌ماندهٔ ۱۱۰.
-6. **`task-128` [P1] فاز ۱ دیتابیس ناهمگام** — انجین مرکزی + ۲ پایلوت + گارد معماری.
-7. **`task-106` [P1] فرمان‌های استودیو در تلگرام** — `/edit /caption /grade` روی `bot/creative_surface.py`.
-8. **`task-132` [P1] ماتریس دود اختیاری‌ها در CI** — مسیرهای `[speech]/[translate]/[pdf]/[local-llm]`.
-9. **`task-134` [P2] اسلایس خانوادهٔ پرتره** — ۵ عملیات از ۲۹ شناسهٔ پیاده‌نشدهٔ TDD.
-10. **`task-127` [P2] RAG واقعی** — چانکینگ بازگشتی + بازیابی هایبرید + هارنس recall@k.
+## 5. شبکهٔ وظایف بعدی (read from the board, never from this file)
+
+`next_work` in `.agents/board.json` holds **exactly ten** entries — a count
+`tests/unit/test_agent_board.py` enforces — and is re-sequenced as work lands.
+`python scripts/agent_board.py next --branch <you>` prints it with zones, prerequisites and
+acceptance criteria. The wave-4 list this section used to carry was superseded by the wave-3
+provenance / passport / retention items; treat any task list written into a document as history.
 
 Deferred improvements (toolchain adoption triggers) are recorded in
 `protocol.deferred_improvements` so they are not forgotten.
 
 ## 6. Merge order
 
-Landed (do not re-order): the creative-spine stack **#126 → #183 → #128** (task-186/-207/-219/-220,
-task-221, task-222, task-223) merged into `main` @ `090f35d`.
-
-Remaining main-bound order:
-
-1. **`task-123`** (PR#33 slim-down) — frees `cli.py`, largest conflict surface.
-2. **`task-122`** (PR#32 rebase + dedupe against the merged #34).
-3. **`task-126`** (unified pack registry) — the first visibly user-facing win after #33.
-4. **`task-124` / `task-121` / `task-128` / `task-106`** in parallel on disjoint zones.
-5. **`task-132` / `task-134` / `task-127`** in the following wave.
+- Every PR targets `main`: the `merge-base-guard` CI job reds a PR whose base is any other branch
+  (incident #143 was merged against a feature branch).
+- One task per PR, landed in the order `next_work` and the claim prerequisites give. Only `done` and
+  `completed_merged` satisfy a prerequisite (`SATISFIED_STATUSES` in `scripts/agent_board.py`);
+  `completed_released` frees the zone but still blocks its dependents.
 
 `src/nexus_ai_agent/bot/handlers.py` remains the highest-conflict file in the repository: any agent
 touching it must coordinate explicitly in the board note before pushing. The rule for
