@@ -612,6 +612,7 @@ class WorkspaceFilesystem:
         if not lock.acquire(timeout=float(timeout)):
             raise TimeoutError("exclusive lock timed out")
         deadline = time.monotonic() + float(timeout)
+        entered = False
         try:
             import fcntl
 
@@ -638,15 +639,21 @@ class WorkspaceFilesystem:
                                 if remaining <= 0:
                                     raise TimeoutError("exclusive lock timed out") from None
                                 time.sleep(min(remaining, 0.01))
+                        entered = True
                         try:
                             yield
                         finally:
                             fcntl.flock(fd, fcntl.LOCK_UN)
                     finally:
                         os.close(fd)
-            except FilesystemBoundaryError:
+            except (FilesystemBoundaryError, TimeoutError):
+                # A lock held by another process is a timeout, not an unsafe path (F-0033).
                 raise
             except OSError as exc:
+                if entered:
+                    # Raised by the caller's critical section, not by the lock: keep it
+                    # unchanged so a disk-full or I/O error is not reported as a lock fault.
+                    raise
                 raise FilesystemBoundaryError("lock file operation failed safely") from exc
         finally:
             lock.release()

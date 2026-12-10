@@ -299,7 +299,9 @@ def _reaches_head_bound_evidence(
     report; the chain must terminate in a run that is still head-bound.  A
     historical artifact therefore cannot be the last word on the current tree.
     """
-    if _depth > 8:
+    # The chain cannot be longer than the artifact set; this is a cycle guard,
+    # not a policy bound, so it tracks the number of committed artifacts.
+    if _depth > len(artifacts):
         return False
     report = json.loads(artifact.read_text(encoding="utf-8"))
     revision = str(report.get("source_revision") or "")
