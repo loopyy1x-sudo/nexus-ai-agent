@@ -168,6 +168,7 @@ Run by a human or an agent, not by CI. Never a merge gate.
 | `cognition_quality_eval.py` | — (manual) | `python scripts/cognition_quality_eval.py` |
 | `dr_proof.py` | — (manual) | `python scripts/dr_proof.py` (needs a live PostgreSQL) |
 | `merge_agent_board.py` | — (manual) | `python scripts/merge_agent_board.py` |
+| `nagar_integration_audit.py` | `maintenance` → `nagar-durable-backup` (owner-authorized dispatch) | `python scripts/nagar_integration_audit.py --repo backup/mirror.git --out backup/ledger/branch_ledger_2026-12-10.json` |
 | `p0_evidence.py` | — (manual) | `python scripts/p0_evidence.py` |
 | `p0_type_fidelity.py` | — (manual) | `python scripts/p0_type_fidelity.py` (needs a live PostgreSQL) |
 | `pr_convergence.py` | — (manual) | `python scripts/pr_convergence.py` |

@@ -74,12 +74,12 @@
   "python": "3.13.15",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "461f811ebb6059bed44890b63185568796c08613",
+  "superseded_by": "f819cd798812880b7267cc18449f202ba2bd2768",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
     "l4": false,
     "production": false
   },
-  "warmups": 1,
-  "superseded_by": "7f6461cef12cd5e06f0f0de8a6ee5f637f3c8b78"
+  "warmups": 1
 }
