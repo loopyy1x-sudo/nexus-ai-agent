@@ -651,7 +651,13 @@ def merge_tree_conflicts(git: Git, main: str, tip: str) -> dict[str, Any]:
     }
 
 
-def render_summary(payload: dict[str, Any]) -> str:
+def render_summary(
+    payload: dict[str, Any],
+    *,
+    artifact_name: str | None = None,
+    artifact_url: str | None = None,
+    ledger_sha256: str | None = None,
+) -> str:
     counts = payload["classification_counts"]
     mapping_counts = payload["old_pr_coverage"]["all_branch_methods"]
     lines = [
@@ -659,10 +665,16 @@ def render_summary(payload: dict[str, Any]) -> str:
         "",
         f"- Audit: `NAGAR-INTEGRATION-002`; main: `{payload['main_sha']}`.",
         "- Full machine ledger: `branch_ledger_2026-12-10.json` in Actions artifact "
-        f"`{payload.get('artifact_name', 'PENDING_ARTIFACT_VERIFICATION')}`.",
-        "- Full ledger SHA-256: "
-        f"`{payload.get('ledger_sha256', 'PENDING_ARTIFACT_VERIFICATION')}`.",
-        f"- Artifact URL: `{payload.get('artifact_url', 'PENDING_ARTIFACT_VERIFICATION')}`.",
+        f"`{artifact_name or 'PENDING_ARTIFACT_VERIFICATION'}`.",
+        f"- Full ledger SHA-256: `{ledger_sha256 or 'PENDING_ARTIFACT_VERIFICATION'}`.",
+        f"- Artifact URL: `{artifact_url or 'PENDING_ARTIFACT_VERIFICATION'}`.",
+        "- The Actions-generated ledger is canonical. It was produced before artifact "
+        "metadata was made summary-only; local regeneration with the corrected generator "
+        "can differ at the byte level. The hash above comes from independent verification "
+        "of the downloaded artifact bytes.",
+        "- In the corrected generator, artifact metadata values are summary-only and are "
+        "not embedded in the machine ledger, so `--ledger-sha256` cannot become "
+        "self-referential.",
         "- The prior 20,802-line JSON and 663-line Markdown ledgers are preserved in the "
         "same 90-day artifact and removed from the working tree without history rewrite.",
         "",
@@ -701,6 +713,12 @@ def render_summary(payload: dict[str, Any]) -> str:
             "",
             "## Old#N coverage",
             "",
+            f"Parsed old-PR records: **{len(payload['old_pr_records'])}** "
+            f"({sum(record['kind'] == 'MERGE_COMMIT' for record in payload['old_pr_records'])} "
+            "merge, "
+            f"{sum(record['kind'] == 'SQUASH_COMMIT' for record in payload['old_pr_records'])} "
+            "squash).",
+            "",
             "| Match method | All branches | Prior unique subset |",
             "|---|---:|---:|",
         ]
@@ -715,6 +733,22 @@ def render_summary(payload: dict[str, Any]) -> str:
         lines.append(
             f"| {method} | {mapping_counts.get(method, 0)} | "
             f"{payload['old_pr_coverage']['prior_unique_methods'].get(method, 0)} |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Duplicate-tip canonical choices",
+            "",
+            "| Tip | Canonical | Other refs |",
+            "|---|---|---|",
+        ]
+    )
+    for group in payload["duplicate_groups"]:
+        others = [name for name in group["branches"] if name != group["canonical"]]
+        lines.append(
+            f"| `{group['tip_sha'][:12]}` | `{group['canonical']}` | "
+            + " \\| ".join(f"`{name}`" for name in others)
+            + " |"
         )
     lines.extend(
         [
@@ -741,7 +775,10 @@ def render_summary(payload: dict[str, Any]) -> str:
         ]
     )
     for row in payload["branches"]:
-        evidence = row["comparisons"][0]["citation"] if row["comparisons"] else "no changed files"
+        evidence = next(
+            (item["citation"] for item in row["comparisons"] if item["citation"]),
+            row["comparisons"][0]["path"] if row["comparisons"] else "no changed files",
+        )
         lines.append(
             f"| `{row['branch']}` | `{row['tip_sha'][:12]}` | `{row['merge_base'][:12]}` | "
             f"{row['ahead']}/{row['behind']} | {row['own_diff_stats'] or '0 files'} | "
@@ -856,15 +893,20 @@ def main() -> None:
         "branches": rows,
         "features": features,
         "historical_ci_policy": "UNVERIFIABLE_HISTORICAL",
-        "artifact_name": args.artifact_name,
-        "artifact_url": args.artifact_url,
-        "ledger_sha256": args.ledger_sha256,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.summary:
         args.summary.parent.mkdir(parents=True, exist_ok=True)
-        args.summary.write_text(render_summary(payload), encoding="utf-8")
+        args.summary.write_text(
+            render_summary(
+                payload,
+                artifact_name=args.artifact_name,
+                artifact_url=args.artifact_url,
+                ledger_sha256=args.ledger_sha256,
+            ),
+            encoding="utf-8",
+        )
     print(
         json.dumps(
             {"main_sha": main_sha, "counts": payload["classification_counts"]}, sort_keys=True
