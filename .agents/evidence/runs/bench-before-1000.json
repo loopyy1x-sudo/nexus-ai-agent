@@ -1,0 +1,38 @@
+{
+  "active_bytes_cv_pct": 0.0,
+  "active_bytes_mean": 205390.0,
+  "active_lines_cv_pct": 0.0,
+  "active_lines_mean": 1000.0,
+  "history_size": 1000,
+  "ms_last_10pct_mean_cv_pct": 8.26,
+  "ms_last_10pct_mean_mean": 1.8968706066675622,
+  "ms_total_cv_pct": 2.36,
+  "ms_total_mean": 1609.3917356656675,
+  "runs": [
+    {
+      "active_bytes": 205390,
+      "active_lines": 1000,
+      "archive_bytes": 0,
+      "ms_first_10pct_mean": 1.5519809600027656,
+      "ms_last_10pct_mean": 1.7742985500194663,
+      "ms_total": 1573.8167829997565
+    },
+    {
+      "active_bytes": 205390,
+      "active_lines": 1000,
+      "archive_bytes": 0,
+      "ms_first_10pct_mean": 1.2953289500023857,
+      "ms_last_10pct_mean": 2.118040429991197,
+      "ms_total": 1662.1259849978287
+    },
+    {
+      "active_bytes": 205390,
+      "active_lines": 1000,
+      "archive_bytes": 0,
+      "ms_first_10pct_mean": 1.335327150006833,
+      "ms_last_10pct_mean": 1.7982728399920234,
+      "ms_total": 1592.2324389994174
+    }
+  ],
+  "src": "/home/user/nexus-ai-agent/src"
+}
