@@ -74,6 +74,7 @@ make lint && make types && make test
 - `make board-check` and `make version-check` are stdlib-only, take about a second, and run in CI before any install.
 - With only `PYTHONPATH=src` and no install, `tests/unit/test_version_command.py::test_running_version_matches_installed_distribution` fails for lack of distribution metadata; `pip install -e . --no-deps` fixes it (`docs/architecture/TESTING.md` §5.5).
 - Known CI failure modes worth reading before a large slice (mutation-anchor counts pinned in two places, the PostgreSQL checkpoint golden embedding the migration head, one `creative.failed.<code>` per locale) are collected in `.agents/skills/nexus-nagar-one-engineering/SKILL.md`.
+- **Wave 9 evidence is head-bound.** Any change outside `EVIDENCE_ONLY_PATHS` invalidates the latest `docs/audits/benchmarks/wave9_real_media_slice_*.json`; run `python scripts/benchmark_wave9_real_media_slice.py` at the new code head, rebind the previous artifact's `superseded_by`, and commit the artifact as an evidence-only commit. `tests/architecture/test_wave9_benchmark_evidence.py` is the enforcing test.
 
 ## 4. Board state (schema 2 — always verify with `show`)
 
@@ -107,6 +108,9 @@ Deferred improvements (toolchain adoption triggers) are recorded in
 
 - Every PR targets `main`: the `merge-base-guard` CI job reds a PR whose base is any other branch
   (incident #143 was merged against a feature branch).
+- The aggregate check is `merge-gate (all CI gates)`; it is **pull_request-only** because
+  `merge-base-guard` is, and requiring it in branch protection is an owner action (the integration
+  token cannot read or write protection).
 - One task per PR, landed in the order `next_work` and the claim prerequisites give. Only `done` and
   `completed_merged` satisfy a prerequisite (`SATISFIED_STATUSES` in `scripts/agent_board.py`);
   `completed_released` frees the zone but still blocks its dependents.
