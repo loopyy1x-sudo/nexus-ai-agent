@@ -80,5 +80,7 @@
     "l4": false,
     "production": false
   },
-  "warmups": 1
+  "warmups": 1,
+  "superseded_by": "a225a7cf3056df115c22148ec0f745b3185e3992",
+  "superseded_reason": "PR #7 merged the post-#9 main into the branch (AGENTS.md pin + governance evidence); the benchmark was re-run on the resulting code head a225a7cf."
 }
