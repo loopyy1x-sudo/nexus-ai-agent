@@ -13,6 +13,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: Create complete mirror bundle
         shell: bash
         run: |
@@ -23,11 +25,14 @@ jobs:
           git --git-dir=backup/mirror.git bundle create "backup/all-refs-${date}.bundle" --all
           git --git-dir=backup/mirror.git bundle verify "backup/all-refs-${date}.bundle" > backup/bundle-verify.txt
           git --git-dir=backup/mirror.git bundle list-heads "backup/all-refs-${date}.bundle" | wc -l > backup/ref-count.txt
-          cp docs/audits/branch_ledger_2026-12-09.md backup/ledger/
-          cp docs/audits/branch_ledger_2026-12-09.json backup/ledger/
+          git --git-dir=backup/mirror.git show 220355c505986468ab0c0d304d70111dd2630521:docs/audits/branch_ledger_2026-12-09.md > backup/ledger/branch_ledger_2026-12-09.md
+          git --git-dir=backup/mirror.git show 220355c505986468ab0c0d304d70111dd2630521:docs/audits/branch_ledger_2026-12-09.json > backup/ledger/branch_ledger_2026-12-09.json
+          python scripts/nagar_integration_audit.py \
+            --repo backup/mirror.git \
+            --out backup/ledger/branch_ledger_2026-12-10.json
           (
             cd backup
-            sha256sum "all-refs-${date}.bundle" ledger/branch_ledger_2026-12-09.md ledger/branch_ledger_2026-12-09.json > SHA256SUMS
+            sha256sum "all-refs-${date}.bundle" ledger/*.md ledger/*.json > SHA256SUMS
             printf 'date=%s\n' "$date" > metadata.txt
             printf 'bundle=all-refs-%s.bundle\n' "$date" >> metadata.txt
             printf 'refs=%s\n' "$(cat ref-count.txt)" >> metadata.txt
@@ -46,6 +51,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: nexus-nagar-backup-${{ github.run_id }}
@@ -77,5 +84,6 @@ jobs:
             printf 'artifact_run=%s\n' "$GITHUB_RUN_ID"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          printf '::notice title=NAGAR durable backup verified::run=%s artifact=%s refs=%s bundle_sha256=%s\n' \
-            "$GITHUB_RUN_ID" "$bundle" "$actual_refs" "$bundle_sha"
+          ledger_sha="$(sha256sum ledger/branch_ledger_2026-12-10.json | cut -d ' ' -f 1)"
+          printf '::notice title=NAGAR durable backup verified::run=%s artifact=%s refs=%s bundle_sha256=%s ledger_sha256=%s\n' \
+            "$GITHUB_RUN_ID" "$bundle" "$actual_refs" "$bundle_sha" "$ledger_sha"

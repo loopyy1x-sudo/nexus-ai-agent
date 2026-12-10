@@ -9,13 +9,6 @@ on:
     tags: ["v*"]
   pull_request:
     types: [opened, synchronize, reopened, edited]
-  workflow_dispatch:
-    inputs:
-      durable_backup:
-        description: Run only the owner-authorized NAGAR durable backup
-        type: boolean
-        required: false
-        default: false
 
 # Least privilege for every job (A-08). Nothing in this workflow writes to the
 # repository: artifacts use the runtime token, release-lineage only *reads*
@@ -37,7 +30,6 @@ concurrency:
 
 jobs:
   lint:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: lint (ruff + mypy + version lockstep)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -108,7 +100,6 @@ jobs:
       - run: pytest -q tests/unit/test_version_command.py -k lockstep
 
   test:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: test (pytest -m "not slow")
     runs-on: ubuntu-latest
     # Waves 2-3 added ~700 media-spine tests that encode real MP4s; the suite
@@ -215,7 +206,6 @@ jobs:
   # apart, so a new extra without a leg is a red build, not a silent gap.
   # NO continue-on-error: a failed install is a failed CI run.
   extras-matrix:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: extras-matrix (${{ matrix.leg }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -300,7 +290,6 @@ jobs:
   # soft-failure exception for a leg fails it too.
   # tests/unit/test_ci_extras_parity.py::test_the_310_parity_leg_is_blocking_iff_the_runtime_supports_it
   python-parity:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: python-parity (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     # see the test job: the integrated suite outgrew 30, then outgrew 75 (CI-1).
@@ -366,7 +355,6 @@ jobs:
   # run's evidence.  The committed .nexus/continuum.json is reported inside the
   # gate artifact (blocking: false) — it is a machine-bound release-cut record.
   continuum-evidence:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: continuum-evidence (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     # 90, not 60, and the reason is measured rather than defensive: the job runs
@@ -467,7 +455,6 @@ jobs:
   # pack trust boundary twelve ways and require the suite to go red each time
   # (scripts/pack_trust_mutations.py restores every file it touches).
   trust-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: trust-mutations (pack trust plane + IBPC security closure)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -547,7 +534,6 @@ jobs:
   # Backblaze B2 maintenance blob boundary thirteen ways and require the suite to
   # go red each time (scripts/b2_blob_tier_mutations.py restores every file).
   b2-blob-tier-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: b2-blob-tier-mutations (maintenance blob tier)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -582,7 +568,6 @@ jobs:
   # test_temporal_algebra.py and the NTSC-loss export test, and re-attacked here:
   # all ten mutants must die (scripts/temporal_mutations.py restores every file).
   temporal-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: temporal-mutations (temporal truth algebra)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -606,7 +591,6 @@ jobs:
   # Budget: referee ≈20 s, Gate-5 ≈2 min on the hosted runner (17 probes × 3
   # targeted pytest runs); the 25-minute cap is the same as the other campaigns.
   governance-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: governance-mutations (board referee 42 + Gate-5 fencing 17)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -642,7 +626,6 @@ jobs:
   # otherwise an isolated worktree would import the editable-installed package
   # and every probe would "survive" while the mutated bytes never ran.
   execution-core-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: execution-core-mutations (V1 execution core 27)
     runs-on: ubuntu-latest
     # 30 covers both campaigns: the whole job -- install, the 27 execution-core
@@ -733,7 +716,6 @@ jobs:
   # job keeps the same detached-worktree and byte-restore contract but pays only
   # for its own four mutants.
   l4-certification-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: l4-certification-mutations (4/4 must be killed)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -771,7 +753,6 @@ jobs:
   # pristine, bytecode stays off, and the campaign restores every source byte
   # (SHA-256 re-verified) — the final step re-asserts it.
   wave7-dr-catalog-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: wave7-dr-catalog-mutations (fencing + AEAD DR + catalog runtime 70)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -803,7 +784,6 @@ jobs:
   # as key, unsafe join, encoded traversal unchecked) must each turn the
   # dedicated tests red (scripts/security_mutation_support.py restores bytes).
   wave9-real-media-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: wave9-real-media-mutations (real-media slice 77)
     runs-on: ubuntu-latest
     # The Wave 9 campaign is 77 AST mutants of the real-media slice modules and
@@ -843,7 +823,6 @@ jobs:
   # ordering, fixed error codes) and requires the focused suite to go RED.  One
   # mutant is documented as equivalent on its own entry; a survivor fails the job.
   remediation-guard-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: remediation-guard-mutations (G1/G2/G3/G4/LK-1/X8/X9 guards, 17 + 1 equivalent)
     runs-on: ubuntu-latest
     # Measured 142.6 s locally for 18 mutants including three baseline runs
@@ -877,7 +856,6 @@ jobs:
           git worktree remove --force "$RUNNER_TEMP/guard-worktree"
 
   remote-key-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: remote-key-mutations (ingress + cache containment)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -902,7 +880,6 @@ jobs:
   # byte; the final integrity step also runs on failure, and any present report
   # is uploaded even when a mutant survives or the test infrastructure breaks.
   api-gate-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: api-gate-mutations (A-06 security surface)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -1019,7 +996,6 @@ jobs:
   # the focused suites to go red each time (scripts/w11x_hardening_mutations.py
   # restores every file it touches, byte for byte).
   hardening-mutations:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: hardening-mutations (maintenance containment + Studio surface auth)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -1081,7 +1057,6 @@ jobs:
   # proof. Relax to ubuntu-latest once the migrated image's client is PG16+
   # again or the test job's dependency story settles.
   migrate-postgres:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -1179,7 +1154,7 @@ jobs:
   # scripts/merge_base_guard.py is stdlib-only (no install needed).
   merge-base-guard:
     name: merge-base-guard (base == main)
-    if: github.event_name == 'pull_request' && inputs.durable_backup != true
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -1200,7 +1175,6 @@ jobs:
   # (printed, summarized, artifacted); contradictions are RED: once the current
   # version's tag exists, the whole chain behind it must hold.
   release-lineage:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -1242,7 +1216,6 @@ jobs:
   # two ever disagree (ruff format output changes between minors, so a split pin means
   # "green locally, red in CI").
   lint-fast:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: lint-fast (lockstep + pinned ruff, no install)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1272,7 +1245,6 @@ jobs:
   # publishes a fix — so a stale allow-list entry is a red build, not a
   # permanent ignore.  Not a required check by itself; it is evidence on every PR.
   dependency-audit:
-    if: github.event_name != 'workflow_dispatch' || inputs.durable_backup != true
     name: dependency-audit (pip-audit vs reviewed allow-list)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1305,8 +1277,3 @@ jobs:
           if grep -qE 'STALE|MISMATCH' /tmp/audit.err; then
             echo "::error::empty-allow-list run reported STALE/MISMATCH instead of UNACCEPTED"; cat /tmp/audit.err; exit 1
           fi
-
-  nagar-durable-backup:
-    name: NAGAR durable backup (owner-authorized)
-    if: github.event_name == 'workflow_dispatch' && inputs.durable_backup == true
-    uses: ./.github/workflows/nagar-durable-backup.yml
