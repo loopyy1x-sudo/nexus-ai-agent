@@ -1,6 +1,7 @@
 # Wave 9 real-media vertical slice — benchmarks
 
 - source_revision: `750f9b9f199ed4ec2c4482c1a996eb79e30b90f7` (openhands/nagar-truth-reconciliation-20261208, dirty=False)
+- Superseded by `68d5e11c2471`; retained as historical evidence in the supersession chain.
 - Truth level: single-host local real-media execution; not a production measurement; not L4 evidence
 - Python: 3.13.15 · platform: Linux-6.8.0-1055-gke-x86_64-with-glibc2.41
 - Trials: 3 timed, 1 untimed warm-up, 1 iteration per trial (each timed trial executes each benchmark exactly once; the p95 is DERIVED as the maximum of the timed samples, not an estimated tail)

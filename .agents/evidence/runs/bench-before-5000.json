@@ -1,0 +1,38 @@
+{
+  "active_bytes_cv_pct": 0.0,
+  "active_bytes_mean": 1031390.0,
+  "active_lines_cv_pct": 0.0,
+  "active_lines_mean": 5000.0,
+  "history_size": 5000,
+  "ms_last_10pct_mean_cv_pct": 1.41,
+  "ms_last_10pct_mean_mean": 5.945645381333179,
+  "ms_total_cv_pct": 1.06,
+  "ms_total_mean": 17440.32594233289,
+  "runs": [
+    {
+      "active_bytes": 1031390,
+      "active_lines": 5000,
+      "archive_bytes": 0,
+      "ms_first_10pct_mean": 1.39674241000057,
+      "ms_last_10pct_mean": 6.0639888660020915,
+      "ms_total": 17399.042263009054
+    },
+    {
+      "active_bytes": 1031390,
+      "active_lines": 5000,
+      "archive_bytes": 0,
+      "ms_first_10pct_mean": 1.3001443719995223,
+      "ms_last_10pct_mean": 5.882476161999421,
+      "ms_total": 17237.61379500003
+    },
+    {
+      "active_bytes": 1031390,
+      "active_lines": 5000,
+      "archive_bytes": 0,
+      "ms_first_10pct_mean": 1.3361314519993357,
+      "ms_last_10pct_mean": 5.890471115998025,
+      "ms_total": 17684.321768989583
+    }
+  ],
+  "src": "/home/user/wt-674e/src"
+}

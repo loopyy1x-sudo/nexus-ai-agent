@@ -816,9 +816,9 @@ PROBES: tuple[Probe, ...] = (
     Probe(
         name="M34 retention journal overwrites prior records",
         target=STAGING,
-        anchor='        payload = (existing + line + "\\n").encode("utf-8")',
+        anchor='            self._write_active_journal(prefix + line + "\\n")',
         mutant=(
-            '        payload = (line + "\\n").encode("utf-8")  # MUTATION: prior records are overwritten'
+            '            self._write_active_journal(line + "\\n")  # MUTATION: prior records are overwritten'
         ),
         tests=(f"{STAGING_T}test_retention_journal_is_durable_and_append_only",),
     ),

@@ -510,3 +510,90 @@ def test_spine_fails_closed_without_a_phantom_artifact_when_sync_fails(
     kinds = [node.kind for node in graph.nodes()]
     assert "artifact" not in kinds
     assert "evidence" not in kinds
+
+
+class _UnavailableDurableGraph:
+    """Durable projection that is down: every write raises (F-0031 regression)."""
+
+    def put_node(self, **_kwargs: object) -> object:
+        raise RuntimeError("graph unavailable")
+
+    def put_edge(self, **_kwargs: object) -> object:
+        raise RuntimeError("graph unavailable")
+
+    def nodes_for_project(self, _project_id: str) -> list[object]:
+        return []
+
+
+def test_failed_durable_sync_rolls_back_the_committed_bus_run() -> None:
+    """F-0031: a run that fails durable sync must not leave its bus mutation committed.
+
+    The spine reports the failure as fail-closed, so the project content must be
+    exactly what it was before the run (the committed step is undone through the bus).
+    """
+    from nexus_ai_agent.creative.spine import SpineDurableSyncError
+
+    bus = _bus()
+    before_hash = bus.state_hash
+    spine = CreativeExecutionSpine(
+        bus, CreativeGraph("proj1"), durable_graph=_UnavailableDurableGraph()
+    )
+    with pytest.raises(SpineDurableSyncError):
+        spine.run("mark the playhead")
+    assert bus.state_hash == before_hash
+    assert bus.project.timeline.markers == []
+
+
+def test_retry_after_failed_durable_sync_applies_the_intent_exactly_once() -> None:
+    """F-0031: a retry after a failed durable sync must not double-apply the intent."""
+    from nexus_ai_agent.creative.spine import SpineDurableSyncError
+
+    clean = _bus()
+    CreativeExecutionSpine(clean, CreativeGraph("proj1")).run("mark the playhead")
+
+    bus = _bus()
+    failing = CreativeExecutionSpine(
+        bus, CreativeGraph("proj1"), durable_graph=_UnavailableDurableGraph()
+    )
+    with pytest.raises(SpineDurableSyncError):
+        failing.run("mark the playhead")
+    CreativeExecutionSpine(bus, CreativeGraph("proj1")).run("mark the playhead")
+
+    # Marker ids are per-run uuids, so compare the observable content instead.
+    def _content(project_bus: CommandBus) -> list[tuple[str, int]]:
+        return [(m.label, m.timecode_us) for m in project_bus.project.timeline.markers]
+
+    assert _content(bus) == _content(clean) == [("mark the playhead", 0)]
+
+
+class _ForeignEditDuringSyncThenDown(_UnavailableDurableGraph):
+    """Durable projection that, while failing, lets another actor commit an edit."""
+
+    def __init__(self, bus: CommandBus) -> None:
+        self._bus = bus
+
+    def put_node(self, **_kwargs: object) -> object:
+        _foreign_mark(self._bus, "FOREIGN-DURING-SYNC")
+        raise RuntimeError("graph unavailable")
+
+
+def test_durable_sync_rollback_never_rewinds_a_foreign_edit() -> None:
+    """F-0031 interleaving: a foreign edit committed during durable sync must survive.
+
+    The run's own bus step is committed, then a concurrent actor commits a valid
+    edit, then the durable sync fails.  The rollback must not undo the foreign edit,
+    so it fails closed with SpineRollbackError (caused by the bus conflict) and the
+    foreign marker stays in the project.
+    """
+    from nexus_ai_agent.creative.spine import SpineRollbackError
+
+    bus = _bus()
+    spine = CreativeExecutionSpine(
+        bus, CreativeGraph("proj1"), durable_graph=_ForeignEditDuringSyncThenDown(bus)
+    )
+    with pytest.raises(SpineRollbackError) as excinfo:
+        spine.run("mark the playhead")
+
+    assert isinstance(excinfo.value.__cause__, UndoConflictError)
+    labels = [marker.label for marker in bus.project.timeline.markers]
+    assert "FOREIGN-DURING-SYNC" in labels

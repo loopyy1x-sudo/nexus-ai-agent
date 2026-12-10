@@ -1,6 +1,7 @@
 # Wave 9 real-media vertical slice — benchmarks
 
 - source_revision: `461f811ebb6059bed44890b63185568796c08613` (feat/task-155-packs-doctor, dirty=False)
+- Superseded by `f819cd798812`; retained as historical evidence in the supersession chain.
 - Truth level: single-host local real-media execution; not a production measurement; not L4 evidence
 - Python: 3.13.15 · platform: Linux-6.8.0-1055-gke-x86_64-with-glibc2.41
 - Trials: 3 timed, 1 untimed warm-up, 1 iteration per trial (each timed trial executes each benchmark exactly once; the p95 is DERIVED as the maximum of the timed samples, not an estimated tail)
