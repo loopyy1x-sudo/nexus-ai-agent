@@ -13,7 +13,13 @@ on:
     # restored is a claim; this job keeps the local recovery leg executable.
     - cron: "41 5 * * 0"
   # Allow manual runs from the Actions tab (e.g. right after setting secrets).
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      durable_backup:
+        description: Run only the owner-authorized NAGAR durable backup
+        type: boolean
+        required: false
+        default: false
 
 # Read-only repository access is enough; jobs never push.
 permissions:
@@ -29,7 +35,7 @@ concurrency:
 
 jobs:
   backup-db:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 3 * * *'
+    if: inputs.durable_backup != true && (github.event_name == 'workflow_dispatch' || github.event.schedule == '17 3 * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -213,9 +219,11 @@ jobs:
     # drill also runs with the nightly backup so a repository without cloud
     # secrets still exercises artifact -> restore -> app-schema every night.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event.schedule == '41 5 * * 0' ||
-      github.event.schedule == '17 3 * * *'
+      inputs.durable_backup != true && (
+        github.event_name == 'workflow_dispatch' ||
+        github.event.schedule == '41 5 * * 0' ||
+        github.event.schedule == '17 3 * * *'
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -294,9 +302,11 @@ jobs:
     # explicit operator action (`--apply-repair`) because relocating bytes and
     # writing lineage rows on production state is a reviewed decision.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event.schedule == '17 3 * * *' ||
-      github.event.schedule == '23 4 * * 1'
+      inputs.durable_backup != true && (
+        github.event_name == 'workflow_dispatch' ||
+        github.event.schedule == '17 3 * * *' ||
+        github.event.schedule == '23 4 * * 1'
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -383,7 +393,7 @@ jobs:
           retention-days: 14
 
   housekeeping:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 4 * * 1'
+    if: inputs.durable_backup != true && (github.event_name == 'workflow_dispatch' || github.event.schedule == '23 4 * * 1')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -409,3 +419,8 @@ jobs:
       # Idempotent: a second run finds nothing to do. Stays green when no blob
       # tier is configured (local temp cleanup only).
       - run: nexus maintenance housekeeping
+
+  nagar-durable-backup:
+    name: NAGAR durable backup (owner-authorized)
+    if: github.event_name == 'workflow_dispatch' && inputs.durable_backup == true
+    uses: ./.github/workflows/nagar-durable-backup.yml

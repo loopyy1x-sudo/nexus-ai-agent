@@ -38,6 +38,9 @@ ARTIFACTS: Final[Path] = ROOT / "docs" / "audits" / "benchmarks"
 #: are themselves evidence, so rebinding them must not look like a code change.
 EVIDENCE_ONLY_PATHS: Final[tuple[str, ...]] = (
     "docs/audits/benchmarks/",
+    # The NAGAR branch-ledger summary is evidence derived from the immutable
+    # machine ledger; refreshing it must not invalidate media benchmarks.
+    "docs/audits/branch_ledger_2026-12-10.md",
     # The Wave 8 runner writes its JSON/Markdown pair here (EV-1); those files
     # are evidence, so rebinding them is not a code change.
     "docs/benchmarks/",
@@ -296,7 +299,9 @@ def _reaches_head_bound_evidence(
     report; the chain must terminate in a run that is still head-bound.  A
     historical artifact therefore cannot be the last word on the current tree.
     """
-    if _depth > 8:
+    # The chain cannot be longer than the artifact set; this is a cycle guard,
+    # not a policy bound, so it tracks the number of committed artifacts.
+    if _depth > len(artifacts):
         return False
     report = json.loads(artifact.read_text(encoding="utf-8"))
     revision = str(report.get("source_revision") or "")

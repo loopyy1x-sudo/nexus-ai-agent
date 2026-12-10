@@ -229,8 +229,11 @@ class CreativeExecutionSpine:
                 # The bus transaction is real; only the evidence projection
                 # failed.  Retract this run's in-memory nodes so a caller never
                 # observes a phantom artifact, then fail closed.
+                # The committed bus steps are undone through the bus (not merely
+                # retracted from the graph), so a failed run leaves the project content
+                # unchanged and a retry cannot double-apply the intent (F-0031).
                 self._graph.remove_node(evidence_node.node_id)
-                self._retract_artifacts(artifact_nodes)
+                self._rollback(intent, committed_transactions, artifact_nodes)
                 raise SpineDurableSyncError(
                     f"durable graph sync failed after a committed run: {exc}"
                 ) from exc

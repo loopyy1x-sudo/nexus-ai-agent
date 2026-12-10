@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -872,6 +873,22 @@ def test_retention_journal_recovers_an_intent_whose_delete_completed(
     assert recovered[0]["decisions"][0]["reason"] == "recovered_after_crash"
 
 
+def test_lock_body_oserror_is_not_relabeled_as_a_lock_failure(tmp_path: Path) -> None:
+    """A disk or I/O error raised inside the critical section reaches the caller unchanged.
+
+    Only failures to acquire the lock may be reported as "lock file operation
+    failed safely"; relabeling the body's error hides the real cause.
+    """
+    (tmp_path / "root").mkdir()
+    filesystem = WorkspaceFilesystem(tmp_path / "root", lock_timeout_seconds=5)
+    disk_full = OSError(28, "No space left on device")
+    with pytest.raises(OSError) as info:
+        with filesystem.exclusive_lock(".body.lock"):
+            raise disk_full
+    assert info.value is disk_full
+    assert not isinstance(info.value, FilesystemBoundaryError)
+
+
 def test_retention_refuses_a_corrupt_journal(tmp_path: Path) -> None:
     root = tmp_path / "staging_root"
     _aged_tree(root, "job-1", ATTEMPT_1, age_seconds=10_000)
@@ -1108,3 +1125,218 @@ def test_retention_refuses_a_symlinked_journal(tmp_path: Path) -> None:
     with pytest.raises(StagingBoundaryError):
         QuarantineRetention(root, policy=QuarantineRetentionPolicy(max_age_seconds=0)).prune()
     assert (outside / "marker").read_bytes() == b"outside"
+
+
+def test_cross_process_lock_timeout_is_reported_as_a_timeout(tmp_path: Path) -> None:
+    """F-0033: a lock held by another process times out as ``TimeoutError``.
+
+    The timeout used to be re-wrapped as a generic boundary error, so an operator
+    could not tell "another sweep holds the lock" from "the path is unsafe".
+    """
+    import select
+    import subprocess
+
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    lock_relpath = ".retention_journal.lock"
+    holder_script = (
+        "import fcntl, os, sys, time\n"
+        f"fd = os.open({str(root / lock_relpath)!r}, os.O_CREAT | os.O_RDWR, 0o600)\n"
+        "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+        "print('held', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    holder = subprocess.Popen(
+        [sys.executable, "-c", holder_script], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert holder.stdout is not None
+        # Bounded readiness wait: a child that stalls before taking the lock must
+        # fail this test, not hang the suite.
+        ready, _, _ = select.select([holder.stdout], [], [], 20.0)
+        assert ready, "lock holder never reported that it acquired the lock"
+        assert holder.stdout.readline().strip() == "held"
+        filesystem = WorkspaceFilesystem(root, lock_timeout_seconds=0.2)
+        with pytest.raises(TimeoutError):
+            with filesystem.exclusive_lock(lock_relpath):
+                pass
+    finally:
+        holder.kill()
+        holder.wait()
+        if holder.stdout is not None:
+            holder.stdout.close()
+
+
+def _closed_outcome(sweep_id: str) -> dict[str, object]:
+    return {"phase": "outcome", "sweep_id": sweep_id, "decisions": [], "recovered": False}
+
+
+def _all_journal_records(root: Path) -> list[dict[str, object]]:
+    """Active journal plus archived closed sweeps, in write order."""
+    return QuarantineRetention(root).archived_journal_records() + _journal_records(root)
+
+
+def test_journal_active_file_stays_bounded_under_many_sweeps(tmp_path: Path) -> None:
+    """Growth regression: the active journal must not grow with history.
+
+    Each closed sweep appends one outcome.  After 600 appends the active file must hold
+    at most ``DEFAULT_JOURNAL_COMPACT_THRESHOLD`` records, and no record may be
+    lost: active plus archive equals every outcome written.
+    """
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    retention = QuarantineRetention(root)
+    for index in range(600):
+        retention._append_journal_record(_closed_outcome(f"sweep-{index:04d}"))
+
+    active = _journal_records(root)
+    # 256 is the production default (DEFAULT_JOURNAL_COMPACT_THRESHOLD).
+    assert len(active) < 256
+    everything = _all_journal_records(root)
+    sweep_ids = [record["sweep_id"] for record in everything]
+    assert len(sweep_ids) == 600
+    assert len(set(sweep_ids)) == 600
+
+
+def test_open_intent_is_never_archived_and_recovery_still_closes_it(tmp_path: Path) -> None:
+    """Invariant guard (passes before and after): an unresolved intent survives compaction."""
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    retention = QuarantineRetention(root)
+    intent = {
+        "phase": "intent",
+        "sweep_id": "open-intent-1",
+        "policy": {},
+        "decisions": [
+            {"job_id": "job-gone", "tree": "tree-gone", "size_bytes": 1, "age_seconds": 1.0}
+        ],
+    }
+    retention._append_journal_record(intent)
+    for index in range(300):  # crosses the default threshold, so compaction runs
+        retention._append_journal_record(_closed_outcome(f"closed-{index}"))
+
+    active_ids = [(r.get("phase"), r.get("sweep_id")) for r in _journal_records(root)]
+    assert ("intent", "open-intent-1") in active_ids
+
+    retention.prune()  # recovery runs first and closes the unresolved intent
+    recovered = [
+        r
+        for r in _all_journal_records(root)
+        if r.get("phase") == "outcome" and r.get("sweep_id") == "open-intent-1"
+    ]
+    assert len(recovered) == 1
+    assert recovered[0]["recovered"] is True
+
+
+def test_compaction_archives_closed_sweeps_byte_for_byte(tmp_path: Path) -> None:
+    """A journal written by the previous format is archived without re-encoding its lines."""
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    closed_intent = '{"decisions":[],"phase":"intent","sweep_id":"legacy-closed"}'
+    closed_outcome = '{"decisions":[],"phase":"outcome","sweep_id":"legacy-closed"}'
+    open_intent = '{"decisions":[],"phase":"intent","sweep_id":"legacy-open"}'
+    (root / "retention_journal.jsonl").write_text(
+        "\n".join([closed_intent, closed_outcome, open_intent]) + "\n", encoding="utf-8"
+    )
+    retention = QuarantineRetention(root)
+    for index in range(253):  # 3 legacy + 253 = 256 records: the last append compacts
+        retention._append_journal_record(_closed_outcome(f"fresh-{index}"))
+
+    archive = root / "retention_journal_archive"
+    segments = sorted(archive.glob("*.jsonl"))
+    assert len(segments) == 1
+    archived_lines = segments[0].read_text(encoding="utf-8").splitlines()
+    assert archived_lines[:2] == [closed_intent, closed_outcome]
+    active_lines = (root / "retention_journal.jsonl").read_text(encoding="utf-8").splitlines()
+    assert open_intent in active_lines
+    assert not any("legacy-closed" in line for line in active_lines)
+
+
+def test_crash_between_archive_and_active_rewrite_loses_no_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Crash after the archive write: records may duplicate, but none may be lost.
+
+    An append that raised may still be durable (it was archived before the
+    failure), which is the at-least-once behaviour documented on the method.
+    """
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    retention = QuarantineRetention(root)
+    for index in range(255):
+        retention._append_journal_record(_closed_outcome(f"s{index}"))
+
+    real_write_stream = WorkspaceFilesystem.write_stream
+    crashed = {"done": False}
+
+    def crash_on_active_rewrite(self: WorkspaceFilesystem, raw: str, source: Any, **kwargs: Any):
+        if raw == "retention_journal.jsonl" and not crashed["done"]:
+            crashed["done"] = True
+            raise OSError("simulated crash before active rewrite")
+        return real_write_stream(self, raw, source, **kwargs)
+
+    monkeypatch.setattr(WorkspaceFilesystem, "write_stream", crash_on_active_rewrite)
+    with pytest.raises(StagingBoundaryError, match="unwritable"):
+        retention._append_journal_record(_closed_outcome("s255"))
+    monkeypatch.setattr(WorkspaceFilesystem, "write_stream", real_write_stream)
+    assert crashed["done"]
+
+    # Retry after the crash: the closed sweeps are archived again.
+    retention._append_journal_record(_closed_outcome("s256"))
+    unique_ids = {r["sweep_id"] for r in retention.archived_journal_records()} | {
+        r["sweep_id"] for r in _journal_records(root)
+    }
+    assert unique_ids == {f"s{i}" for i in range(257)}
+
+
+def test_compaction_threshold_is_validated(tmp_path: Path) -> None:
+    for bad in (0, 1, True, 2.5):
+        with pytest.raises(StagingBoundaryError, match="journal_compact_threshold"):
+            QuarantineRetention(tmp_path, journal_compact_threshold=bad)  # type: ignore[arg-type]
+
+
+def test_append_refuses_to_extend_a_corrupt_journal(tmp_path: Path) -> None:
+    """Behaviour change: appending to a corrupt journal is refused, not silently extended."""
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    (root / "retention_journal.jsonl").write_text("{not-json}\n", encoding="utf-8")
+    with pytest.raises(StagingBoundaryError, match="corrupt"):
+        QuarantineRetention(root)._append_journal_record(_closed_outcome("x"))
+
+
+def _compaction_writer(root: str, worker_id: int, writes: int, barrier: Any, errors: Any) -> None:
+    try:
+        retention = QuarantineRetention(root)
+        barrier.wait(timeout=60)
+        for sequence in range(writes):
+            retention._append_journal_record(_closed_outcome(f"w{worker_id}-{sequence}"))
+    except BaseException as exc:  # pragma: no cover - reported to the parent
+        errors.put(repr(exc))
+
+
+def test_compaction_survives_four_process_writers(tmp_path: Path) -> None:
+    ctx = mp.get_context("spawn")
+    root = tmp_path / "staging_root"
+    root.mkdir()
+    processes, writes = 4, 80
+    barrier = ctx.Barrier(processes)
+    errors = ctx.Queue()
+    children = [
+        ctx.Process(target=_compaction_writer, args=(str(root), worker, writes, barrier, errors))
+        for worker in range(processes)
+    ]
+    for child in children:
+        child.start()
+    for child in children:
+        child.join(timeout=180)
+    assert [child.exitcode for child in children] == [0] * processes
+    failures: list[str] = []
+    while True:
+        try:
+            failures.append(errors.get_nowait())
+        except queue.Empty:
+            break
+    assert failures == []
+    ids = [r["sweep_id"] for r in _all_journal_records(root)]
+    assert len(ids) == processes * writes
+    assert len(set(ids)) == processes * writes

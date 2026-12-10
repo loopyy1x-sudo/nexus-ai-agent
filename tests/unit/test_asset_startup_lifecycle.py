@@ -87,7 +87,14 @@ async def test_bot_post_init_reconciles_only_when_configured(
     monkeypatch.setattr(asset_service, "async_reconcile_asset_library_startup", reconcile)
     from nexus_ai_agent import provenance
 
-    monkeypatch.setattr(provenance, "reconcile_queue_provenance", lambda *args, **kwargs: None)
+    drained: list[object] = []
+
+    def record_provenance_drain(queue_db_path: object, *args: Any, **kwargs: Any) -> None:
+        # F-0032: the startup provenance drain must run, and against the queue's own sidecar.
+        drained.append(queue_db_path)
+        events.append("provenance")
+
+    monkeypatch.setattr(provenance, "reconcile_queue_provenance", record_provenance_drain)
     settings = SimpleNamespace(
         telegram_bot_token="123:token",
         asset_library_root=None,
@@ -101,7 +108,12 @@ async def test_bot_post_init_reconciles_only_when_configured(
     if configured:
         app.bot_data["asset_library_service"] = marker
     await app.post_init(app)
-    assert events == (["assets", "queue", "resume"] if configured else ["queue", "resume"])
+    assert events == (
+        ["assets", "queue", "resume", "provenance"]
+        if configured
+        else ["queue", "resume", "provenance"]
+    )
+    assert drained == ["unused"]
     assert app.bot_data["startup_status"]["state"] == "ready"
     if configured:
         assert app.bot_data["asset_library_startup_report"] is report
