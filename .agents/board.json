@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-11T12:43:27Z",
+  "updated_at": "2026-12-11T13:23:21Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1523,7 +1523,8 @@
         "src/nexus_ai_agent/application/creative_intent.py",
         "OPERATION_CONTRACT_MATRIX.md",
         "RECONCILIATION.md",
-        "OPERATION_WAVE_PLAN.md"
+        "OPERATION_WAVE_PLAN.md",
+        "tests/architecture/test_creative_channels.py"
       ]
     }
   ],
@@ -9810,14 +9811,15 @@
         "src/nexus_ai_agent/application/creative_intent.py",
         "OPERATION_CONTRACT_MATRIX.md",
         "RECONCILIATION.md",
-        "OPERATION_WAVE_PLAN.md"
+        "OPERATION_WAVE_PLAN.md",
+        "tests/architecture/test_creative_channels.py"
       ],
       "owner_hint": "openhands",
       "agent_branch": "openhands/audio-surface-01-2aa57a87",
-      "claimed_at": "2026-12-11T12:43:27Z",
+      "claimed_at": "2026-12-11T13:23:21Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "Fence extension BEFORE editing: application/creative_intent.py pins the canonical intent vocabulary to Literal['timeline.trim'], so a schema-2 audio job cannot exist without widening that closed vocabulary to the three audio operations. The narrowest change is the Literal (model field + create()); identity() already takes a str. Justified in D-0049.\n\nFence extension 2026-12-11T12:45Z (before commit/push, after the mandated truth gate): `python -m nexus_ai_agent.nagar --docs` (mission section 7) is the only writer of the five generated artifacts, and it also rewrites OPERATION_CONTRACT_MATRIX.md, RECONCILIATION.md and OPERATION_WAVE_PLAN.md. Those three are therefore added to zone.paths and exclusive_paths now; they are generated, never hand-edited. No source edit followed this extension before it was committed.",
+      "note": "Fence extension BEFORE editing: application/creative_intent.py pins the canonical intent vocabulary to Literal['timeline.trim'], so a schema-2 audio job cannot exist without widening that closed vocabulary to the three audio operations. The narrowest change is the Literal (model field + create()); identity() already takes a str. Justified in D-0049.\n\nFence extension 2026-12-11T12:45Z (before commit/push, after the mandated truth gate): `python -m nexus_ai_agent.nagar --docs` (mission section 7) is the only writer of the five generated artifacts, and it also rewrites OPERATION_CONTRACT_MATRIX.md, RECONCILIATION.md and OPERATION_WAVE_PLAN.md. Those three are therefore added to zone.paths and exclusive_paths now; they are generated, never hand-edited. No source edit followed this extension before it was committed.\n\nFence extension 2026-12-11T13:40Z (BEFORE editing): tests/architecture/test_creative_channels.py pins the registered creative command set to exactly {edit, caption, grade}. AUDIO-SURFACE-01 adds a fourth public command (/audio), so that ratchet must be widened to {edit, caption, grade, audio} in the same PR that adds the handler. The file is added to zone.paths and exclusive_paths before the edit; the ratchet stays exact (a fifth command still fails it), it is not deleted or loosened to a subset check.",
       "generation": 1
     }
   ],
