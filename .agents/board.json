@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-10T16:20:36Z",
+  "updated_at": "2026-12-11T12:11:40Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1494,6 +1494,32 @@
         "OPERATION_WAVE_PLAN.md",
         "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
         "docs/audits/benchmarks/"
+      ]
+    },
+    {
+      "id": "creative-audio-surface",
+      "description": "AUDIO-SURFACE-01: wire audio.detect_beats / audio.normalize_loudness / audio.remove_noise through the canonical creative_render handoff to the Telegram /audio surface and the Studio API (L1->L3), with job-scoped engine roots, measured artifacts and Level C confirmation.",
+      "paths": [
+        "src/nexus_ai_agent/bot/creative_surface.py",
+        "src/nexus_ai_agent/bot/app.py",
+        "src/nexus_ai_agent/creative/render_jobs.py",
+        "src/nexus_ai_agent/jobs/creative_verification.py",
+        "src/nexus_ai_agent/jobs/verification.py",
+        "src/nexus_ai_agent/product/studio_submit.py",
+        "src/nexus_ai_agent/nagar/creative/handoff.py",
+        "src/nexus_ai_agent/api/studio.py",
+        "src/nexus_ai_agent/i18n/locales/",
+        "tests/unit/test_creative_audio_surface.py",
+        "tests/unit/test_studio_audio_submission.py",
+        "tests/integration/test_creative_audio_render_e2e.py",
+        "tests/unit/test_creative_surface.py",
+        "tests/unit/test_creative_render_jobs.py",
+        "tests/unit/test_job_lifecycle.py",
+        "tests/unit/test_operation_matrix_reconciliation.py",
+        "scripts/creative_audio_surface_mutations.py",
+        "OPERATION_TRUTH.json",
+        "L0_L4_MATURITY.md",
+        "docs/DECISION_LOG.md"
       ]
     }
   ],
@@ -9720,6 +9746,71 @@
       "gates_owner": false,
       "generation": 1,
       "note": "DEFERRED 2026-12-06: the authoritative queue is SQLite-only (InProcessJobQueue); no PostgreSQL queue adapter or migration target exists. SQLite trigger invariant is implemented and tested. Resume only if a PostgreSQL queue adapter is introduced."
+    },
+    {
+      "task": "audio-surface-01",
+      "title": "AUDIO-SURFACE-01: audio normalize/denoise/beats wired to Telegram + Studio API (L1->L3)",
+      "title_fa": "AUDIO-SURFACE-01: سیم‌کشی نرمال‌سازی/نویززدایی/تشخیص ضرب به تلگرام و Studio API (L1→L3)",
+      "zone": "creative-audio-surface",
+      "priority": "P1",
+      "status": "active",
+      "scope": "One canonical path, two adapters: /audio <op> and POST /api/studio/projects/{id}/renders both build a creative_render payload through nagar.creative.handoff.build_creative_payload and are executed by the existing creative_render_job worker. Adds a dedicated audio branch to creative/render_jobs.py with job-scoped engine roots, a measured beats.json document artifact, audio artifact verification, Level C confirmation for normalize, and translated copy in all 15 locales.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "Exactly audio.detect_beats, audio.normalize_loudness, audio.remove_noise move L1->L3 in OPERATION_TRUTH.json; no other operation id changes level; L4 stays 0.",
+        "Telegram /audio and the Studio API share one handoff (build_creative_payload), one durable queue and one worker (creative_render_job); no second queue/bus/registry/engine/approval store.",
+        "Audio pack handlers/models/manifest unchanged (nexus.audio.studio pack.manifest.json byte-identical).",
+        "Level C preserved: normalize never auto-confirms; Telegram preview refuses without an explicit 'confirm', the API requires confirmed=true plus a matching confirmation_digest, and a mismatch is a 400.",
+        "detect_beats writes a real measured beats.json (tempo_bpm, total_beats, beat_grid, tempo_source, execution_status, input_sha256 labelled INPUT); a signal with no trustworthy tempo is a typed failure, never defaults; the verifier's REASON_NO_CLAIM refusal stays intact.",
+        "Normalize/denoise outputs are independently re-measured (ebur128 for loudness, SNR/correlation for denoise) on real FFmpeg fixtures generated in-test.",
+        "Engine roots are job-scoped inside the job workspace (<ws>/audio_rt, <ws>/audio_src); no env/cwd-derived root, no symlink escape, no traversal, allow-listed binary only.",
+        "Publication/fencing contract tests pass: idempotent same-(job,attempt,digest) accept, foreign attempt never overwritten, changed digest rejected, stale worker after takeover cannot publish, partial output never READY, source bytes immutable.",
+        "Sources (staged input) immutable: digest asserted before and after every audio render.",
+        "All 15 locales valid (test_i18n_parity) with creative.audio.* and creative.failed.no_audio_stream / creative.failed.no_tempo authored in every locale.",
+        "Architecture tests green (import boundaries, lifecycle gate, audio pack boundary, rendering lane boundary, operation truth gate).",
+        "Zero valid mutant survivors in scripts/creative_audio_surface_mutations.py.",
+        "No new regression versus the recorded baseline (pre-existing failures reported by test id + SHA, never weakened).",
+        "Pushed SHA == tested SHA; referee exit 0 and praudit visible; no file outside the declared zone; D-0049 recorded; PR open and unmerged."
+      ],
+      "evidence_required": [
+        "pytest -q tests/unit/test_creative_audio_surface.py tests/unit/test_studio_audio_submission.py tests/integration/test_creative_audio_render_e2e.py",
+        "pytest -q tests/architecture tests/unit/test_agent_board.py tests/unit/test_i18n_parity.py tests/unit/test_creative_notify.py",
+        "python -m nexus_ai_agent.nagar --docs (before/after diff per operation id) and python -m nexus_ai_agent.nagar --check",
+        "python scripts/creative_audio_surface_mutations.py (killed/survived/invalid/timeout table, 0 valid survivors)",
+        "ruff check . && ruff format --check . && make types && python scripts/check_version_lockstep.py",
+        "python scripts/agent_board.py check --files <changed> --branch openhands/audio-surface-01-<hex> (exit 0) and praudit --fail-on-invisible",
+        "make test with the pre-existing baseline failure ids and the tested SHA recorded",
+        "DSP numbers: ebur128 re-measure per profile, SNR_out-SNR_in and clean-reference correlation per strength, |bpm-truth| per click track."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/bot/creative_surface.py",
+        "src/nexus_ai_agent/bot/app.py",
+        "src/nexus_ai_agent/creative/render_jobs.py",
+        "src/nexus_ai_agent/jobs/creative_verification.py",
+        "src/nexus_ai_agent/jobs/verification.py",
+        "src/nexus_ai_agent/product/studio_submit.py",
+        "src/nexus_ai_agent/nagar/creative/handoff.py",
+        "src/nexus_ai_agent/api/studio.py",
+        "src/nexus_ai_agent/i18n/locales/",
+        "tests/unit/test_creative_audio_surface.py",
+        "tests/unit/test_studio_audio_submission.py",
+        "tests/integration/test_creative_audio_render_e2e.py",
+        "tests/unit/test_creative_surface.py",
+        "tests/unit/test_creative_render_jobs.py",
+        "tests/unit/test_job_lifecycle.py",
+        "tests/unit/test_operation_matrix_reconciliation.py",
+        "scripts/creative_audio_surface_mutations.py",
+        "OPERATION_TRUTH.json",
+        "L0_L4_MATURITY.md",
+        "docs/DECISION_LOG.md"
+      ],
+      "owner_hint": "openhands",
+      "agent_branch": "openhands/audio-surface-01-2aa57a87",
+      "claimed_at": "2026-12-11T12:11:40Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "note": "",
+      "generation": 1
     }
   ],
   "deferred_log": [
