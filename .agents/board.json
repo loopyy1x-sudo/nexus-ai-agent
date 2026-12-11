@@ -1519,7 +1519,8 @@
         "scripts/creative_audio_surface_mutations.py",
         "OPERATION_TRUTH.json",
         "L0_L4_MATURITY.md",
-        "docs/DECISION_LOG.md"
+        "docs/DECISION_LOG.md",
+        "src/nexus_ai_agent/application/creative_intent.py"
       ]
     }
   ],
@@ -9802,14 +9803,15 @@
         "scripts/creative_audio_surface_mutations.py",
         "OPERATION_TRUTH.json",
         "L0_L4_MATURITY.md",
-        "docs/DECISION_LOG.md"
+        "docs/DECISION_LOG.md",
+        "src/nexus_ai_agent/application/creative_intent.py"
       ],
       "owner_hint": "openhands",
       "agent_branch": "openhands/audio-surface-01-2aa57a87",
       "claimed_at": "2026-12-11T12:11:40Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "",
+      "note": "Fence extension BEFORE editing: application/creative_intent.py pins the canonical intent vocabulary to Literal['timeline.trim'], so a schema-2 audio job cannot exist without widening that closed vocabulary to the three audio operations. The narrowest change is the Literal (model field + create()); identity() already takes a str. Justified in D-0049.",
       "generation": 1
     }
   ],
