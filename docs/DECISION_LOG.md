@@ -3437,7 +3437,20 @@ adapters**, not as a second pipeline:
    widened to exactly the three audio operations (a schema-2 audio job cannot exist otherwise). The
    surface's `ALLOWED["audio"]` is exactly those three: `audio.remove_vocal` (an honest refusal in the
    pack) and every other audio id stay unreachable from Telegram.
-7. **One artifact route.** The API artifact route derives content type and filename from
+7. **Why not IBPC `ApprovalBinding`.** The mission asked for an explicit inspection before
+   inventing a binding, so here is the finding. `nagar.ibpc.models.ApprovalBinding` *can* bind
+   `(project, digest, expiry, key_id)` — but only as a record **inside an IBPC session**: it
+   requires `session_id`, `turn_id`, `sequence_number >= 1`, `source_revision: int`, and
+   `ast_digest`/`plan_digest`/`preview_digest`, and by its own docstring it "grants no
+   permission". The Studio submission lane has none of those (it has a string `revision_id`/
+   `revision_hash`, no IBPC session, no AST, no preview) and creating them here would mean
+   opening a second approval store/session inside the creative lane — the one thing this
+   mission forbids. So the confirmation is a **canonical digest over the same facts**
+   (`confirmation_digest_for`), checked against the *admitted* `input_sha256` inside an
+   HMAC-authenticated, project-scoped request; the durable idempotency key keeps replays on one
+   job. If IBPC later exposes a session-free binding, this layer can delegate to it without
+   changing the wire contract.
+8. **One artifact route.** The API artifact route derives content type and filename from
    `artifact_kind`/operation instead of the hard-coded `storyboard.mp4`; the Telegram notifier sends
    audio with `send_audio` (falling back to `send_document`) and answers beats with the measured BPM,
    beat count and the attached `beats.json`.
