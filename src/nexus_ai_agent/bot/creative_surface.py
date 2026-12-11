@@ -692,6 +692,17 @@ def build_creative_handlers(
                 logger.warning("creative_root_refused", command=command, detail=exc.detail)
                 await _reply(update, i18n.t("creative.media_download_failed", lang=lang))
                 return
+            # The workspace (and therefore the trusted root) is created BEFORE any
+            # staging directory: ``get_settings()`` is lru_cache'd, so a root that
+            # vanished after the cache was warmed is only re-created here.
+            try:
+                workspace = _ensure_private_directory(
+                    _workspace_for(key, str(temp_root)), temp_root, "workspace"
+                )
+            except _StagingError as exc:
+                logger.warning("creative_workspace_refused", command=command, detail=exc.detail)
+                await _reply(update, i18n.t("creative.media_download_failed", lang=lang))
+                return
             input_path: str | None = None
             input_sha256: str | None = None
             if mapped.operation not in CreativeSurfaceMapper.MEDIALESS_OPS:
@@ -739,10 +750,6 @@ def build_creative_handlers(
                     logger.warning("creative_media_stage_failed", command=command)
                     await _reply(update, i18n.t("creative.media_download_failed", lang=lang))
                     return
-            else:
-                workspace = _ensure_private_directory(
-                    _workspace_for(key, str(temp_root)), temp_root, "workspace"
-                )
 
             payload = _mapper.job_payload(
                 mapped,
