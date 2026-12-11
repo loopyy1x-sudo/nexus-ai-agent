@@ -25,8 +25,8 @@
       }
     ],
     "generation_command": "python -m nexus_ai_agent.nagar",
-    "source_revision": "60aac72a95be875bfabca09a9d0b634a359893fd",
-    "generated_at": "2026-12-07T20:46:25Z",
+    "source_revision": "4a0bb779a75c91f634a0c2b805cbd61dd0f31c6a",
+    "generated_at": "2026-12-11T12:42:50Z",
     "deterministic_fields": [
       "reconciliation",
       "operations[*].pipeline",
@@ -69,7 +69,7 @@
     "missing_count": 20,
     "runtime_only_count": 44,
     "universe_count": 114,
-    "surface_count": 12,
+    "surface_count": 15,
     "suite_executed_count": 85,
     "missing_by_category": {
       "portrait": 10,
@@ -163,12 +163,25 @@
   },
   "surface": {
     "commands": [
+      "audio",
       "caption",
       "edit",
       "grade",
       "slideshow"
     ],
     "pairs": [
+      [
+        "audio",
+        "beats"
+      ],
+      [
+        "audio",
+        "denoise"
+      ],
+      [
+        "audio",
+        "normalize"
+      ],
       [
         "caption",
         "transcribe"
@@ -200,8 +213,11 @@
     ],
     "probes": {
       "surface_allow_list": {
-        "count": 7,
+        "count": 10,
         "operations": [
+          "audio.detect_beats",
+          "audio.normalize_loudness",
+          "audio.remove_noise",
           "caption.transcribe",
           "color.adjust_exposure",
           "delivery.export_otio",
@@ -214,8 +230,11 @@
         "source": "nexus_ai_agent.bot.creative_surface.CreativeSurfaceMapper.ALLOWED"
       },
       "worker_closed_set": {
-        "count": 7,
+        "count": 10,
         "operations": [
+          "audio.detect_beats",
+          "audio.normalize_loudness",
+          "audio.remove_noise",
           "caption.transcribe",
           "color.adjust_exposure",
           "delivery.export_otio",
@@ -238,8 +257,11 @@
         "source": "src/nexus_ai_agent/creative/slideshow/service.py bus.dispatch(_command(OPERATION_*, …))"
       }
     },
-    "derived_operation_count": 12,
+    "derived_operation_count": 15,
     "render_lane_operations": [
+      "audio.detect_beats",
+      "audio.normalize_loudness",
+      "audio.remove_noise",
       "caption.transcribe",
       "color.adjust_exposure",
       "delivery.export_otio",
@@ -317,11 +339,13 @@
           "handler"
         ],
         "files": [
+          "tests/integration/test_creative_audio_render_e2e.py",
           "tests/unit/test_audio_pack.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_capability_lifecycle.py",
           "tests/unit/test_omega_audio_bus.py",
-          "tests/unit/test_opgap_wave5.py"
+          "tests/unit/test_opgap_wave5.py",
+          "tests/unit/test_studio_audio_submission.py"
         ]
       },
       "audio.duck_music": {
@@ -353,6 +377,7 @@
           "handler"
         ],
         "files": [
+          "tests/integration/test_creative_audio_render_e2e.py",
           "tests/unit/test_audio_pack.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_omega_audio_bus.py",
@@ -364,7 +389,8 @@
           "tests/unit/test_omega_wave2_recipe_binding.py",
           "tests/unit/test_omega_wave2_verify_e2e.py",
           "tests/unit/test_omega_wave2_verify_edges.py",
-          "tests/unit/test_opgap_wave5.py"
+          "tests/unit/test_opgap_wave5.py",
+          "tests/unit/test_studio_audio_submission.py"
         ]
       },
       "audio.remove_noise": {
@@ -373,12 +399,14 @@
           "handler"
         ],
         "files": [
+          "tests/integration/test_creative_audio_render_e2e.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_omega_audio_bus.py",
           "tests/unit/test_omega_engine_coverage.py",
           "tests/unit/test_omega_stage_a_hardening.py",
           "tests/unit/test_opgap_audio_motion.py",
-          "tests/unit/test_opgap_wave5.py"
+          "tests/unit/test_opgap_wave5.py",
+          "tests/unit/test_studio_audio_submission.py"
         ]
       },
       "audio.remove_vocal": {
@@ -1180,6 +1208,7 @@
           "tests/unit/test_nagar_handoff_gaps.py",
           "tests/unit/test_nagar_intent_cli.py",
           "tests/unit/test_opgap_wave5.py",
+          "tests/unit/test_studio_audio_submission.py",
           "tests/verification/l4_canary_and_replay/test_f3_unknown_operation_and_precedence.py",
           "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py",
           "tests/verification/l4_canary_and_replay/test_l4_api_coverage_branches.py",
@@ -2452,23 +2481,23 @@
         "permission_level_catalog": "A",
         "engine_catalog": "DSP/ONNX onset",
         "pack_id": "nexus.audio.studio",
-        "status_flag": "REGISTERED"
+        "status_flag": "OPERATIONAL"
       },
       "pipeline": {
         "product": "PRESENT",
         "contract": "PRESENT",
         "registry": "PRESENT",
         "capability": "PRESENT",
-        "surface": "MISSING",
-        "command": "MISSING",
-        "execution": "MISSING",
-        "artifact": "MISSING",
+        "surface": "PRESENT",
+        "command": "PRESENT",
+        "execution": "PROVEN",
+        "artifact": "PRESENT",
         "proof": "PROVEN"
       },
       "maturity": {
-        "level": 1,
-        "token": "L1",
-        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
+        "level": 3,
+        "token": "L3",
+        "definition": "operational: L2 and executable proof — the test suite executes the operation (dispatch/handler/service call sites) or the recorded proof registry carries an execution proof for it"
       },
       "evidence": {
         "suite_execution_kinds": [
@@ -2476,18 +2505,20 @@
           "handler"
         ],
         "suite_reference_files": [
+          "tests/integration/test_creative_audio_render_e2e.py",
           "tests/unit/test_audio_pack.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_capability_lifecycle.py",
           "tests/unit/test_omega_audio_bus.py",
-          "tests/unit/test_opgap_wave5.py"
+          "tests/unit/test_opgap_wave5.py",
+          "tests/unit/test_studio_audio_submission.py"
         ],
         "recorded_execution_proof": false,
         "recorded_artifact_proof": false,
         "recorded_proofs": [],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "state_revision",
-        "surface_entrypoint": "NOT_AVAILABLE",
+        "surface_entrypoint": "/audio beats",
         "production_like_evidence": "NOT_AVAILABLE",
         "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
         "input_model": "nexus_ai_agent.creative.packs.audio.models.DetectBeatsInput",
@@ -2497,7 +2528,7 @@
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:387",
         "registered_in": "build_runtime_registry()",
-        "surface_probe": null
+        "surface_probe": "nexus_ai_agent.creative.render_jobs.SURFACE_TO_CANONICAL"
       },
       "owner": "NOT_AVAILABLE",
       "registrar_pack": "nexus.audio.studio"
@@ -2626,23 +2657,23 @@
         "permission_level_catalog": "B",
         "engine_catalog": "EBU-R128 analysis",
         "pack_id": "nexus.audio.studio",
-        "status_flag": "REGISTERED"
+        "status_flag": "OPERATIONAL"
       },
       "pipeline": {
         "product": "PRESENT",
         "contract": "PRESENT",
         "registry": "PRESENT",
         "capability": "PRESENT",
-        "surface": "MISSING",
-        "command": "MISSING",
-        "execution": "MISSING",
-        "artifact": "MISSING",
+        "surface": "PRESENT",
+        "command": "PRESENT",
+        "execution": "PROVEN",
+        "artifact": "PRESENT",
         "proof": "PROVEN"
       },
       "maturity": {
-        "level": 1,
-        "token": "L1",
-        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
+        "level": 3,
+        "token": "L3",
+        "definition": "operational: L2 and executable proof — the test suite executes the operation (dispatch/handler/service call sites) or the recorded proof registry carries an execution proof for it"
       },
       "evidence": {
         "suite_execution_kinds": [
@@ -2650,6 +2681,7 @@
           "handler"
         ],
         "suite_reference_files": [
+          "tests/integration/test_creative_audio_render_e2e.py",
           "tests/unit/test_audio_pack.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_omega_audio_bus.py",
@@ -2661,14 +2693,15 @@
           "tests/unit/test_omega_wave2_recipe_binding.py",
           "tests/unit/test_omega_wave2_verify_e2e.py",
           "tests/unit/test_omega_wave2_verify_edges.py",
-          "tests/unit/test_opgap_wave5.py"
+          "tests/unit/test_opgap_wave5.py",
+          "tests/unit/test_studio_audio_submission.py"
         ],
         "recorded_execution_proof": false,
         "recorded_artifact_proof": false,
         "recorded_proofs": [],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "state_revision",
-        "surface_entrypoint": "NOT_AVAILABLE",
+        "surface_entrypoint": "/audio normalize",
         "production_like_evidence": "NOT_AVAILABLE",
         "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
         "input_model": "nexus_ai_agent.creative.packs.audio.models.NormalizeLoudnessInput",
@@ -2678,7 +2711,7 @@
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:392",
         "registered_in": "build_runtime_registry()",
-        "surface_probe": null
+        "surface_probe": "nexus_ai_agent.creative.render_jobs.SURFACE_TO_CANONICAL"
       },
       "owner": "NOT_AVAILABLE",
       "registrar_pack": "nexus.audio.studio"
@@ -2742,23 +2775,23 @@
         "permission_level_catalog": "B",
         "engine_catalog": "RNNoise/ONNX",
         "pack_id": "nexus.audio.studio",
-        "status_flag": "REGISTERED"
+        "status_flag": "OPERATIONAL"
       },
       "pipeline": {
         "product": "PRESENT",
         "contract": "PRESENT",
         "registry": "PRESENT",
         "capability": "PRESENT",
-        "surface": "MISSING",
-        "command": "MISSING",
-        "execution": "MISSING",
-        "artifact": "MISSING",
+        "surface": "PRESENT",
+        "command": "PRESENT",
+        "execution": "PROVEN",
+        "artifact": "PARTIAL",
         "proof": "PROVEN"
       },
       "maturity": {
-        "level": 1,
-        "token": "L1",
-        "definition": "code: registered in build_runtime_registry() and domain-ready (typed input model with extra=\"forbid\", a named non-lambda handler, deterministic=True)"
+        "level": 3,
+        "token": "L3",
+        "definition": "operational: L2 and executable proof — the test suite executes the operation (dispatch/handler/service call sites) or the recorded proof registry carries an execution proof for it"
       },
       "evidence": {
         "suite_execution_kinds": [
@@ -2766,19 +2799,21 @@
           "handler"
         ],
         "suite_reference_files": [
+          "tests/integration/test_creative_audio_render_e2e.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_omega_audio_bus.py",
           "tests/unit/test_omega_engine_coverage.py",
           "tests/unit/test_omega_stage_a_hardening.py",
           "tests/unit/test_opgap_audio_motion.py",
-          "tests/unit/test_opgap_wave5.py"
+          "tests/unit/test_opgap_wave5.py",
+          "tests/unit/test_studio_audio_submission.py"
         ],
         "recorded_execution_proof": false,
         "recorded_artifact_proof": false,
         "recorded_proofs": [],
         "gate4_runtime_verdict": "NOT_AVAILABLE",
         "artifact_kind": "materialized_file",
-        "surface_entrypoint": "NOT_AVAILABLE",
+        "surface_entrypoint": "/audio denoise",
         "production_like_evidence": "NOT_AVAILABLE",
         "production_like_reason": "no repository source defines or measures a production-like level; recording L4 would be an unsourced claim",
         "input_model": "nexus_ai_agent.creative.packs.audio.models.RemoveNoiseInput",
@@ -2788,7 +2823,7 @@
       "source": {
         "defined_in": "docs/NAGAR_70_OPERATIONS_TDD.md:389",
         "registered_in": "build_runtime_registry()",
-        "surface_probe": null
+        "surface_probe": "nexus_ai_agent.creative.render_jobs.SURFACE_TO_CANONICAL"
       },
       "owner": "NOT_AVAILABLE",
       "registrar_pack": "nexus.audio.studio"
@@ -8517,6 +8552,7 @@
           "tests/unit/test_nagar_handoff_gaps.py",
           "tests/unit/test_nagar_intent_cli.py",
           "tests/unit/test_opgap_wave5.py",
+          "tests/unit/test_studio_audio_submission.py",
           "tests/verification/l4_canary_and_replay/test_f3_unknown_operation_and_precedence.py",
           "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py",
           "tests/verification/l4_canary_and_replay/test_l4_api_coverage_branches.py",

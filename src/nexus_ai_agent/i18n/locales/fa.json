@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *نکته:* با `/image <توضیح>` عکس بساز!\n\nمثال: `/image یک گربه در فضا digital-art`\n\nاستایل‌ها: realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 پیامت رو بفرست و چت رو شروع کن!",
   "onboarding.explore_hint": "🗺️ **همه دستورات:**\n\n🤖 `/ai` — چت با Gemini\n🎨 `/image` — ساخت عکس\n🔊 `/tts` — متن به صدا\n☁️ `/cloud` — آپلود فایل\n🔗 `/referral` — دعوت دوستان\n🎮 `/quiz` — بازی\n🌐 `/language` — تغییر زبان\n❓ `/help` — لیست کامل دستورات",
-  "creative.invalid_command": "❌ فرمان استودیو ناشناخته است. /edit، /caption یا /grade را امتحان کن.",
+  "creative.invalid_command": "❌ فرمان استودیو ناشناخته است. /edit، /caption، /grade یا /audio را امتحان کن.",
   "creative.invalid_operation": "❌ این عملیات برای /{command} پشتیبانی نمی‌شود. گزینه‌ها: {operations}",
   "creative.not_replied": "❌ این فرمان را در پاسخ به یک پیام ویدیو (یا صوت) بفرست.",
   "creative.limit_exceeded": "❌ رسانه باید حداکثر {max_seconds} ثانیه باشد.",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ موتور رندر روی این استقرار نصب نیست.",
   "creative.failed.internal": "❌ خطای داخلی رخ داد؛ جزئیات برای تیم فنی قابل مشاهده است.",
   "creative.request_conflict": "♻️ این پیام قبلاً با رسانهٔ دیگری در صف قرار گرفته است. رسانهٔ جدید را در پیامی تازه بفرست.",
-  "creative.failed.artifact_binding_failed": "❌ خروجی ساخته‌شده به نسخهٔ دقیق پروژه متصل نشد، بنابراین رندر رد شد. فرمان را دوباره بفرستید."
+  "creative.failed.artifact_binding_failed": "❌ خروجی ساخته‌شده به نسخهٔ دقیق پروژه متصل نشد، بنابراین رندر رد شد. فرمان را دوباره بفرستید.",
+  "creative.failed.no_audio_stream": "❌ این رسانه جریان صوتی قابل‌خواندنی ندارد؛ ویدیو یا فایل صوتی دارای صدا بفرست.",
+  "creative.failed.no_tempo": "❌ هیچ ضرب‌آهنگ قابل‌اعتمادی اندازه‌گیری نشد؛ آهنگی با ضرب واضح بفرست.",
+  "creative.audio.queued": "🎧 /audio {operation} در صف قرار گرفت — کار {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}: {lufs} LUFS، {dbtp} dBTP، {lra} LU. برای اجرا پاسخ بده: /audio normalize {profile} confirm",
+  "creative.audio.confirm_required": "⚠️ نرمال‌سازی نیازمند تأیید صریح است: `confirm` را به فرمان اضافه کن.",
+  "creative.audio.denoise_status": "🧹 نویززدایی با شدت {strength} اعمال شد.",
+  "creative.audio.beats_result": "🥁 ضرب اندازه‌گیری‌شده: {bpm} BPM، {count} ضرب. beats.json پیوست شد.",
+  "creative.audio.no_audio_stream": "❌ در این فایل جریان صوتی قابل‌خواندنی نیست.",
+  "creative.audio.no_tempo": "❌ ضرب واضحی پیدا نشد؛ چیزی نوشته نشد.",
+  "creative.audio.invalid_args": "❌ آرگومان‌های صوتی نامعتبر است. راهنما: /audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} آماده است.",
+  "creative.audio.failed": "❌ /audio {operation} ناموفق بود ({code})."
 }

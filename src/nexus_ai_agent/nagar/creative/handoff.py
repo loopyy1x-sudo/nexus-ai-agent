@@ -35,11 +35,11 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from nexus_ai_agent.application.creative_intent import CanonicalCreativeIntent
+from nexus_ai_agent.application.creative_intent import CanonicalCreativeIntent, CanonicalOperation
 
 #: The single canonical operation this slice can hand off.  It is registered,
 #: AVAILABLE and REVERSIBLE in the edit pack; the worker's closed
@@ -54,6 +54,181 @@ CREATIVE_RENDER_JOB_TYPE = "creative_render"
 MAX_INTENT_CHARS = 500
 #: The one asset id the canonical worker's self-contained project exposes.
 WORKER_SOURCE_ASSET_ID = "src"
+
+#: Surface command shared by the three audio operations (``/audio <op>``).
+AUDIO_COMMAND = "audio"
+AUDIO_BEATS_SURFACE_OPERATION = "beats"
+AUDIO_NORMALIZE_SURFACE_OPERATION = "normalize"
+AUDIO_DENOISE_SURFACE_OPERATION = "denoise"
+AUDIO_BEATS_OPERATION: Literal["audio.detect_beats"] = "audio.detect_beats"
+AUDIO_NORMALIZE_OPERATION: Literal["audio.normalize_loudness"] = "audio.normalize_loudness"
+AUDIO_DENOISE_OPERATION: Literal["audio.remove_noise"] = "audio.remove_noise"
+#: The closed surface->canonical mapping.  It is the only way a surface token
+#: becomes an operation id; an unknown token is refused, never guessed.
+AUDIO_SURFACE_TO_CANONICAL: dict[str, str] = {
+    AUDIO_BEATS_SURFACE_OPERATION: AUDIO_BEATS_OPERATION,
+    AUDIO_NORMALIZE_SURFACE_OPERATION: AUDIO_NORMALIZE_OPERATION,
+    AUDIO_DENOISE_SURFACE_OPERATION: AUDIO_DENOISE_OPERATION,
+}
+AUDIO_OPERATIONS = frozenset(AUDIO_SURFACE_TO_CANONICAL.values())
+#: Loudness profiles with locked targets (authority: ``packs/audio/models.py``).
+AUDIO_LOCKED_PROFILES = frozenset({"nagar_streaming_preset", "ebu_r128_broadcast"})
+AUDIO_CUSTOM_PROFILE = "custom"
+#: The literal a caller must type to bind a Level C normalization.
+AUDIO_CONFIRM_TOKEN = "confirm"
+AUDIO_NO_SPEECH_TOKEN = "nospeech"
+DEFAULT_DENOISE_STRENGTH = 0.6
+DEFAULT_BEATS_MIN_BPM = 40.0
+DEFAULT_BEATS_MAX_BPM = 240.0
+
+
+def audio_operation_inputs(
+    surface_operation: str,
+    args: Any,  # noqa: ANN401 - argv-shaped list of strings
+) -> dict[str, Any]:
+    """Translate surface argv into the pack's typed input for one audio op.
+
+    The *only* argv->input mapping: the surface, this handoff and the worker all
+    call it, so a canonical intent's ``input_data`` and the worker's recomputed
+    input cannot drift.  Every branch is a closed literal; a token that is not
+    recognised raises :class:`HandoffRefusal` instead of being passed through as
+    a raw string.
+    """
+    canonical = AUDIO_SURFACE_TO_CANONICAL.get(str(surface_operation))
+    if canonical is None:
+        raise HandoffRefusal(
+            "unsupported_operation", f"{surface_operation!r} is not an audio surface operation"
+        )
+    tokens = [str(token) for token in (args or [])]
+    if canonical == AUDIO_BEATS_OPERATION:
+        if tokens:
+            raise HandoffRefusal("invalid_arguments", "detect_beats takes no arguments")
+        return {
+            "audio_asset_id": WORKER_SOURCE_ASSET_ID,
+            "min_bpm": DEFAULT_BEATS_MIN_BPM,
+            "max_bpm": DEFAULT_BEATS_MAX_BPM,
+        }
+    if canonical == AUDIO_NORMALIZE_OPERATION:
+        if not tokens:
+            raise HandoffRefusal(
+                "confirmation_required",
+                "normalize_loudness needs a profile and an explicit 'confirm'",
+            )
+        profile = tokens[0]
+        confirmed = len(tokens) > 1 and tokens[-1] == AUDIO_CONFIRM_TOKEN
+        params = tokens[1:-1] if confirmed else tokens[1:]
+        if profile in AUDIO_LOCKED_PROFILES:
+            if params:
+                raise HandoffRefusal("invalid_arguments", f"{profile} takes no numeric targets")
+            return {
+                "audio_asset_id": WORKER_SOURCE_ASSET_ID,
+                "profile": profile,
+                "confirmed": confirmed,
+            }
+        if profile == AUDIO_CUSTOM_PROFILE:
+            if len(params) != 3:
+                raise HandoffRefusal(
+                    "invalid_arguments",
+                    "custom needs target_lufs, true_peak_db and target_lra_lu",
+                )
+            try:
+                lufs, peak, lra = (float(value) for value in params)
+            except ValueError as exc:
+                raise HandoffRefusal("invalid_arguments", "custom targets must be numbers") from exc
+            if not all(math.isfinite(value) for value in (lufs, peak, lra)):
+                raise HandoffRefusal("invalid_arguments", "custom targets must be finite")
+            return {
+                "audio_asset_id": WORKER_SOURCE_ASSET_ID,
+                "profile": AUDIO_CUSTOM_PROFILE,
+                "target_lufs": lufs,
+                "true_peak_db": peak,
+                "target_lra_lu": lra,
+                "confirmed": confirmed,
+            }
+        raise HandoffRefusal("invalid_profile", f"unknown loudness profile {profile!r}")
+    strength = DEFAULT_DENOISE_STRENGTH
+    preserve_speech = True
+    for token in tokens:
+        if token == AUDIO_NO_SPEECH_TOKEN:
+            preserve_speech = False
+            continue
+        try:
+            strength = float(token)
+        except ValueError as exc:
+            raise HandoffRefusal(
+                "invalid_arguments", f"denoise strength must be a number, got {token!r}"
+            ) from exc
+        if not math.isfinite(strength) or not 0.0 <= strength <= 1.0:
+            raise HandoffRefusal("invalid_arguments", "denoise strength must be within 0..1")
+    return {
+        "audio_asset_id": WORKER_SOURCE_ASSET_ID,
+        "strength": strength,
+        "preserve_speech": preserve_speech,
+    }
+
+
+class _AudioProposal(BaseModel):
+    """Base for the three typed audio proposals (discriminated by ``operation``)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    #: Narrowed to one literal by every concrete proposal (the union discriminator).
+    operation: str
+
+    def surface_args(self) -> list[str]:
+        """The argv the surface token stream becomes (worker-parseable)."""
+        raise NotImplementedError
+
+    def canonical_input(self) -> dict[str, Any]:
+        """The pack input; always derived from :meth:`surface_args`."""
+        return audio_operation_inputs(
+            _audio_surface_operation(str(self.operation)),
+            self.surface_args(),
+        )
+
+
+class AudioBeatsProposal(_AudioProposal):
+    """``/audio beats`` — tempo/beat-grid measurement, Level A."""
+
+    operation: Literal["audio.detect_beats"] = AUDIO_BEATS_OPERATION
+
+    def surface_args(self) -> list[str]:
+        return []
+
+
+class AudioNormalizeProposal(_AudioProposal):
+    """``/audio normalize <profile> confirm`` — Level C loudness normalization."""
+
+    operation: Literal["audio.normalize_loudness"] = AUDIO_NORMALIZE_OPERATION
+    profile: str = "nagar_streaming_preset"
+    confirmed: bool = False
+    target_lufs: float | None = None
+    true_peak_db: float | None = None
+    target_lra_lu: float | None = None
+
+    def surface_args(self) -> list[str]:
+        args = [self.profile]
+        if self.profile == AUDIO_CUSTOM_PROFILE:
+            args.extend(
+                str(value) for value in (self.target_lufs, self.true_peak_db, self.target_lra_lu)
+            )
+        if self.confirmed:
+            args.append(AUDIO_CONFIRM_TOKEN)
+        return args
+
+
+class AudioDenoiseProposal(_AudioProposal):
+    """``/audio denoise [strength] [nospeech]`` — Level B noise removal."""
+
+    operation: Literal["audio.remove_noise"] = AUDIO_DENOISE_OPERATION
+    strength: float = DEFAULT_DENOISE_STRENGTH
+    preserve_speech: bool = True
+
+    def surface_args(self) -> list[str]:
+        args = [f"{self.strength:g}"]
+        if not self.preserve_speech:
+            args.append(AUDIO_NO_SPEECH_TOKEN)
+        return args
 
 
 class CanonicalHandoffFacts(BaseModel):
@@ -215,6 +390,100 @@ def _seconds(microseconds: int) -> str:
     return f"{microseconds / 1_000_000:.6f}".rstrip("0").rstrip(".") or "0"
 
 
+def _audio_surface_operation(canonical_operation: str) -> str:
+    """The closed inverse of :data:`AUDIO_SURFACE_TO_CANONICAL`."""
+    for surface_operation, operation in AUDIO_SURFACE_TO_CANONICAL.items():
+        if operation == canonical_operation:
+            return surface_operation
+    raise HandoffRefusal("unsupported_operation", f"{canonical_operation!r} is not an audio op")
+
+
+def _build_audio_payload(
+    proposal: Any,
+    *,
+    workspace_dir: str,
+    input_path: str,
+    media_duration_us: int,
+    user_id: int,
+    chat_id: int,
+    lang: str,
+    idempotency_key: str,
+    input_sha256: str | None,
+    canonical: CanonicalHandoffFacts | None,
+    source_text: str | None,
+    revision_pin: tuple[str, str] | None,
+) -> dict[str, Any]:
+    """Turn a typed audio proposal into the canonical ``creative_render`` payload.
+
+    The payload is the *same shape* the trim lane emits: the worker reads
+    ``command``/``operation``/``args`` and maps them through the closed
+    surface->canonical table, so there is exactly one durable path.  Audio argv
+    is the surface token stream (``[profile, confirm]``, ``[strength]``, ``[]``)
+    and the pack input is derived from it by :func:`audio_operation_inputs`.
+    """
+    canonical_operation = str(getattr(proposal, "operation", ""))
+    surface_operation = _audio_surface_operation(canonical_operation)
+    surface_args = list(proposal.surface_args())
+    inputs = audio_operation_inputs(surface_operation, surface_args)
+    if int(media_duration_us) <= 0:
+        raise HandoffRefusal("invalid_duration", "audio operations need a measured duration")
+    payload: dict[str, Any] = {
+        "command": AUDIO_COMMAND,
+        "operation": surface_operation,
+        "args": surface_args,
+        "workspace_dir": workspace_dir,
+        "input_path": input_path,
+        "media_duration_us": int(media_duration_us),
+        "user_id": int(user_id),
+        "chat_id": int(chat_id),
+        "lang": str(lang),
+        "idempotency_key": idempotency_key,
+        "input_sha256": input_sha256 if input_sha256 is not None else _measure(input_path),
+    }
+    if canonical is None:
+        return payload
+    if source_text is None:
+        raise HandoffRefusal("invalid_identity", "canonical intent requires normalized source text")
+
+    import hashlib
+    import json
+
+    try:
+        proposal_data = proposal.model_dump(mode="json")
+        proposal_json = json.dumps(
+            proposal_data,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise HandoffRefusal("invalid_proposal", "proposal is not canonical JSON") from exc
+    proposal_id = "proposal_" + hashlib.sha256(proposal_json.encode("utf-8")).hexdigest()
+    source_text_sha256 = "sha256:" + hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+    typed_intent = CanonicalCreativeIntent.create(
+        project_id=canonical.project_id,
+        proposal_id=proposal_id,
+        source_text_sha256=source_text_sha256,
+        operation=cast(CanonicalOperation, canonical_operation),
+        input_data=inputs,
+    )
+    payload.update(
+        {
+            "schema_version": 2,
+            "principal_id": canonical.principal_id,
+            "project_id": canonical.project_id,
+            "channel_binding_id": canonical.channel_binding_id,
+            "intent": typed_intent.model_dump(mode="json"),
+        }
+    )
+    if revision_pin is not None:
+        revision_id, revision_hash = revision_pin
+        payload["revision_id"] = revision_id
+        payload["revision_hash"] = revision_hash
+    return payload
+
+
 def build_creative_payload(
     proposal: Any,
     *,
@@ -239,6 +508,21 @@ def build_creative_payload(
     is refused here, and the points are strictly validated (finite, ordered,
     within the authoritative duration) before they can become a queue row.
     """
+    if getattr(proposal, "operation", None) in AUDIO_OPERATIONS:
+        return _build_audio_payload(
+            proposal,
+            workspace_dir=workspace_dir,
+            input_path=input_path,
+            media_duration_us=media_duration_us,
+            user_id=user_id,
+            chat_id=chat_id,
+            lang=lang,
+            idempotency_key=idempotency_key,
+            input_sha256=input_sha256,
+            canonical=canonical,
+            source_text=source_text,
+            revision_pin=revision_pin,
+        )
     if getattr(proposal, "operation", None) != TRIM_OPERATION:
         raise HandoffRefusal("unsupported_operation", f"only {TRIM_OPERATION} is handoff-able")
     inputs = dict(getattr(proposal, "input", {}) or {})
@@ -773,6 +1057,21 @@ def build_storyboard_render_payload(payload: Mapping[str, Any]) -> dict[str, obj
 
 
 __all__ = [
+    "AUDIO_BEATS_OPERATION",
+    "AUDIO_BEATS_SURFACE_OPERATION",
+    "AUDIO_COMMAND",
+    "AUDIO_CONFIRM_TOKEN",
+    "AUDIO_CUSTOM_PROFILE",
+    "AUDIO_DENOISE_OPERATION",
+    "AUDIO_DENOISE_SURFACE_OPERATION",
+    "AUDIO_LOCKED_PROFILES",
+    "AUDIO_NORMALIZE_OPERATION",
+    "AUDIO_NORMALIZE_SURFACE_OPERATION",
+    "AUDIO_OPERATIONS",
+    "AUDIO_SURFACE_TO_CANONICAL",
+    "AudioBeatsProposal",
+    "AudioDenoiseProposal",
+    "AudioNormalizeProposal",
     "CREATIVE_RENDER_JOB_TYPE",
     "MAX_INTENT_CHARS",
     "MAX_SCREENPLAY_CHARS",
@@ -787,6 +1086,7 @@ __all__ = [
     "CanonicalHandoffFacts",
     "CognitionJobOutcome",
     "HandoffRefusal",
+    "audio_operation_inputs",
     "build_creative_payload",
     "derive_intent_idempotency_key",
     "durable_job_identity",

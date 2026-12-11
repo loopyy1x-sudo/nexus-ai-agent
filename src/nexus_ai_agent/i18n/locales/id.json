@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *Tips:* Pakai `/image <deskripsi>` untuk membuat gambar!\n\nCoba: `/image kucing di luar angkasa digital-art`\n\nGaya: realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 Kirim pesan apa pun untuk mulai mengobrol!",
   "onboarding.explore_hint": "🗺️ **Semua Perintah:**\n\n🤖 `/ai` — Chat dengan Gemini\n🎨 `/image` — Buat gambar\n🔊 `/tts` — Teks ke suara\n☁️ `/cloud` — Unggah file\n🔗 `/referral` — Undang teman\n🎮 `/quiz` — Main\n🌐 `/language` — Ganti bahasa\n❓ `/help` — Daftar perintah lengkap",
-  "creative.invalid_command": "❌ Perintah studio tidak dikenal. Gunakan /edit, /caption, atau /grade.",
+  "creative.invalid_command": "❌ Perintah studio tidak dikenal. Gunakan /edit, /caption, /grade, atau /audio.",
   "creative.invalid_operation": "❌ Operasi tidak didukung untuk /{command}. Pilihan: {operations}",
   "creative.not_replied": "❌ Kirim perintah ini sebagai balasan ke pesan video (atau audio).",
   "creative.limit_exceeded": "❌ Media maksimal {max_seconds} detik.",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ Mesin render tidak terpasang pada deployment ini.",
   "creative.failed.internal": "❌ Terjadi kesalahan internal; detailnya dapat dilihat tim.",
   "creative.request_conflict": "♻️ Pesan ini sudah masuk antrean dengan media berbeda. Kirim media baru sebagai pesan baru.",
-  "creative.failed.artifact_binding_failed": "❌ Artefak yang diterbitkan tidak dapat diikat ke revisi proyek yang tepat, sehingga render ditolak. Kirim ulang perintah."
+  "creative.failed.artifact_binding_failed": "❌ Artefak yang diterbitkan tidak dapat diikat ke revisi proyek yang tepat, sehingga render ditolak. Kirim ulang perintah.",
+  "creative.failed.no_audio_stream": "❌ Media ini tidak memiliki aliran audio yang terbaca; kirim video atau berkas audio bersuara.",
+  "creative.failed.no_tempo": "❌ Tidak ada tempo tepercaya yang bisa diukur; kirim trek dengan ketukan jelas.",
+  "creative.audio.queued": "🎧 /audio {operation} masuk antrean — tugas {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}: {lufs} LUFS, {dbtp} dBTP, {lra} LU. Untuk menjalankan, balas /audio normalize {profile} confirm",
+  "creative.audio.confirm_required": "⚠️ Normalisasi memerlukan konfirmasi eksplisit: tambahkan `confirm` pada perintah.",
+  "creative.audio.denoise_status": "🧹 Peredaman bising diterapkan pada kekuatan {strength}.",
+  "creative.audio.beats_result": "🥁 Tempo terukur: {bpm} BPM, {count} ketukan. beats.json terlampir.",
+  "creative.audio.no_audio_stream": "❌ Tidak ada aliran audio yang terbaca di berkas ini.",
+  "creative.audio.no_tempo": "❌ Tidak ditemukan tempo yang jelas; tidak ada yang ditulis.",
+  "creative.audio.invalid_args": "❌ Argumen audio tidak valid. Penggunaan: /audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} siap.",
+  "creative.audio.failed": "❌ /audio {operation} gagal ({code})."
 }

@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *Consejo:* ¡Usa `/image <descripción>` para generar imágenes!\n\nPrueba: `/image un gato en el espacio digital-art`\n\nEstilos: realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 ¡Envía un mensaje para empezar a chatear!",
   "onboarding.explore_hint": "🗺️ **Todos los comandos:**\n\n🤖 `/ai` — Chatear con Gemini\n🎨 `/image` — Generar imágenes\n🔊 `/tts` — Texto a voz\n☁️ `/cloud` — Subir archivos\n🔗 `/referral` — Invitar amigos\n🎮 `/quiz` — Jugar\n🌐 `/language` — Cambiar idioma\n❓ `/help` — Lista completa",
-  "creative.invalid_command": "❌ Comando de estudio desconocido. Usa /edit, /caption o /grade.",
+  "creative.invalid_command": "❌ Comando de estudio desconocido. Usa /edit, /caption, /grade o /audio.",
   "creative.invalid_operation": "❌ Operación no compatible con /{command}. Opciones: {operations}",
   "creative.not_replied": "❌ Responde a un mensaje con video (o audio) usando este comando.",
   "creative.limit_exceeded": "❌ El contenido debe durar como máximo {max_seconds} segundos.",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ El motor de renderizado no está instalado en este despliegue.",
   "creative.failed.internal": "❌ Ocurrió un error interno; los detalles son visibles para el equipo.",
   "creative.request_conflict": "♻️ Este mensaje ya se encoló con otros medios. Envía los nuevos medios en un mensaje nuevo.",
-  "creative.failed.artifact_binding_failed": "❌ No se pudo vincular el artefacto publicado a la revisión exacta del proyecto, por lo que se rechazó el render. Vuelva a enviar el comando."
+  "creative.failed.artifact_binding_failed": "❌ No se pudo vincular el artefacto publicado a la revisión exacta del proyecto, por lo que se rechazó el render. Vuelva a enviar el comando.",
+  "creative.failed.no_audio_stream": "❌ Este medio no tiene una pista de audio legible; envía un vídeo o un archivo de audio con sonido.",
+  "creative.failed.no_tempo": "❌ No se pudo medir un tempo fiable; envía una pista con un pulso claro.",
+  "creative.audio.queued": "🎧 /audio {operation} en cola — trabajo {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}: {lufs} LUFS, {dbtp} dBTP, {lra} LU. Para ejecutarlo responde /audio normalize {profile} confirm",
+  "creative.audio.confirm_required": "⚠️ La normalización necesita una confirmación explícita: añade `confirm` al comando.",
+  "creative.audio.denoise_status": "🧹 Reducción de ruido aplicada con intensidad {strength}.",
+  "creative.audio.beats_result": "🥁 Tempo medido: {bpm} BPM, {count} pulsos. beats.json adjunto.",
+  "creative.audio.no_audio_stream": "❌ No hay pista de audio legible en este archivo.",
+  "creative.audio.no_tempo": "❌ No se encontró un pulso claro; no se escribió nada.",
+  "creative.audio.invalid_args": "❌ Argumentos de audio no válidos. Uso: /audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} está listo.",
+  "creative.audio.failed": "❌ /audio {operation} falló ({code})."
 }

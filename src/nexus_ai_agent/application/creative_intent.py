@@ -17,6 +17,16 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 CREATIVE_INTENT_SCHEMA_ID: Literal["nexus.creative_intent.v1"] = "nexus.creative_intent.v1"
+#: The closed canonical vocabulary this record may name.  ``timeline.trim`` is
+#: the free-text slice's operation; the audio operations were added by
+#: AUDIO-SURFACE-01 so the Studio API can carry the same schema-2 identity the
+#: trim lane uses (no second intent model, no untyped operation string).
+CanonicalOperation = Literal[
+    "timeline.trim",
+    "audio.detect_beats",
+    "audio.normalize_loudness",
+    "audio.remove_noise",
+]
 MAX_INTENT_INPUT_BYTES = 512 * 1024
 _PROJECT_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]*")
 
@@ -52,7 +62,7 @@ class CanonicalCreativeIntent(BaseModel):
     project_id: str = Field(min_length=1, max_length=128)
     proposal_id: str = Field(pattern=r"^proposal_[0-9a-f]{64}$")
     source_text_sha256: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
-    operation: Literal["timeline.trim"] = "timeline.trim"
+    operation: CanonicalOperation = "timeline.trim"
     input: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("project_id")
@@ -114,7 +124,7 @@ class CanonicalCreativeIntent(BaseModel):
         project_id: str,
         proposal_id: str,
         source_text_sha256: str,
-        operation: Literal["timeline.trim"],
+        operation: CanonicalOperation,
         input_data: dict[str, Any],
     ) -> CanonicalCreativeIntent:
         intent_id = cls.identity(
@@ -136,6 +146,7 @@ class CanonicalCreativeIntent(BaseModel):
 
 __all__ = [
     "CREATIVE_INTENT_SCHEMA_ID",
+    "CanonicalOperation",
     "MAX_INTENT_INPUT_BYTES",
     "CanonicalCreativeIntent",
 ]

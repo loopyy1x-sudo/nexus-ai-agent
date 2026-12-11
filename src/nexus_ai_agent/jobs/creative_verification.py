@@ -49,6 +49,11 @@ from nexus_ai_agent.jobs.verification import (
 EXPECTED_ARTIFACT_NAMES: dict[str, str] = {
     "delivery.export_otio": "timeline.otio",
     "caption.transcribe": "captions.srt",
+    # AUDIO-SURFACE-01: the audio branch writes exactly these names.  The
+    # container is the engine's canonical stream profile (FLAC by default).
+    "audio.detect_beats": "beats.json",
+    "audio.normalize_loudness": "normalized.flac",
+    "audio.remove_noise": "denoised.flac",
 }
 DEFAULT_ARTIFACT_NAME = "output.mp4"
 
@@ -136,7 +141,7 @@ def creative_render_verifier(
         name = EXPECTED_ARTIFACT_NAMES.get(claim.operation, DEFAULT_ARTIFACT_NAME)
         expected_path = expected_root / name
 
-    probe = default_media_probe if claim.kind == "video" else None
+    probe = default_media_probe if claim.kind in {"video", "audio"} else None
     outcome = verify_artifact(
         claim,
         expected_path=expected_path,

@@ -7,7 +7,7 @@ nine-stage pipeline for every operation of the universe (catalogue ∪ runtime).
 Statuses: `MISSING` / `PARTIAL` (design-only or wired-unproven) / `PRESENT`
 (static fact) / `PROVEN` (backed by executable evidence).
 
-Universe: **114** operations — catalogue 70, runtime 94, overlap 50, missing 20, runtime-only 44, surface-reachable 12.
+Universe: **114** operations — catalogue 70, runtime 94, overlap 50, missing 20, runtime-only 44, surface-reachable 15.
 
 | operation | id | flag | product | contract | registry | capability | | surface | command | execution | artifact | proof | L | UX modes | pack | | locality | registrar |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -17,12 +17,12 @@ Universe: **114** operations — catalogue 70, runtime 94, overlap 50, missing 2
 | audio.align_music | T49 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.audio.studio |
 | audio.beat_sync_cut | T42 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.audio.studio |
 | audio.deess | T48 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.audio.studio |
-| audio.detect_beats | T41 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_PREFERRED | nexus.audio.studio |
+| audio.detect_beats | T41 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | all three | LOCAL PACK | LOCAL_PREFERRED | nexus.audio.studio |
 | audio.duck_music | T45 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.audio.studio |
 | audio.eq_voice | T47 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.audio.studio |
-| audio.normalize_loudness | T46 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.audio.studio |
+| audio.normalize_loudness | T46 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PRESENT | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.audio.studio |
 | audio.omega_verify_media | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
-| audio.remove_noise | T43 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_PREFERRED | nexus.audio.studio |
+| audio.remove_noise | T43 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PARTIAL | PROVEN | L3 | all three | LOCAL PACK | LOCAL_PREFERRED | nexus.audio.studio |
 | audio.remove_vocal | T44 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_PREFERRED | nexus.audio.studio |
 | audio.time_stretch | T50 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.audio.studio |
 | caption.align_words | T52 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_PREFERRED | nexus.language.caption |

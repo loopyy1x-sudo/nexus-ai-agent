@@ -5,7 +5,7 @@ marker file, exactly like ``download_to_drive`` would.
 
 Covers the task-166 (P0-B) regression battery:
 
-* the handler map contains EXACTLY edit/caption/grade (never a ``mapper`` key);
+* the handler map contains EXACTLY edit/caption/grade/audio (never a ``mapper`` key);
 * idempotency is anchored to the Telegram message id: same message twice →
   one idempotency key; two messages → two keys;
 * every user-visible reply is resolved through the i18n catalog — no raw
@@ -358,10 +358,15 @@ async def test_download_failure_is_a_typed_translated_failure() -> None:
 
 
 def test_build_returns_only_command_handlers() -> None:
-    """The handler map must never leak a bogus 'mapper' command (task-166)."""
+    """The handler map must never leak a bogus 'mapper' command (task-166).
+
+    ``audio`` is the fourth public command (AUDIO-SURFACE-01): the map is the
+    surface's public command vocabulary, so it must be exactly this set — no
+    helper object and no operation smuggled in as a command.
+    """
     q = _FakeQueue()
     handlers = build_creative_handlers(q)  # type: ignore[arg-type]
-    assert sorted(handlers) == ["caption", "edit", "grade"]
+    assert sorted(handlers) == ["audio", "caption", "edit", "grade"]
 
 
 # -- P0 redelivery: content identity in the typed payload --------------------
