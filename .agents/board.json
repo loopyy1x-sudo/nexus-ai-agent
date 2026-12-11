@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-11T12:11:40Z",
+  "updated_at": "2026-12-11T12:43:27Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1520,7 +1520,10 @@
         "OPERATION_TRUTH.json",
         "L0_L4_MATURITY.md",
         "docs/DECISION_LOG.md",
-        "src/nexus_ai_agent/application/creative_intent.py"
+        "src/nexus_ai_agent/application/creative_intent.py",
+        "OPERATION_CONTRACT_MATRIX.md",
+        "RECONCILIATION.md",
+        "OPERATION_WAVE_PLAN.md"
       ]
     }
   ],
@@ -9804,14 +9807,17 @@
         "OPERATION_TRUTH.json",
         "L0_L4_MATURITY.md",
         "docs/DECISION_LOG.md",
-        "src/nexus_ai_agent/application/creative_intent.py"
+        "src/nexus_ai_agent/application/creative_intent.py",
+        "OPERATION_CONTRACT_MATRIX.md",
+        "RECONCILIATION.md",
+        "OPERATION_WAVE_PLAN.md"
       ],
       "owner_hint": "openhands",
       "agent_branch": "openhands/audio-surface-01-2aa57a87",
-      "claimed_at": "2026-12-11T12:11:40Z",
+      "claimed_at": "2026-12-11T12:43:27Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "Fence extension BEFORE editing: application/creative_intent.py pins the canonical intent vocabulary to Literal['timeline.trim'], so a schema-2 audio job cannot exist without widening that closed vocabulary to the three audio operations. The narrowest change is the Literal (model field + create()); identity() already takes a str. Justified in D-0049.",
+      "note": "Fence extension BEFORE editing: application/creative_intent.py pins the canonical intent vocabulary to Literal['timeline.trim'], so a schema-2 audio job cannot exist without widening that closed vocabulary to the three audio operations. The narrowest change is the Literal (model field + create()); identity() already takes a str. Justified in D-0049.\n\nFence extension 2026-12-11T12:45Z (before commit/push, after the mandated truth gate): `python -m nexus_ai_agent.nagar --docs` (mission section 7) is the only writer of the five generated artifacts, and it also rewrites OPERATION_CONTRACT_MATRIX.md, RECONCILIATION.md and OPERATION_WAVE_PLAN.md. Those three are therefore added to zone.paths and exclusive_paths now; they are generated, never hand-edited. No source edit followed this extension before it was committed.",
       "generation": 1
     }
   ],
