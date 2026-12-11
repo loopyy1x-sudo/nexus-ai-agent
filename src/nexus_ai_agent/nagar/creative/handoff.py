@@ -398,6 +398,66 @@ def _audio_surface_operation(canonical_operation: str) -> str:
     raise HandoffRefusal("unsupported_operation", f"{canonical_operation!r} is not an audio op")
 
 
+def _apply_canonical_envelope(
+    payload: dict[str, Any],
+    *,
+    proposal: Any,
+    canonical: CanonicalHandoffFacts | None,
+    source_text: str | None,
+    operation: str,
+    input_data: dict[str, Any],
+    revision_pin: tuple[str, str] | None,
+) -> dict[str, Any]:
+    """Attach the schema-2 envelope (intent + optional revision pin) to *payload*.
+
+    One implementation for every operation: the proposal digest, the source-text
+    digest and the pin must be produced identically, or the durable payload stops
+    being a single path.
+    """
+    if canonical is None:
+        return payload
+    if source_text is None:
+        raise HandoffRefusal("invalid_identity", "canonical intent requires normalized source text")
+
+    import hashlib
+    import json
+
+    try:
+        proposal_data = proposal.model_dump(mode="json")
+        proposal_json = json.dumps(
+            proposal_data,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise HandoffRefusal("invalid_proposal", "proposal is not canonical JSON") from exc
+    proposal_id = "proposal_" + hashlib.sha256(proposal_json.encode("utf-8")).hexdigest()
+    source_text_sha256 = "sha256:" + hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+    typed_intent = CanonicalCreativeIntent.create(
+        project_id=canonical.project_id,
+        proposal_id=proposal_id,
+        source_text_sha256=source_text_sha256,
+        operation=cast(CanonicalOperation, operation),
+        input_data=input_data,
+    )
+    payload.update(
+        {
+            "schema_version": 2,
+            "principal_id": canonical.principal_id,
+            "project_id": canonical.project_id,
+            "channel_binding_id": canonical.channel_binding_id,
+            "intent": typed_intent.model_dump(mode="json"),
+        }
+    )
+    if revision_pin is not None:
+        revision_id, revision_hash = revision_pin
+        payload["revision_id"] = revision_id
+        payload["revision_hash"] = revision_hash
+    return payload
+
+
 def _build_audio_payload(
     proposal: Any,
     *,
@@ -440,48 +500,15 @@ def _build_audio_payload(
         "idempotency_key": idempotency_key,
         "input_sha256": input_sha256 if input_sha256 is not None else _measure(input_path),
     }
-    if canonical is None:
-        return payload
-    if source_text is None:
-        raise HandoffRefusal("invalid_identity", "canonical intent requires normalized source text")
-
-    import hashlib
-    import json
-
-    try:
-        proposal_data = proposal.model_dump(mode="json")
-        proposal_json = json.dumps(
-            proposal_data,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-    except (AttributeError, TypeError, ValueError) as exc:
-        raise HandoffRefusal("invalid_proposal", "proposal is not canonical JSON") from exc
-    proposal_id = "proposal_" + hashlib.sha256(proposal_json.encode("utf-8")).hexdigest()
-    source_text_sha256 = "sha256:" + hashlib.sha256(source_text.encode("utf-8")).hexdigest()
-    typed_intent = CanonicalCreativeIntent.create(
-        project_id=canonical.project_id,
-        proposal_id=proposal_id,
-        source_text_sha256=source_text_sha256,
-        operation=cast(CanonicalOperation, canonical_operation),
+    return _apply_canonical_envelope(
+        payload,
+        proposal=proposal,
+        canonical=canonical,
+        source_text=source_text,
+        operation=canonical_operation,
         input_data=inputs,
+        revision_pin=revision_pin,
     )
-    payload.update(
-        {
-            "schema_version": 2,
-            "principal_id": canonical.principal_id,
-            "project_id": canonical.project_id,
-            "channel_binding_id": canonical.channel_binding_id,
-            "intent": typed_intent.model_dump(mode="json"),
-        }
-    )
-    if revision_pin is not None:
-        revision_id, revision_hash = revision_pin
-        payload["revision_id"] = revision_id
-        payload["revision_hash"] = revision_hash
-    return payload
 
 
 def build_creative_payload(
@@ -560,56 +587,23 @@ def build_creative_payload(
         # producer must supply one measured over the bytes it actually staged.
         "input_sha256": input_sha256 if input_sha256 is not None else _measure(input_path),
     }
-    if canonical is None:
-        return payload
-    if source_text is None:
-        raise HandoffRefusal("invalid_identity", "canonical intent requires normalized source text")
     if inputs.get("clip_asset_id", WORKER_SOURCE_ASSET_ID) != WORKER_SOURCE_ASSET_ID:
         raise HandoffRefusal(
             "invalid_proposal", "canonical worker accepts only the staged src asset"
         )
-
-    import hashlib
-    import json
-
-    try:
-        proposal_data = proposal.model_dump(mode="json")
-        proposal_json = json.dumps(
-            proposal_data,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-    except (AttributeError, TypeError, ValueError) as exc:
-        raise HandoffRefusal("invalid_proposal", "proposal is not canonical JSON") from exc
-    proposal_id = "proposal_" + hashlib.sha256(proposal_json.encode("utf-8")).hexdigest()
-    source_text_sha256 = "sha256:" + hashlib.sha256(source_text.encode("utf-8")).hexdigest()
-    typed_intent = CanonicalCreativeIntent.create(
-        project_id=canonical.project_id,
-        proposal_id=proposal_id,
-        source_text_sha256=source_text_sha256,
+    return _apply_canonical_envelope(
+        payload,
+        proposal=proposal,
+        canonical=canonical,
+        source_text=source_text,
         operation=TRIM_OPERATION,
         input_data={
             "clip_asset_id": WORKER_SOURCE_ASSET_ID,
             "in_point_us": in_us,
             "out_point_us": out_us,
         },
+        revision_pin=revision_pin,
     )
-    payload.update(
-        {
-            "schema_version": 2,
-            "principal_id": canonical.principal_id,
-            "project_id": canonical.project_id,
-            "channel_binding_id": canonical.channel_binding_id,
-            "intent": typed_intent.model_dump(mode="json"),
-        }
-    )
-    if revision_pin is not None:
-        revision_id, revision_hash = revision_pin
-        payload["revision_id"] = revision_id
-        payload["revision_hash"] = revision_hash
-    return payload
 
 
 def _schema_for(gateway: Any, operation: str, attr: str) -> dict[str, Any]:
