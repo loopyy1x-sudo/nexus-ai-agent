@@ -31,23 +31,43 @@
       "reason": "no-fix-released"
     },
     "PYSEC-2026-311": {
-      "note": "Pre-auth code injection; fixed version not yet released (1.5.9 is the latest on PyPI and still affected). chromadb is an OPTIONAL RAG backend, imported lazily in features/rag.py; the project does not expose a chroma HTTP server. Re-check when chromadb > 1.5.9 ships.",
+      "note": "Pre-auth code injection in ChromaDB HTTP API handling. chromadb is a CORE install dependency (pyproject.toml:38), imported lazily only in src/nexus_ai_agent/features/rag.py. NAGAR constructs chromadb.PersistentClient and does not expose a ChromaDB HTTP server; the advisory server route is not part of the current app wiring. Re-check when chromadb > 1.5.9 ships.",
       "package": "chromadb",
       "reason": "no-fix-released"
     },
     "PYSEC-2026-3813": {
-      "note": "Cross-tenant collection read/write; same unreleased fix as PYSEC-2026-311. Only reachable with a multi-tenant chroma server, which NEXUS does not run.",
+      "note": "Cross-tenant collection read/write in ChromaDB HTTP server authorization. chromadb is a CORE install dependency (pyproject.toml:38), imported lazily only in src/nexus_ai_agent/features/rag.py. NAGAR constructs chromadb.PersistentClient and does not expose a multi-tenant ChromaDB HTTP server; the advisory server path is not part of current app wiring. Re-check when chromadb > 1.5.9 ships.",
       "package": "chromadb",
       "reason": "no-fix-released"
     },
     "PYSEC-2026-3814": {
-      "note": "Code injection; same unreleased fix. See PYSEC-2026-311.",
+      "note": "Code injection in ChromaDB HTTP API handling. chromadb is a CORE install dependency (pyproject.toml:38), imported lazily only in src/nexus_ai_agent/features/rag.py. NAGAR constructs chromadb.PersistentClient and does not expose a ChromaDB HTTP server; the advisory server route is not part of the current app wiring. Re-check when chromadb > 1.5.9 ships.",
       "package": "chromadb",
       "reason": "no-fix-released"
     },
     "PYSEC-2026-3815": {
-      "note": "SimpleRBACAuthorizationProvider tenant/db/collection scope check; same unreleased fix.",
+      "note": "SimpleRBACAuthorizationProvider tenant/database/collection scope check in ChromaDB server. chromadb is a CORE install dependency (pyproject.toml:38), imported lazily only in src/nexus_ai_agent/features/rag.py. NAGAR constructs chromadb.PersistentClient and does not expose the affected multi-tenant ChromaDB server provider; the advisory path is not part of the current app wiring. Re-check when chromadb > 1.5.9 ships.",
       "package": "chromadb",
+      "reason": "no-fix-released"
+    },
+    "PYSEC-2026-4403": {
+      "note": "Hash-collision key substitution in orjson.loads(). Transitive only via chromadb and langgraph-checkpoint-postgres (both active project dependencies); litellm declares orjson only under its unselected proxy extra. Not imported by src (grep found none). Reachability: orjson is not imported by NAGAR src (grep found no import statements). Installed langsmith serialization uses orjson.loads/dumps and is reachable when the operator enables NEXUS_TRACING_ENABLED and supplies a tracing API key; NAGAR wires LangGraph execution and LangSmith tracing. Thus the vulnerable serializer/deserializer call paths are reachable under explicit opt-in tracing. ChromaDB orjson callsites are in HTTP client/server modules; NAGAR currently wires PersistentClient only. No claim that orjson is unreachable. Published 2026-12-10. This no-fix-released record must become STALE when a fixed orjson release is reported. Owner approval pending in PR.",
+      "package": "orjson",
+      "reason": "no-fix-released"
+    },
+    "PYSEC-2026-4404": {
+      "note": "Heap buffer overflow in orjson.dumps() for strings followed by numbers in compact lists/tuples. Transitive only via chromadb and langgraph-checkpoint-postgres (both active project dependencies); litellm declares orjson only under its unselected proxy extra. Not imported by src (grep found none). Reachability: orjson is not imported by NAGAR src (grep found no import statements). Installed langsmith serialization uses orjson.loads/dumps and is reachable when the operator enables NEXUS_TRACING_ENABLED and supplies a tracing API key; NAGAR wires LangGraph execution and LangSmith tracing. Thus the vulnerable serializer/deserializer call paths are reachable under explicit opt-in tracing. ChromaDB orjson callsites are in HTTP client/server modules; NAGAR currently wires PersistentClient only. No claim that orjson is unreachable. Published 2026-12-10. This no-fix-released record must become STALE when a fixed orjson release is reported. Owner approval pending in PR.",
+      "package": "orjson",
+      "reason": "no-fix-released"
+    },
+    "PYSEC-2026-4405": {
+      "note": "Use-after-free in orjson.loads() for a released memoryview. Transitive only via chromadb and langgraph-checkpoint-postgres (both active project dependencies); litellm declares orjson only under its unselected proxy extra. Not imported by src (grep found none). Reachability: orjson is not imported by NAGAR src (grep found no import statements). Installed langsmith serialization uses orjson.loads/dumps and is reachable when the operator enables NEXUS_TRACING_ENABLED and supplies a tracing API key; NAGAR wires LangGraph execution and LangSmith tracing. Thus the vulnerable serializer/deserializer call paths are reachable under explicit opt-in tracing. ChromaDB orjson callsites are in HTTP client/server modules; NAGAR currently wires PersistentClient only. No claim that orjson is unreachable. The vulnerable function call is reachable; whether NAGAR supplies the exploit-specific released-memoryview input is not established. Published 2026-12-10. This no-fix-released record must become STALE when a fixed orjson release is reported. Owner approval pending in PR.",
+      "package": "orjson",
+      "reason": "no-fix-released"
+    },
+    "PYSEC-2026-4406": {
+      "note": "Heap buffer overflow in orjson.dumps() when closing nested arrays. Transitive only via chromadb and langgraph-checkpoint-postgres (both active project dependencies); litellm declares orjson only under its unselected proxy extra. Not imported by src (grep found none). Reachability: orjson is not imported by NAGAR src (grep found no import statements). Installed langsmith serialization uses orjson.loads/dumps and is reachable when the operator enables NEXUS_TRACING_ENABLED and supplies a tracing API key; NAGAR wires LangGraph execution and LangSmith tracing. Thus the vulnerable serializer/deserializer call paths are reachable under explicit opt-in tracing. ChromaDB orjson callsites are in HTTP client/server modules; NAGAR currently wires PersistentClient only. No claim that orjson is unreachable. Published 2026-12-08 in the advisory database (not 2026-12-10); this date is preserved accurately. This no-fix-released record must become STALE when a fixed orjson release is reported. Owner approval pending in PR.",
+      "package": "orjson",
       "reason": "no-fix-released"
     }
   },
