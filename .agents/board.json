@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-11T13:23:21Z",
+  "updated_at": "2026-12-12T00:26:11Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9759,7 +9759,7 @@
       "title_fa": "AUDIO-SURFACE-01: سیم‌کشی نرمال‌سازی/نویززدایی/تشخیص ضرب به تلگرام و Studio API (L1→L3)",
       "zone": "creative-audio-surface",
       "priority": "P1",
-      "status": "active",
+      "status": "active_in_review",
       "scope": "One canonical path, two adapters: /audio <op> and POST /api/studio/projects/{id}/renders both build a creative_render payload through nagar.creative.handoff.build_creative_payload and are executed by the existing creative_render_job worker. Adds a dedicated audio branch to creative/render_jobs.py with job-scoped engine roots, a measured beats.json document artifact, audio artifact verification, Level C confirmation for normalize, and translated copy in all 15 locales. Zone addition (2026-12-11): docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md, because tests/unit/test_script_disposition_registry.py enforces a 1:1 registry row for every scripts/*.py and scripts/creative_audio_surface_mutations.py (mission §9) is new. The row is a one-line disposition entry; no other row changes.",
       "prerequisites": [],
       "acceptance_criteria": [
@@ -9821,8 +9821,9 @@
       "claimed_at": "2026-12-11T13:23:21Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "Fence extension BEFORE editing: application/creative_intent.py pins the canonical intent vocabulary to Literal['timeline.trim'], so a schema-2 audio job cannot exist without widening that closed vocabulary to the three audio operations. The narrowest change is the Literal (model field + create()); identity() already takes a str. Justified in D-0049.\n\nFence extension 2026-12-11T12:45Z (before commit/push, after the mandated truth gate): `python -m nexus_ai_agent.nagar --docs` (mission section 7) is the only writer of the five generated artifacts, and it also rewrites OPERATION_CONTRACT_MATRIX.md, RECONCILIATION.md and OPERATION_WAVE_PLAN.md. Those three are therefore added to zone.paths and exclusive_paths now; they are generated, never hand-edited. No source edit followed this extension before it was committed.\n\nFence extension 2026-12-11T13:40Z (BEFORE editing): tests/architecture/test_creative_channels.py pins the registered creative command set to exactly {edit, caption, grade}. AUDIO-SURFACE-01 adds a fourth public command (/audio), so that ratchet must be widened to {edit, caption, grade, audio} in the same PR that adds the handler. The file is added to zone.paths and exclusive_paths before the edit; the ratchet stays exact (a fifth command still fails it), it is not deleted or loosened to a subset check.",
-      "generation": 1
+      "note": "Fence extension BEFORE editing: application/creative_intent.py pins the canonical intent vocabulary to Literal['timeline.trim'], so a schema-2 audio job cannot exist without widening that closed vocabulary to the three audio operations. The narrowest change is the Literal (model field + create()); identity() already takes a str. Justified in D-0049.\n\nFence extension 2026-12-11T12:45Z (before commit/push, after the mandated truth gate): `python -m nexus_ai_agent.nagar --docs` (mission section 7) is the only writer of the five generated artifacts, and it also rewrites OPERATION_CONTRACT_MATRIX.md, RECONCILIATION.md and OPERATION_WAVE_PLAN.md. Those three are therefore added to zone.paths and exclusive_paths now; they are generated, never hand-edited. No source edit followed this extension before it was committed.\n\nFence extension 2026-12-11T13:40Z (BEFORE editing): tests/architecture/test_creative_channels.py pins the registered creative command set to exactly {edit, caption, grade}. AUDIO-SURFACE-01 adds a fourth public command (/audio), so that ratchet must be widened to {edit, caption, grade, audio} in the same PR that adds the handler. The file is added to zone.paths and exclusive_paths before the edit; the ratchet stays exact (a fifth command still fails it), it is not deleted or loosened to a subset check. | 2026-12-11 PR #11 open (unmerged), code tested at ba1a8ee9; head differs from the tested SHA only by this board commit. Evidence: tests/unit 13783 passed / 2 failed + 46 errors (all baseline-identical on main @ e438abb4), tests/architecture 535 passed / 1 structural wave9 failure (reproduced on clean main with a one-line unrelated src/ edit), 277 remaining test files with only baseline-identical failures, mutation campaign 12/12 executable mutants killed + 2 NOT_APPLICABLE (publication layer, outside this zone), truth gate L1->L3 for exactly audio.detect_beats / audio.normalize_loudness / audio.remove_noise with L4=0, nagar --check GREEN, ruff + ruff format + mypy clean, version lock-step ok, referee check exit 0 (5 sources), praudit PR#11 visible. Merge is the owner's decision.",
+      "generation": 1,
+      "delivered_pr": 11
     }
   ],
   "deferred_log": [
