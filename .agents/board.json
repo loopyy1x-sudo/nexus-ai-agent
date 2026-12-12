@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-10T16:20:36Z",
+  "updated_at": "2026-12-12T23:33:04Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1494,6 +1494,15 @@
         "OPERATION_WAVE_PLAN.md",
         "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
         "docs/audits/benchmarks/"
+      ]
+    },
+    {
+      "id": "l4-parity-determinism",
+      "description": "L4 certification determinism: injectable clock/latency evidence and per-id refusal diagnostics",
+      "paths": [
+        "src/nexus_ai_agent/verification/l4_canary_and_replay/",
+        "tests/verification/l4_canary_and_replay/",
+        ".github/workflows/ci.yml"
       ]
     }
   ],
@@ -9720,6 +9729,71 @@
       "gates_owner": false,
       "generation": 1,
       "note": "DEFERRED 2026-12-06: the authoritative queue is SQLite-only (InProcessJobQueue); no PostgreSQL queue adapter or migration target exists. SQLite trigger invariant is implemented and tested. Resume only if a PostgreSQL queue adapter is introduced."
+    },
+    {
+      "task": "task-4xx-l4-parity-determinism",
+      "title": "Make the 3.10 L4 certification parity verdict deterministic and keep per-id refusal diagnostics",
+      "title_fa": "قطعی‌سازی حکم برابری L4 روی 3.10 و نگه‌داشتن تشخیص‌های رد به تفکیک گواهی",
+      "zone": "l4-parity-determinism",
+      "priority": "P0",
+      "status": "active",
+      "scope": "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py::test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants asserts b_good.certified is True while the measured trial latency is wall-clock; NEXUS_L4_CERT_DIAGNOSTICS writes one shared ci-artifacts/l4-certification-diagnostics.json overwritten by every refusal.",
+      "scope_fa": "حکم گواهی L4 به تأخیر اندازه‌گیری‌شدهٔ ساعت دیواری وابسته است و تشخیص‌ها با هر رد بازنویسی می‌شوند؛ باید ورودی‌ها تزریق‌شدنی و شواهد به تفکیک certification_id باشند.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "50/50 identical verdicts for the parity test on CPython 3.10 and 3.12 under load",
+        "the refusal diagnostics are stored per certification_id and name the refusing gate",
+        "the determinism fix is proven load-bearing: reverting it reproduces the refusal, keeping it passes",
+        "CI python-parity is green on 3.10, 3.11 and 3.12 for the PR head"
+      ],
+      "evidence_required": [
+        "exact loop command, iteration count, per-version verdict tally and the SHA it ran against",
+        "the diagnostics file path produced per certification_id for a deliberately refused certification",
+        "the revert experiment: command, observed refusal, and the passing run with the fix"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/verification/l4_canary_and_replay/",
+        "tests/verification/l4_canary_and_replay/"
+      ],
+      "owner_hint": "",
+      "agent_branch": "arena/parity-determinism-l4-20261212",
+      "claimed_at": "2026-12-12T23:23:15Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": ""
+    },
+    {
+      "task": "task-4xy-agents-md-refresh-20261212",
+      "title": "Rebase PR #7 and refresh only the stale AGENTS.md facts (header, board summary, wave list, dead PR refs)",
+      "title_fa": "ریبیس PR #7 و به‌روزرسانی فقط واقعیت‌های کهنهٔ AGENTS.md",
+      "zone": "docs-architecture",
+      "priority": "P1",
+      "status": "active",
+      "scope": "PR #7 (openhands/agents-md-2026-W50) is CONFLICTING and two merges behind main 754f7216; AGENTS.md still carries the 2026-10-06/b733fb0 header, the pasted board table, the wave-4 list and PR numbers that belong to the old bot523h repository.",
+      "scope_fa": "شاخهٔ PR #7 دو مرج عقب است و AGENTS.md هنوز سرصفحهٔ کهنه، جدول تخته، فهرست موج ۴ و شماره‌های PR مخزن قدیم را دارد.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "the rebased PR #7 diff is AGENTS.md only and applies cleanly on current main",
+        "the board summary matches scripts/agent_board.py show (215 claims: 92 done, 65 queued, 24 expired, 14 completed_merged, 6 completed_released, 4 deferred)",
+        "no reference to an old-repository PR or issue number (#126, #183, #184, #236) remains",
+        "the five rules and the evidence rules are unchanged, and tests/unit/test_docs_integrity.py passes"
+      ],
+      "evidence_required": [
+        "the rebase commands, the resolved-conflict list and the resulting git diff --stat",
+        "the agent_board.py show tally compared with the numbers written in AGENTS.md",
+        "pytest -q tests/unit/test_docs_integrity.py output and the SHA it ran against"
+      ],
+      "exclusive_paths": [
+        "AGENTS.md"
+      ],
+      "owner_hint": "",
+      "agent_branch": "openhands/agents-md-2026-W50",
+      "claimed_at": "2026-12-12T23:33:04Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "docs/README.md is leased by PR #11 (audio-surface-01); the AGENTS.md refresh needs no index change because it adds no document."
     }
   ],
   "deferred_log": [

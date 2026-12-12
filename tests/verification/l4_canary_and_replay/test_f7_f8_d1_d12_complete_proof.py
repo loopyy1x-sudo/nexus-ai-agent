@@ -63,6 +63,16 @@ def _jittered_latencies(n: int = 32, base: float = 10.0) -> list[float]:
     return [base + (i % 7) * 0.05 + (i % 3) * 0.01 for i in range(n)]
 
 
+# The certification verdict must be a function of the declared evidence, not of the
+# runner's wall clock: a single descheduled trial widens the GUM interval across the
+# 250 ms SLO budget and refuses a healthy bundle (main run 48975371853, parity 3.10).
+_FROZEN_CLOCK = "2026-12-12T00:00:00Z"
+
+
+def _injected_trial_latency_ns(trial_index: int) -> int:
+    return 5_000_000 + trial_index * 100_000
+
+
 def test_f7_actor_binding_secret_separation_length_entropy_and_token_rejection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -400,7 +410,14 @@ def test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants() -> None:
 
         db_path = Path(tmp) / "d7_d9_d11.sqlite3"
         kr_path = Path(tmp) / "d7_d9_d11.keyring.json"
-        store = L4CertificationLedgerStore(db_path, keyring_path=kr_path)
+        store = L4CertificationLedgerStore(
+            db_path,
+            keyring_path=kr_path,
+            clock=lambda: _FROZEN_CLOCK,
+            replay_oracle=DeterministicReplayOracle(
+                trial_latency_provider=_injected_trial_latency_ns
+            ),
+        )
         store.register_actor("cert-main", ActorRole.CERTIFIER)
         store.register_actor("appr-main", ActorRole.APPROVER)
         payload = {

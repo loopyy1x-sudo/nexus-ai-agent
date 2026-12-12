@@ -17,6 +17,30 @@ Unifies:
 Epistemic Honesty (Constitutional Invariant 2):
 Every sealed bundle explicitly stamps ``execution_tier = "DETERMINISTIC_CANARY_REPLAY"``
 and ``live_multi_region_cluster_verified = False``.
+
+Determinism contract (gate inputs that are NOT the request payload):
+``certify_operation`` must be a pure function of its arguments plus the evidence it
+measures.  Every non-argument input is listed here, with its seam, because an
+unpinned one makes the verdict environment-dependent (the 3.10 parity flake):
+
+1. ``recorded_at`` / attempt + keyring timestamps — ``self._clock`` (constructor
+   ``clock=``).  Feeds ``certification_id``, the ledger row and the proof record;
+   no G-gate reads it, so a frozen clock changes identity, never the verdict.
+2. Measured trial latency — ``DeterministicReplayOracle`` ``perf_counter_ns``
+   deltas (constructor ``trial_latency_provider=``).  Feeds the GUM trial state
+   (G10), ``duration_ms`` in G10's SLO budget, G8 finiteness and the independent
+   verifier verdict (G6).  This is the flake: one descheduled trial widens the
+   GUM interval across the SLO threshold and refuses a healthy bundle.
+3. Canary window staleness — ``datetime.now(timezone.utc)`` inside
+   ``WaldSPRTCanaryGate.evaluate`` when ``reference_now_utc`` is omitted while a
+   window end is supplied; feeds ``telemetry_stale`` (G6).  Callers that pass
+   window ends must pass ``reference_now_utc``.
+4. Keyring row ordering — ``_now_epoch_fraction()`` (``time.time_ns``); only
+   consulted to break a tie between keys created in the same instant.
+5. Module-global state — ``CERTIFIED_OPERATIONS`` / ``OPERATION_CONTRACTS``
+   (snapshot at construction, extended in-memory after a certified operation),
+   the ``NEXUS_L4_*`` environment flags, and ``tracemalloc``'s process-global
+   tracing state (memory deltas; no gate reads them).
 """
 
 from __future__ import annotations
@@ -668,6 +692,43 @@ def _l4_certification_diagnostics_enabled() -> bool:
     }
 
 
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+    """Write ``payload`` through a unique temp file, so concurrent writers cannot tear it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    temporary.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+
+
+def _refusal_index(aggregate_path: Path) -> list[dict[str, Any]]:
+    """Return the append-only refusal index already stored in the aggregate artifact."""
+    try:
+        raw = json.loads(aggregate_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(raw, Mapping):
+        return []
+    refusals = raw.get("refusals")
+    if not isinstance(refusals, list):
+        return []
+    return [dict(item) for item in refusals if isinstance(item, Mapping)]
+
+
+def _diagnostics_paths(target: Path, certification_id: str) -> tuple[Path, Path]:
+    """Return ``(per_id_file, aggregate_file)`` for one refused certification.
+
+    One shared file was the defect: every refusal overwrote the previous bundle's
+    gate vector, so the failing evidence was gone by the time CI uploaded it. The
+    per-id file is the primary record; the aggregate keeps the newest refusal at
+    top level (the shape CI uploads) plus an append-only ``refusals`` index.
+    """
+    safe_id = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in certification_id)
+    return target.parent / target.stem / f"{safe_id}.json", target
+
+
 def _write_l4_certification_diagnostics(
     *,
     certification_id: str,
@@ -697,6 +758,8 @@ def _write_l4_certification_diagnostics(
         return
     raw_path = os.environ.get(ENV_L4_CERT_DIAGNOSTICS_PATH, "").strip()
     target = Path(raw_path) if raw_path else DEFAULT_L4_CERT_DIAGNOSTICS_PATH
+    per_id_path, aggregate_path = _diagnostics_paths(target, certification_id)
+    refusing_gates = [gate_id for gate_id, passed in gate_map.items() if not passed]
     measured_trial_latencies_ms = [
         float(trial.latency_ns) / 1_000_000.0 for trial in replay_report.trials
     ]
@@ -709,6 +772,8 @@ def _write_l4_certification_diagnostics(
         "certified": certified,
         "prelim_certified": prelim_certified,
         "gate_map": dict(gate_map),
+        "refusing_gates": refusing_gates,
+        "per_id_path": str(per_id_path),
         "gate_details": [
             {
                 "gate_id": gate.gate_id.value,
@@ -754,13 +819,22 @@ def _write_l4_certification_diagnostics(
         "attempt_fencing_token": attempt_fencing_token,
     }
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(target.name + ".tmp")
-        temporary.write_text(
-            json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-            encoding="utf-8",
+        _atomic_write_json(per_id_path, payload)
+        refusals = _refusal_index(aggregate_path)
+        refusals.append(
+            {
+                "certification_id": certification_id,
+                "operation_id": operation_id,
+                "idempotency_key": idempotency_key,
+                "recorded_at": recorded_at,
+                "refusing_gates": refusing_gates,
+                "proof_failures": list(proof_ver.failures),
+                "artifact": str(per_id_path),
+            }
         )
-        os.replace(temporary, target)
+        aggregate = dict(payload)
+        aggregate["refusals"] = refusals
+        _atomic_write_json(aggregate_path, aggregate)
     except Exception:  # noqa: BLE001 - diagnostics must never mask the real verdict
         _LOGGER.exception("failed to write L4 certification diagnostics artifact")
 
