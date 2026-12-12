@@ -25,8 +25,8 @@
       }
     ],
     "generation_command": "python -m nexus_ai_agent.nagar",
-    "source_revision": "4a0bb779a75c91f634a0c2b805cbd61dd0f31c6a",
-    "generated_at": "2026-12-11T12:42:50Z",
+    "source_revision": "21e7293017be239fc62d7a9c865ced65b3965694",
+    "generated_at": "2026-12-12T13:37:00Z",
     "deterministic_fields": [
       "reconciliation",
       "operations[*].pipeline",
@@ -340,6 +340,7 @@
         ],
         "files": [
           "tests/integration/test_creative_audio_render_e2e.py",
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_audio_pack.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_capability_lifecycle.py",
@@ -378,6 +379,7 @@
         ],
         "files": [
           "tests/integration/test_creative_audio_render_e2e.py",
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_audio_pack.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_omega_audio_bus.py",
@@ -400,6 +402,7 @@
         ],
         "files": [
           "tests/integration/test_creative_audio_render_e2e.py",
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_omega_audio_bus.py",
           "tests/unit/test_omega_engine_coverage.py",
@@ -500,6 +503,7 @@
           "dispatch"
         ],
         "files": [
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_caption_pack.py",
           "tests/unit/test_job_lifecycle.py"
         ]
@@ -567,6 +571,7 @@
           "dispatch"
         ],
         "files": [
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_delivery_pack.py",
           "tests/unit/test_job_lifecycle.py",
           "tests/unit/test_temporal_adversarial.py"
@@ -1187,6 +1192,7 @@
           "tests/integration/test_job_lifecycle_queue.py",
           "tests/integration/test_nagar_durable_handoff_e2e.py",
           "tests/integration/test_provenance_queue_recording.py",
+          "tests/integration/test_studio_artifact_download.py",
           "tests/integration/test_studio_unified_convergence_e2e.py",
           "tests/integration/test_wave2_provenance_end_to_end.py",
           "tests/unit/nagar/test_l4_golden_certification.py",
@@ -2506,6 +2512,7 @@
         ],
         "suite_reference_files": [
           "tests/integration/test_creative_audio_render_e2e.py",
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_audio_pack.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_capability_lifecycle.py",
@@ -2682,6 +2689,7 @@
         ],
         "suite_reference_files": [
           "tests/integration/test_creative_audio_render_e2e.py",
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_audio_pack.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_omega_audio_bus.py",
@@ -2800,6 +2808,7 @@
         ],
         "suite_reference_files": [
           "tests/integration/test_creative_audio_render_e2e.py",
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_audio_pack_evidence_paths.py",
           "tests/unit/test_omega_audio_bus.py",
           "tests/unit/test_omega_engine_coverage.py",
@@ -3406,6 +3415,7 @@
           "dispatch"
         ],
         "suite_reference_files": [
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_caption_pack.py",
           "tests/unit/test_job_lifecycle.py"
         ],
@@ -4232,6 +4242,7 @@
           "dispatch"
         ],
         "suite_reference_files": [
+          "tests/integration/test_studio_artifact_download.py",
           "tests/unit/test_delivery_pack.py",
           "tests/unit/test_job_lifecycle.py",
           "tests/unit/test_temporal_adversarial.py"
@@ -8531,6 +8542,7 @@
           "tests/integration/test_job_lifecycle_queue.py",
           "tests/integration/test_nagar_durable_handoff_e2e.py",
           "tests/integration/test_provenance_queue_recording.py",
+          "tests/integration/test_studio_artifact_download.py",
           "tests/integration/test_studio_unified_convergence_e2e.py",
           "tests/integration/test_wave2_provenance_end_to_end.py",
           "tests/unit/nagar/test_l4_golden_certification.py",
