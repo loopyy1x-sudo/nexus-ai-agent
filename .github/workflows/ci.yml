@@ -512,6 +512,16 @@ jobs:
       - run: python scripts/creative_redelivery_mutations.py
       - name: the working tree must be unchanged after creative redelivery mutation testing
         run: git diff --exit-code
+      # Same evidence rule for the AUDIO-SURFACE-01 surface (mission §9): the
+      # three engine-backed ops are re-attacked one invariant at a time — op
+      # allow-list, canonical mapping, staged-input digest, authorization fence,
+      # duration/size caps, Level C confirmation, fabricated beats, job-scoped
+      # engine roots, foreign overwrite, output-vs-input hashing and media_kind.
+      # A probe that never runs is not a kill, so this campaign is executed here
+      # rather than left registered-but-uninvoked.
+      - run: PYTHONDONTWRITEBYTECODE=1 python scripts/creative_audio_surface_mutations.py
+      - name: the working tree must be unchanged after audio surface mutation testing
+        run: git diff --exit-code
       # Same evidence rule for the CI CPU-torch install contract
       # (task-omni-ci-cpu-torch-01): the package-source isolation, the
       # interpreter-covering pin and the fail-closed postcondition are re-attacked

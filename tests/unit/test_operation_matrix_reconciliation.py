@@ -105,7 +105,7 @@ def test_three_layers_are_strictly_decoupled() -> None:
         op["operation_id"] for op in matrix_data["operations"] if op["product_defined"]
     )
 
-    # Executable surface: /edit, /caption, /grade + /slideshow
+    # Executable surface: /edit, /caption, /grade, /audio + /slideshow
     surface_ops = set(SURFACE_TO_CANONICAL.values()) | {"slideshow.compose", "slideshow.render"}
 
     # 1. Catalog != Registry
@@ -115,7 +115,7 @@ def test_three_layers_are_strictly_decoupled() -> None:
 
     # 2. Registry != Executable Surface
     assert runtime_ops != surface_ops
-    assert len(surface_ops) == 9
+    assert len(surface_ops) == 12
     assert surface_ops.issubset(runtime_ops)
 
 

@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *İpucu:* Görsel üretmek için `/image <açıklama>` kullan!\n\nDene: `/image uzayda bir kedi digital-art`\n\nStiller: realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 Sohbete başlamak için bir mesaj gönder!",
   "onboarding.explore_hint": "🗺️ **Tüm Komutlar:**\n\n🤖 `/ai` — Gemini ile sohbet\n🎨 `/image` — Görsel üret\n🔊 `/tts` — Metinden konuşmaya\n☁️ `/cloud` — Dosya yükle\n🔗 `/referral` — Arkadaş davet et\n🎮 `/quiz` — Oyna\n🌐 `/language` — Dil değiştir\n❓ `/help` — Tam komut listesi",
-  "creative.invalid_command": "❌ Bilinmeyen stüdyo komutu. /edit, /caption veya /grade kullanın.",
+  "creative.invalid_command": "❌ Bilinmeyen stüdyo komutu. /edit, /caption, /grade veya /audio kullanın.",
   "creative.invalid_operation": "❌ /{command} için desteklenmeyen işlem. Seçenekler: {operations}",
   "creative.not_replied": "❌ Bu komutu bir video (veya ses) mesajına yanıt olarak gönderin.",
   "creative.limit_exceeded": "❌ Medya en fazla {max_seconds} saniye olmalıdır.",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ Render motoru bu dağıtımda kurulu değil.",
   "creative.failed.internal": "❌ Dahili bir hata oluştu; ayrıntılar ekip tarafından görülebilir.",
   "creative.request_conflict": "♻️ Bu mesaj farklı bir medyayla zaten kuyruğa alındı. Yeni medyayı yeni bir mesaj olarak gönder.",
-  "creative.failed.artifact_binding_failed": "❌ Yayımlanan çıktı, projenin tam revizyonuna bağlanamadığı için render reddedildi. Komutu tekrar gönderin."
+  "creative.failed.artifact_binding_failed": "❌ Yayımlanan çıktı, projenin tam revizyonuna bağlanamadığı için render reddedildi. Komutu tekrar gönderin.",
+  "creative.failed.no_audio_stream": "❌ Bu medyada okunabilir bir ses akışı yok; sesli bir video veya ses dosyası gönderin.",
+  "creative.failed.no_tempo": "❌ Güvenilir bir tempo ölçülemedi; net vuruşlu bir parça gönderin.",
+  "creative.audio.queued": "🎧 /audio {operation} kuyruğa alındı — iş {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}: {lufs} LUFS, {dbtp} dBTP, {lra} LU. Çalıştırmak için /audio normalize {profile} confirm yanıtlayın",
+  "creative.audio.confirm_required": "⚠️ Normalleştirme açık onay gerektirir: komuta `confirm` ekleyin.",
+  "creative.audio.denoise_status": "🧹 Gürültü azaltma {strength} gücünde uygulandı.",
+  "creative.audio.beats_result": "🥁 Ölçülen tempo: {bpm} BPM, {count} vuruş. beats.json eklendi.",
+  "creative.audio.no_audio_stream": "❌ Bu dosyada okunabilir ses akışı yok.",
+  "creative.audio.no_tempo": "❌ Net bir tempo bulunamadı; hiçbir şey yazılmadı.",
+  "creative.audio.invalid_args": "❌ Geçersiz ses bağımsız değişkenleri. Kullanım: /audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} hazır.",
+  "creative.audio.failed": "❌ /audio {operation} başarısız ({code})."
 }

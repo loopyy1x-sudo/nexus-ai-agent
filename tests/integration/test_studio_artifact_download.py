@@ -497,3 +497,118 @@ def test_a_failure_before_authorization_has_no_descriptor_to_release(
 
     assert response.status_code == 500
     assert closed == [], "no descriptor was ever opened, so none is closed"
+
+
+#: ``(result metadata, authorized relative path) -> (content type, download name)``.
+#: Every entry is a contract the worker can actually produce: the legacy
+#: storyboard result predates ``artifact_kind``, the canonical ones carry it.
+_MEDIA_CASES: tuple[tuple[dict[str, object], str, tuple[str, str]], ...] = (
+    (
+        {
+            "output_rel_path": "projects/p/renders/j/storyboard.mp4",
+            "artifact_verification": {"status": "verified", "job_type": "storyboard_render"},
+        },
+        "projects/p/renders/j/storyboard.mp4",
+        ("video/mp4", "storyboard.mp4"),
+    ),
+    (
+        {"artifact_kind": "video", "operation": "timeline.trim"},
+        "projects/p/renders/j/storyboard.mp4",
+        ("video/mp4", "storyboard.mp4"),
+    ),
+    (
+        {"artifact_kind": "audio", "operation": "audio.normalize_loudness"},
+        "projects/p/renders/j/normalized.flac",
+        ("audio/flac", "normalized.flac"),
+    ),
+    (
+        {"artifact_kind": "audio", "operation": "audio.remove_noise"},
+        "projects/p/renders/j/denoised.wav",
+        ("audio/wav", "denoised.wav"),
+    ),
+    (
+        {"artifact_kind": "document", "operation": "audio.detect_beats"},
+        "projects/p/renders/j/beats.json",
+        ("application/json", "beats.json"),
+    ),
+    (
+        {"artifact_kind": "document", "operation": "delivery.export_otio"},
+        "projects/p/renders/j/timeline.otio",
+        ("application/vnd.otio+json", "timeline.otio"),
+    ),
+    (
+        {"artifact_kind": "document", "operation": "caption.transcribe"},
+        "projects/p/renders/j/captions.srt",
+        ("application/x-subrip", "captions.srt"),
+    ),
+)
+
+
+@pytest.mark.parametrize(("result", "rel", "expected"), _MEDIA_CASES)
+def test_artifact_media_is_derived_from_the_measured_result(
+    result: dict[str, object], rel: str, expected: tuple[str, str]
+) -> None:
+    assert studio_api._artifact_media(result, rel) == expected
+
+
+@pytest.mark.parametrize(
+    ("result", "rel"),
+    [
+        # A kind/operation pair the worker never emits: fail closed.
+        ({"artifact_kind": "audio", "operation": "timeline.trim"}, "x/normalized.flac"),
+        # A kind whose operation is missing.
+        ({"artifact_kind": "audio"}, "x/normalized.flac"),
+        # Metadata says document, the authorized bytes are an MP4.
+        ({"artifact_kind": "document", "operation": "audio.detect_beats"}, "x/storyboard.mp4"),
+        # A legacy-shaped result whose verification did not pass.
+        (
+            {
+                "output_rel_path": "x/storyboard.mp4",
+                "artifact_verification": {"status": "failed", "job_type": "storyboard_render"},
+            },
+            "x/storyboard.mp4",
+        ),
+        # A legacy-shaped result with no queue-owned verification block at all.
+        ({"output_rel_path": "x/storyboard.mp4"}, "x/storyboard.mp4"),
+        # An unknown suffix for a known document operation.
+        ({"artifact_kind": "document", "operation": "audio.detect_beats"}, "x/beats.bin"),
+    ],
+)
+def test_unrecognised_or_contradictory_metadata_fails_closed(
+    result: dict[str, object], rel: str
+) -> None:
+    assert studio_api._artifact_media(result, rel) == (
+        "application/octet-stream",
+        "artifact.bin",
+    )
+
+
+def test_a_canonical_video_result_is_served_from_its_own_metadata(
+    rendered: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _result_dict(rendered)
+    result["artifact_kind"] = "video"
+    result["operation"] = "timeline.trim"
+    client = _client(monkeypatch, {JOB_ID: _row(result)})
+
+    response = client.get(_url())
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    assert 'filename="storyboard.mp4"' in response.headers["content-disposition"]
+
+
+def test_a_contradictory_result_is_streamed_but_never_labelled_playable(
+    rendered: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bytes are still the verified ones; only the media type fails closed."""
+    result = _result_dict(rendered)
+    result["artifact_kind"] = "audio"
+    result["operation"] = "timeline.trim"
+    client = _client(monkeypatch, {JOB_ID: _row(result)})
+
+    response = client.get(_url())
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/octet-stream"
+    assert 'filename="artifact.bin"' in response.headers["content-disposition"]

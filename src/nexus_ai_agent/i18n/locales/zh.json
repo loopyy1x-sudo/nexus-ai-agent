@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *小提示：* 用 `/image <描述>` 生成图像！\n\n试试：`/image 太空中的猫 digital-art`\n\n风格：realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 发送任意消息开始聊天！",
   "onboarding.explore_hint": "🗺️ **全部命令：**\n\n🤖 `/ai` — 与 Gemini 聊天\n🎨 `/image` — 生成图像\n🔊 `/tts` — 文字转语音\n☁️ `/cloud` — 上传文件\n🔗 `/referral` — 邀请好友\n🎮 `/quiz` — 玩游戏\n🌐 `/language` — 切换语言\n❓ `/help` — 完整命令列表",
-  "creative.invalid_command": "❌ 未知的工作室命令。请使用 /edit、/caption 或 /grade。",
+  "creative.invalid_command": "❌ 未知的工作室命令。请使用 /edit、/caption、/grade 或 /audio。",
   "creative.invalid_operation": "❌ /{command} 不支持此操作。可用项：{operations}",
   "creative.not_replied": "❌ 请回复一条视频（或音频）消息并发送此命令。",
   "creative.limit_exceeded": "❌ 媒体时长最多 {max_seconds} 秒。",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ 此部署未安装渲染引擎。",
   "creative.failed.internal": "❌ 发生内部错误；团队可查看详情。",
   "creative.request_conflict": "♻️ 该消息已使用其他媒体入队。请在新消息中发送新的媒体。",
-  "creative.failed.artifact_binding_failed": "❌ 无法将发布的产物绑定到项目的准确修订版，因此已拒绝渲染。请重新发送命令。"
+  "creative.failed.artifact_binding_failed": "❌ 无法将发布的产物绑定到项目的准确修订版，因此已拒绝渲染。请重新发送命令。",
+  "creative.failed.no_audio_stream": "❌ 此媒体没有可读取的音频流；请发送带声音的视频或音频文件。",
+  "creative.failed.no_tempo": "❌ 无法测量可信的节拍速度；请发送节拍清晰的曲目。",
+  "creative.audio.queued": "🎧 /audio {operation} 已加入队列 — 任务 {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}：{lufs} LUFS，{dbtp} dBTP，{lra} LU。要执行，请回复 /audio normalize {profile} confirm",
+  "creative.audio.confirm_required": "⚠️ 响度标准化需要明确确认：请在命令后加上 `confirm`。",
+  "creative.audio.denoise_status": "🧹 已按强度 {strength} 应用降噪。",
+  "creative.audio.beats_result": "🥁 测得速度：{bpm} BPM，{count} 拍。已附上 beats.json。",
+  "creative.audio.no_audio_stream": "❌ 此文件没有可读取的音频流。",
+  "creative.audio.no_tempo": "❌ 未找到清晰的节拍；未写入任何内容。",
+  "creative.audio.invalid_args": "❌ 音频参数无效。用法：/audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} 已就绪。",
+  "creative.audio.failed": "❌ /audio {operation} 失败（{code}）。"
 }

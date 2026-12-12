@@ -4,7 +4,7 @@ Four links in the canonical chain (task-166 / P0-B regression):
 
 1. ``bot/app.py::build_application`` registers the creative command handlers
    (P0-B5: they used to never be registered — dead commands);
-2. the registered command set is exactly ``{edit, caption, grade}``;
+2. the registered command set is exactly ``{edit, caption, grade, audio}``;
 3. ``worker.py::default_job_handlers`` maps ``creative_render`` (P0-B1);
 4. the completion notifier has a ``creative_render`` branch so results reach
    the origin chat (measured artifact or translated typed failure).
@@ -57,14 +57,14 @@ def test_build_application_registers_creative_surface() -> None:
     )
 
 
-def test_creative_commands_are_exactly_the_three_surface_commands() -> None:
+def test_creative_commands_are_exactly_the_four_surface_commands() -> None:
     from nexus_ai_agent.bot.creative_surface import build_creative_handlers
 
     class _Q:  # noqa: D401 - structural stub, never called
         pass
 
     handlers = build_creative_handlers(_Q())  # type: ignore[arg-type]
-    assert set(handlers) == {"edit", "caption", "grade"}
+    assert set(handlers) == {"edit", "caption", "grade", "audio"}
 
 
 def test_worker_routes_creative_render() -> None:

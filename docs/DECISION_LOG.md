@@ -3391,3 +3391,76 @@ re-reported against the guard they actually target (the AST leak guard) after th
   merge rules for generated/head-bound files. Main's only changes vs the old base were docs and
   benchmark artifacts (no `src/` changes); `.github/workflows/ci.yml` is a strict superset (main did
   not touch it), so no CI step is lost.
+
+## D-0049 — Audio operations travel the canonical creative lane: one handoff, one worker, two adapters
+
+**Date:** 2026-12-11. **Status:** accepted; AUDIO-SURFACE-01 (`audio-surface-01`, zone `creative-audio-surface`).
+
+**Decision.** The three engine-backed audio operations (`audio.detect_beats`,
+`audio.normalize_loudness`, `audio.remove_noise`) are wired as **one canonical path with two
+adapters**, not as a second pipeline:
+
+1. **One handoff.** `nagar.creative.handoff` gains a typed per-operation proposal
+   (`AudioBeatsProposal`, `AudioNormalizeProposal`, `AudioDenoiseProposal`) behind a discriminated
+   union, plus a closed `AUDIO_SURFACE_TO_CANONICAL` map and its inverse. The Telegram `/audio <op>`
+   surface and the Studio API submission both build the *same* `creative_render` payload through
+   `build_creative_payload`; the worker is the existing `creative_render_job`. No new queue, engine,
+   registry, job type or approval store exists.
+2. **One dedicated branch.** `creative/render_jobs.py` compares `canonical_id` against the three
+   literal ids (the truth probe reads AST literal comparisons) and inside that branch builds a
+   **job-scoped** engine: `workspace_root=<workspace>/audio_rt`,
+   `media_root=<workspace>/audio_src`, with the verified staged input hard-linked (copied when
+   cross-device) as `src.<suffix>` and the digest re-verified after linking. The env/cwd fallbacks in
+   `build_native_audio_engine` are never reachable from the worker: without job-scoped roots the
+   engine is `None` and the pack refuses as `UNAVAILABLE`.
+3. **Honest media kind.** `_dispatch` gained explicit `audio_engine` and `media_kind` parameters with
+   unchanged defaults, so a video dispatch is byte-identical to before and an audio dispatch declares
+   `media_kind="audio"` instead of the hard-coded `"video"`.
+4. **Measured artifacts, never fabricated.** Normalize/denoise publish the engine's *verified*
+   `evidence.output_path` bytes as `normalized.flac` / `denoised.flac` (`artifact_kind="audio"`,
+   digest of those bytes). `detect_beats` writes a schema-versioned `beats.json`
+   (`nagar.beats.v1`, `artifact_kind="document"`) whose tempo comes from the engine measurement and
+   whose source digest is labelled `INPUT`. Silence, noise-only audio, an unreadable container or a
+   missing tempo are typed failures (`no_tempo` / `no_audio_stream`) — never a document with
+   defaults. All three names are registered in `EXPECTED_ARTIFACT_NAMES`; the verifier's
+   no-claim refusal is untouched, and `ArtifactClaim`/`verify_artifact` accept the `audio` kind
+   through the same probe as video.
+5. **Level C stays Level C.** `normalize` is `CONFIRMATION` in the pack and remains so end to end.
+   The Telegram adapter answers with a measured preview (profile, LUFS, dBTP, LRA) and refuses until
+   the caller types `confirm`; the durable idempotency key is derived from
+   `(user, chat, input_sha256, profile, "confirm")`, so a replay is the same job. The API adapter
+   requires `confirmed: true` **and** `confirmation_digest = sha256(canonical JSON {project_id,
+   input_sha256, profile, targets})`; a mismatch is `400` before anything is enqueued. The worker
+   passes `confirmed` to the `TypedCommand` only for `audio.normalize_loudness`, and only when the
+   *validated* input carries it. `custom` targets are API-only.
+6. **Closed vocabulary, honest refusals.** `application/creative_intent.py`'s operation literal was
+   widened to exactly the three audio operations (a schema-2 audio job cannot exist otherwise). The
+   surface's `ALLOWED["audio"]` is exactly those three: `audio.remove_vocal` (an honest refusal in the
+   pack) and every other audio id stay unreachable from Telegram.
+7. **Why not IBPC `ApprovalBinding`.** The mission asked for an explicit inspection before
+   inventing a binding, so here is the finding. `nagar.ibpc.models.ApprovalBinding` *can* bind
+   `(project, digest, expiry, key_id)` — but only as a record **inside an IBPC session**: it
+   requires `session_id`, `turn_id`, `sequence_number >= 1`, `source_revision: int`, and
+   `ast_digest`/`plan_digest`/`preview_digest`, and by its own docstring it "grants no
+   permission". The Studio submission lane has none of those (it has a string `revision_id`/
+   `revision_hash`, no IBPC session, no AST, no preview) and creating them here would mean
+   opening a second approval store/session inside the creative lane — the one thing this
+   mission forbids. So the confirmation is a **canonical digest over the same facts**
+   (`confirmation_digest_for`), checked against the *admitted* `input_sha256` inside an
+   HMAC-authenticated, project-scoped request; the durable idempotency key keeps replays on one
+   job. If IBPC later exposes a session-free binding, this layer can delegate to it without
+   changing the wire contract.
+8. **One artifact route.** The API artifact route derives content type and filename from
+   `artifact_kind`/operation instead of the hard-coded `storyboard.mp4`; the Telegram notifier sends
+   audio with `send_audio` (falling back to `send_document`) and answers beats with the measured BPM,
+   beat count and the attached `beats.json`.
+
+**Evidence.** `tests/unit/test_creative_audio_surface.py` (Level C preview/confirm binding, argv
+typing, caps, one queue), `tests/unit/test_studio_audio_submission.py` (typed body, digest mismatch
+refusal, same schema-2 handoff as `trim`), `tests/integration/test_creative_audio_render_e2e.py`
+(real FFmpeg: two BPMs measured, independent `ebur128` re-measurement at the profile target, true
+peak under the ceiling, SNR gain against the clean reference, source immutability, job-scoped roots,
+containment/overwrite/fence refusals), `scripts/creative_audio_surface_mutations.py` (12 executable
+mutants killed, 2 mission items documented as not applicable in this zone), and the truth gate
+(`python -m nexus_ai_agent.nagar --docs`): exactly the three ids move L1 → L3, every other id is
+unchanged, L4 stays 0.
