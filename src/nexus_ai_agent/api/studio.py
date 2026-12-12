@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -29,6 +29,7 @@ from nexus_ai_agent.api.studio_session import authenticate_studio_caller
 from nexus_ai_agent.creative.artifact_download import (
     AuthorizedDownload,
     DownloadRefused,
+    artifact_media_for,
     artifact_rel_path_for_job,
     authorize_artifact_download,
     iter_authorized_chunks,
@@ -43,71 +44,6 @@ from nexus_ai_agent.product.studio_submit import (
 )
 
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
-
-#: Measured artifact (kind, operation) → download name stem.  The name is derived
-#: from the *result*, never a constant: an audio job must not be served as
-#: ``storyboard.mp4``.
-_ARTIFACT_STEMS: dict[tuple[str, str], str] = {
-    ("audio", "audio.normalize_loudness"): "normalized",
-    ("audio", "audio.remove_noise"): "denoised",
-    ("document", "audio.detect_beats"): "beats",
-    ("document", "delivery.export_otio"): "timeline",
-    ("document", "caption.transcribe"): "captions",
-    ("video", "timeline.trim"): "storyboard",
-}
-
-#: Verified artifact suffix → (content type, artifact kind).  The type follows the
-#: bytes that were actually authorized, so a ``.wav`` engine output is not labelled
-#: ``audio/flac`` and a contradiction between the result's kind and the file on disk
-#: fails closed instead of guessing.
-_SUFFIX_MEDIA: dict[str, tuple[str, str]] = {
-    ".flac": ("audio/flac", "audio"),
-    ".wav": ("audio/wav", "audio"),
-    ".mp4": ("video/mp4", "video"),
-    ".json": ("application/json", "document"),
-    ".otio": ("application/vnd.otio+json", "document"),
-    ".srt": ("application/x-subrip", "document"),
-}
-
-#: The pre-``artifact_kind`` storyboard render: its queue-owned verification block
-#: records this job type, and its historical download name is preserved.
-_LEGACY_STORYBOARD_JOB_TYPE = "storyboard_render"
-_LEGACY_STORYBOARD_MEDIA = ("video/mp4", "storyboard.mp4")
-_DEFAULT_ARTIFACT_MEDIA = ("application/octet-stream", "artifact.bin")
-
-
-def _is_legacy_storyboard_render(result: Mapping[str, object]) -> bool:
-    """Whether *result* is a verified storyboard render that predates ``artifact_kind``."""
-    verification = result.get("artifact_verification")
-    if not isinstance(verification, Mapping):
-        return False
-    return (
-        verification.get("status") == "verified"
-        and verification.get("job_type") == _LEGACY_STORYBOARD_JOB_TYPE
-    )
-
-
-def _artifact_media(result: Mapping[str, object], rel_path: str) -> tuple[str, str]:
-    """The download's content type and file name for one measured result.
-
-    Both come from server-recorded facts only: the result's ``artifact_kind`` /
-    ``operation`` (written by the worker) and the authorized artifact path.  A
-    missing, unknown or self-contradictory pair yields ``application/octet-stream``
-    so an unrecognised contract is never presented as a playable file.
-    """
-    kind = str(result.get("artifact_kind") or "")
-    operation = str(result.get("operation") or "")
-    suffix = PurePosixPath(rel_path).suffix.lower()
-    if kind and operation:
-        stem = _ARTIFACT_STEMS.get((kind, operation))
-        media = _SUFFIX_MEDIA.get(suffix)
-        if stem is not None and media is not None and media[1] == kind:
-            return (media[0], f"{stem}{suffix}")
-        return _DEFAULT_ARTIFACT_MEDIA
-    if not kind and suffix == ".mp4" and _is_legacy_storyboard_render(result):
-        return _LEGACY_STORYBOARD_MEDIA
-    return _DEFAULT_ARTIFACT_MEDIA
-
 
 router = APIRouter(prefix="/api/studio", tags=["studio"], route_class=AuthFirstRoute)
 
@@ -337,7 +273,7 @@ async def download_studio_artifact(project_id: str, job_id: str) -> StreamingRes
             authorized.close()  # belt and braces: nothing may outlive the request
         raise
     result_map = row.get("result") if isinstance(row, Mapping) else None
-    media_type, filename = _artifact_media(
+    media_type, filename = artifact_media_for(
         result_map if isinstance(result_map, Mapping) else {}, rel
     )
     return StreamingResponse(

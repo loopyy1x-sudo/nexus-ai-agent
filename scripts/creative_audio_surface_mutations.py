@@ -59,6 +59,15 @@ class Edit:
     new: str
 
 
+#: The gate's path pattern, in the two shapes M15 swaps between: the closed typed
+#: suffix set, and the old MP4-only pattern.
+_M15_OLD = (
+    r'    r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}(?:" + "|".join('
+    r'map(re.escape, ARTIFACT_SUFFIXES)) + r")$"'
+)
+_M15_NEW = r'    r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}\.mp4$"  # MUTANT: audio refused'
+
+
 @dataclass(frozen=True)
 class Probe:
     """One invariant, its mutation(s), and the test selection that must go RED."""
@@ -257,13 +266,7 @@ PROBES: tuple[Probe, ...] = (
     Probe(
         name="M15-mp4-only-artifact-path",
         invariant="the download gate must accept exactly the closed typed suffix set",
-        edits=(
-            Edit(
-                GATE,
-                '    r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}(?:" + "|".join(map(re.escape, ARTIFACT_SUFFIXES)) + r")$"',
-                '    r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}\\.mp4$"  # MUTANT: audio/document refused',
-            ),
-        ),
+        edits=(Edit(GATE, _M15_OLD, _M15_NEW),),
         tests=(GATE_UNIT, DOWNLOAD_ROUTE),
     ),
     Probe(
@@ -273,7 +276,7 @@ PROBES: tuple[Probe, ...] = (
             Edit(
                 GATE,
                 "    suffix = artifact_path.suffix\n"
-                '    stem = artifact_path.name[: -len(suffix)] if suffix else artifact_path.name',
+                "    stem = artifact_path.name[: -len(suffix)] if suffix else artifact_path.name",
                 "    stem = artifact_path.name[: -len('.mp4')]  # MUTANT: hard-coded .mp4",
             ),
         ),
@@ -293,19 +296,20 @@ PROBES: tuple[Probe, ...] = (
     ),
     Probe(
         name="M18-shared-attempt-directory",
-        invariant="the studio projection is attempt-scoped, so a retry never overwrites a foreign artifact",
+        invariant="the studio projection is attempt-scoped, never shared across attempts",
         edits=(
             Edit(
                 WORKER,
-                "    destination = _studio_projection_root(root, job_component, component) / published.name",
-                '    destination = root / "jobs" / job_component / published.name  # MUTANT: shared',
+                "    destination = _studio_projection_root("
+                "root, job_component, component) / published.name",
+                '    destination = root / "jobs" / job_component / published.name  # MUTANT',
             ),
         ),
         tests=(AUDIO_E2E,),
     ),
     Probe(
         name="M19-ignore-fence-before-projection",
-        invariant="a lease that lapses between publication and projection mints no download identity",
+        invariant="a lease that lapses before projection mints no download identity",
         edits=(
             Edit(
                 WORKER,
@@ -317,27 +321,31 @@ PROBES: tuple[Probe, ...] = (
     ),
     Probe(
         name="M20-overwrite-foreign-bytes",
-        invariant="a pre-existing destination with different bytes is refused, never overwritten",
+        invariant="a destination holding different bytes is refused, never overwritten",
         edits=(
             Edit(
                 WORKER,
                 "        if _bare_digest(sha256_file(destination)) != digest:\n"
-                '            raise RuntimeError("publish: studio projection would overwrite foreign bytes")',
+                '            raise RuntimeError("publish: studio projection would '
+                'overwrite foreign bytes")',
                 "        if False:  # MUTANT: foreign bytes are overwritten\n"
-                '            raise RuntimeError("publish: studio projection would overwrite foreign bytes")',
+                '            raise RuntimeError("publish: studio projection would '
+                'overwrite foreign bytes")',
             ),
         ),
         tests=(AUDIO_E2E,),
     ),
     Probe(
         name="M21-passport-accepts-any-media-pair",
-        invariant="the typed passport contract is closed: an unsupported (kind, suffix) pair is refused",
+        invariant="the typed passport contract is closed: an unsupported pair is refused",
         edits=(
             Edit(
                 PASSPORT,
                 "    content_type = ARTIFACT_MEDIA_CONTRACT.get((artifact_kind, suffix))\n"
                 "    if content_type is None:",
-                '    content_type = ARTIFACT_MEDIA_CONTRACT.get((artifact_kind, suffix), "application/octet-stream")\n'
+                "    content_type = ARTIFACT_MEDIA_CONTRACT.get(\n"
+                '        (artifact_kind, suffix), "application/octet-stream"\n'
+                "    )\n"
                 "    if False:  # MUTANT: any pair is sealed",
             ),
         ),
@@ -357,16 +365,16 @@ PROBES: tuple[Probe, ...] = (
     ),
     Probe(
         name="M23-media-derivation-ignores-kind",
-        invariant="the download's content type and file name come from the measured result",
+        invariant="the download's media comes from the measured result, never a constant",
         edits=(
             Edit(
-                API,
-                "    kind = str(result.get(\"artifact_kind\") or \"\")",
-                "    return (\"video/mp4\", \"storyboard.mp4\")  # MUTANT: always video\n"
-                "    kind = str(result.get(\"artifact_kind\") or \"\")",
+                GATE,
+                '    kind = str(result.get("artifact_kind") or "")',
+                '    return ("video/mp4", "storyboard.mp4")  # MUTANT: always video\n'
+                '    kind = str(result.get("artifact_kind") or "")',
             ),
         ),
-        tests=(DOWNLOAD_ROUTE,),
+        tests=(GATE_UNIT,),
     ),
     Probe(
         name="M14-publish-after-stale-takeover",

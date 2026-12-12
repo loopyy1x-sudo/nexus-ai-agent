@@ -389,3 +389,74 @@ def test_a_symlinked_typed_artifact_is_refused(tmp_path: Path) -> None:
     target.symlink_to(outside)
     refusal = _refusal(root, AUDIO_REL)
     assert refusal.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("result", "rel", "expected"),
+    [
+        (
+            {"artifact_kind": "audio", "operation": "audio.normalize_loudness"},
+            "jobs/j/attempts/1/normalized.flac",
+            ("audio/flac", "normalized.flac"),
+        ),
+        (
+            {"artifact_kind": "audio", "operation": "audio.remove_noise"},
+            "jobs/j/attempts/1/denoised.wav",
+            ("audio/wav", "denoised.wav"),
+        ),
+        (
+            {"artifact_kind": "document", "operation": "audio.detect_beats"},
+            "jobs/j/attempts/1/beats.json",
+            ("application/json", "beats.json"),
+        ),
+        (
+            {"artifact_kind": "video", "operation": "timeline.trim"},
+            "jobs/j/attempts/1/storyboard.mp4",
+            ("video/mp4", "storyboard.mp4"),
+        ),
+        (
+            {
+                "output_rel_path": "projects/p/renders/j/storyboard.mp4",
+                "artifact_verification": {
+                    "status": "verified",
+                    "job_type": "storyboard_render",
+                },
+            },
+            "projects/p/renders/j/storyboard.mp4",
+            ("video/mp4", "storyboard.mp4"),
+        ),
+    ],
+)
+def test_the_download_media_is_derived_from_the_measured_result(
+    result: dict[str, object], rel: str, expected: tuple[str, str]
+) -> None:
+    assert ad.artifact_media_for(result, rel) == expected
+
+
+@pytest.mark.parametrize(
+    ("result", "rel"),
+    [
+        # The worker never emits this pair.
+        ({"artifact_kind": "audio", "operation": "timeline.trim"}, "x/normalized.flac"),
+        # The operation is missing.
+        ({"artifact_kind": "audio"}, "x/normalized.flac"),
+        # The metadata says document but the authorized bytes are an MP4.
+        ({"artifact_kind": "document", "operation": "audio.detect_beats"}, "x/storyboard.mp4"),
+        # A legacy-shaped result whose queue verification did not pass.
+        (
+            {
+                "output_rel_path": "x/storyboard.mp4",
+                "artifact_verification": {"status": "failed", "job_type": "storyboard_render"},
+            },
+            "x/storyboard.mp4",
+        ),
+        # A legacy-shaped result with no verification block at all.
+        ({"output_rel_path": "x/storyboard.mp4"}, "x/storyboard.mp4"),
+        # A known document operation with an unknown suffix.
+        ({"artifact_kind": "document", "operation": "audio.detect_beats"}, "x/beats.bin"),
+    ],
+)
+def test_an_unrecognised_or_contradictory_media_contract_fails_closed(
+    result: dict[str, object], rel: str
+) -> None:
+    assert ad.artifact_media_for(result, rel) == ("application/octet-stream", "artifact.bin")

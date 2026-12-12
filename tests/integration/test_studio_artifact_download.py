@@ -13,11 +13,16 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from nexus_ai_agent.api import studio as studio_api
+# The mutation harness runs with a disk-budget dependency set that has no HTTP
+# stack; the route's own evidence comes from the full-suite job, which installs it.
+pytest.importorskip("fastapi")
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from nexus_ai_agent.api import studio as studio_api  # noqa: E402
 from nexus_ai_agent.creative import materializer as mz
+from nexus_ai_agent.creative.artifact_download import artifact_media_for
 from nexus_ai_agent.creative.storyboard_compiler import compile_storyboard
 from nexus_ai_agent.creative.storyboard_jobs import (
     ENV_SIGNING_KEY,
@@ -548,7 +553,7 @@ _MEDIA_CASES: tuple[tuple[dict[str, object], str, tuple[str, str]], ...] = (
 def test_artifact_media_is_derived_from_the_measured_result(
     result: dict[str, object], rel: str, expected: tuple[str, str]
 ) -> None:
-    assert studio_api._artifact_media(result, rel) == expected
+    assert artifact_media_for(result, rel) == expected
 
 
 @pytest.mark.parametrize(
@@ -577,7 +582,7 @@ def test_artifact_media_is_derived_from_the_measured_result(
 def test_unrecognised_or_contradictory_metadata_fails_closed(
     result: dict[str, object], rel: str
 ) -> None:
-    assert studio_api._artifact_media(result, rel) == (
+    assert artifact_media_for(result, rel) == (
         "application/octet-stream",
         "artifact.bin",
     )
