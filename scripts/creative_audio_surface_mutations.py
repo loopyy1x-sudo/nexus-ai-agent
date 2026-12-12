@@ -433,7 +433,7 @@ def _validate_test_selection(tests: tuple[str, ...]) -> None:
         raise SystemExit(2)
 
 
-def _run(tests: tuple[str, ...]) -> tuple[int, str]:
+def _run(tests: tuple[str, ...]) -> tuple[int, str, str]:
     _validate_test_selection(tests)
     environment = dict(os.environ)
     source = str(ROOT / "src")
@@ -447,17 +447,22 @@ def _run(tests: tuple[str, ...]) -> tuple[int, str]:
         text=True,
         shell=False,  # explicit: argv list, never a shell string
     )
-    lines = (completed.stdout or "").strip().splitlines()
-    return completed.returncode, lines[-1] if lines else "(no output)"
+    output = (completed.stdout or "") + (completed.stderr or "")
+    lines = output.strip().splitlines()
+    return completed.returncode, lines[-1] if lines else "(no output)", output
 
 
 def _preflight(tests: tuple[str, ...]) -> None:
-    code, summary = _run(tests)
+    code, summary, output = _run(tests)
     if code != 0:
         print(
             "PREFLIGHT FAILED: the unmutated tree is not green for this selection, "
             f"so any mutant verdict would be meaningless.\n  exit={code} {summary}"
         )
+        # The captured output is the only place the failing ids and their reasons
+        # appear (``--tb=no`` keeps the run cheap), so print its tail.
+        for line in output.strip().splitlines()[-40:]:
+            print(f"  | {line}")
         raise SystemExit(2)
 
 
@@ -511,7 +516,7 @@ def main() -> int:
             if not parses_clean:
                 code, summary = -1, "mutant does not parse"
             else:
-                code, summary = _run(probe.tests)
+                code, summary, _output = _run(probe.tests)
         finally:
             for target, original in touched.items():
                 target.write_bytes(original)
