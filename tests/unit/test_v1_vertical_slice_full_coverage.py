@@ -3153,7 +3153,10 @@ def test_build_passport_emits_version_two(copied_mp4: Path) -> None:
     passport = _passport(copied_mp4)
     assert passport["passport_version"] == 2
     assert ap.PASSPORT_VERSION == 2
-    assert ap.SUPPORTED_PASSPORT_VERSIONS == (1, 2)
+    # Version 3 is the typed-artifact dialect (audio/document/video); the
+    # storyboard builder still emits version 2, and every shipped dialect verifies.
+    assert ap.SUPPORTED_PASSPORT_VERSIONS == (1, 2, 3)
+    assert ap.ARTIFACT_PASSPORT_VERSION == 3
     assert set(ap.REQUIRED_FIELDS) - set(ap.REQUIRED_V1_FIELDS) == set(ap.SHOT_MERKLE_FIELDS)
     assert ap.REQUIRED_FIELDS == ap.REQUIRED_V1_FIELDS | frozenset(ap.SHOT_MERKLE_FIELDS)
 
@@ -3203,7 +3206,7 @@ def test_verify_passport_refuses_an_invalid_min_version(copied_mp4: Path, bad: o
         ap.verify_artifact_passport(path, copied_mp4, KEY, min_version=bad)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("version", [0, 3, "2", None, 2.0, True])
+@pytest.mark.parametrize("version", [0, 4, "2", None, 2.0, True])
 def test_verify_passport_refuses_an_unsupported_version(
     copied_mp4: Path, tmp_path: Path, version: object
 ) -> None:

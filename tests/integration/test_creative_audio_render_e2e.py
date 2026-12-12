@@ -667,3 +667,205 @@ def test_worker_dispatch_executes_each_audio_operation(
         media_kind="audio",
     )
     assert output.get("execution_status") == "READY", output
+
+
+# --------------------------------------------------------------------------- #
+# Publication: the studio projection (durable download identity + passport)
+# --------------------------------------------------------------------------- #
+
+STUDIO_KEY = "s" * 48
+AUDIO_PROJECT = "proj-pub-1"
+
+
+def _published(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    project_id: str | None = AUDIO_PROJECT,
+    attempt: int = 1,
+    fence_ok: bool = True,
+    publish: bool = True,
+) -> tuple[dict[str, object], dict[str, object], Path]:
+    """Run one normalize job and publish it (optionally studio-scoped)."""
+    from nexus_ai_agent.creative.render_jobs import creative_render_publication_callback
+
+    studio = tmp_path / "studio"
+    studio.mkdir(exist_ok=True)
+    monkeypatch.setenv("NEXUS_STUDIO_WORKSPACE", str(studio))
+    monkeypatch.setenv("NEXUS_STUDIO_SIGNING_KEY", STUDIO_KEY)
+    workspace = _workspace(tmp_path, f"pub{attempt}{project_id}")
+    source = _quiet_tone(tmp_path / f"pub{attempt}{project_id}.wav")
+    staged, digest = _stage(workspace, source)
+    result = asyncio.run(
+        creative_render_job(
+            _payload(
+                workspace,
+                staged,
+                digest,
+                operation="normalize",
+                args=["nagar_streaming_preset", "confirm"],
+            )
+        )
+    )
+    assert result["success"] is True, result
+    if not publish:
+        return result, {}, studio
+    result["_queue_fence_check"] = lambda: fence_ok
+    payload: dict[str, object] = {
+        "_queue_job_id": "job-pub-1",
+        "_queue_attempt": attempt,
+        "_queue_attempt_id": f"attempt_{attempt}",
+    }
+    if project_id is not None:
+        payload["project_id"] = project_id
+    patch = creative_render_publication_callback(
+        payload, dict(result), tmp_path / "queue.artifacts"
+    )
+    return result, patch, studio
+
+
+def test_publication_projects_a_project_scoped_audio_artifact_with_its_passport(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg: str
+) -> None:
+    import hashlib as _hashlib
+
+    result, patch, studio = _published(tmp_path, monkeypatch)
+    rel = patch["output_rel_path"]
+    assert isinstance(rel, str)
+    assert rel == "jobs/job-pub-1/attempts/1/normalized.flac"
+    artifact = studio / rel
+    assert artifact.is_file()
+    passport_path = studio / "jobs/job-pub-1/attempts/1/normalized.passport.json"
+    passport = json.loads(passport_path.read_text())
+    assert passport["passport_version"] == 3
+    assert passport["artifact_kind"] == "audio"
+    assert passport["operation"] == "audio.normalize_loudness"
+    assert passport["output_sha256"] == _hashlib.sha256(artifact.read_bytes()).hexdigest()
+    assert passport["output_rel_path"] == rel
+    assert passport["source_sha256"] == str(result["source_sha256"]).removeprefix("sha256:")
+    assert patch["output_sha256"] == passport["output_sha256"]
+    # The projection copies exactly the bytes the queue published and verified.
+    published = Path(str(patch["artifact_path"]))
+    assert _hashlib.sha256(published.read_bytes()).hexdigest() == passport["output_sha256"]
+    assert passport["source_sha256"] == str(result["source_sha256"]).removeprefix("sha256:")
+
+
+def test_publication_projection_is_idempotent_for_the_same_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg: str
+) -> None:
+    _result, patch, studio = _published(tmp_path, monkeypatch)
+    from nexus_ai_agent.creative.render_jobs import creative_render_publication_callback
+
+    second = creative_render_publication_callback(
+        {"_queue_job_id": "job-pub-1", "_queue_attempt": 1, "project_id": AUDIO_PROJECT},
+        dict(_result),
+        tmp_path / "queue.artifacts",
+    )
+    assert second.get("output_rel_path", patch["output_rel_path"]) == patch["output_rel_path"]
+    assert (studio / str(patch["output_rel_path"])).is_file()
+
+
+def test_publication_projection_refuses_to_overwrite_foreign_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg: str
+) -> None:
+    result, patch, studio = _published(tmp_path, monkeypatch)
+    destination = studio / str(patch["output_rel_path"])
+    destination.write_bytes(b"someone else's bytes")
+    from nexus_ai_agent.creative.render_jobs import creative_render_publication_callback
+
+    with pytest.raises(RuntimeError, match="overwrite foreign bytes"):
+        creative_render_publication_callback(
+            {"_queue_job_id": "job-pub-1", "_queue_attempt": 1, "project_id": AUDIO_PROJECT},
+            dict(result),
+            tmp_path / "queue.artifacts",
+        )
+    assert destination.read_bytes() == b"someone else's bytes"
+
+
+def test_a_different_attempt_never_overwrites_the_first_attempts_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg: str
+) -> None:
+    _result, first, studio = _published(tmp_path, monkeypatch, attempt=1)
+    _result2, second, _studio2 = _published(tmp_path, monkeypatch, attempt=2)
+    assert first["output_rel_path"] != second["output_rel_path"]
+    assert (studio / str(first["output_rel_path"])).is_file()
+    assert (studio / str(second["output_rel_path"])).is_file()
+
+
+def test_a_legacy_job_gets_no_studio_projection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg: str
+) -> None:
+    _result, patch, studio = _published(tmp_path, monkeypatch, project_id=None)
+    assert "output_rel_path" not in patch
+    assert not (studio / "jobs").exists()
+
+
+def test_a_worker_whose_lease_lapses_before_projection_mints_no_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg: str
+) -> None:
+    """The fence is re-checked after publication: a lapsed lease mints nothing."""
+    result, _patch, studio = _published(tmp_path, monkeypatch, publish=False)
+    answers = iter([True, False])
+    result["_queue_fence_check"] = lambda: next(answers, False)
+    from nexus_ai_agent.creative.render_jobs import creative_render_publication_callback
+
+    patch = creative_render_publication_callback(
+        {"_queue_job_id": "job-pub-1", "_queue_attempt": 1, "project_id": AUDIO_PROJECT},
+        dict(result),
+        tmp_path / "queue.artifacts",
+    )
+    assert "output_rel_path" not in patch
+    assert not (studio / "jobs").exists()
+
+
+def test_a_fenced_worker_cannot_publish_at_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg: str
+) -> None:
+    from nexus_ai_agent.adapters.in_process_job_queue import FencedAttemptCommitError
+    from nexus_ai_agent.creative.render_jobs import creative_render_publication_callback
+
+    result, _patch, studio = _published(tmp_path, monkeypatch, publish=False)
+    result["_queue_fence_check"] = lambda: False
+    with pytest.raises(FencedAttemptCommitError):
+        creative_render_publication_callback(
+            {"_queue_job_id": "job-pub-1", "_queue_attempt": 1, "project_id": AUDIO_PROJECT},
+            dict(result),
+            tmp_path / "queue.artifacts",
+        )
+    assert not (studio / "jobs").exists()
+
+
+def test_publication_projection_refuses_a_symlinked_jobs_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg: str
+) -> None:
+    studio = tmp_path / "studio"
+    studio.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (studio / "jobs").symlink_to(outside)
+    monkeypatch.setenv("NEXUS_STUDIO_WORKSPACE", str(studio))
+    monkeypatch.setenv("NEXUS_STUDIO_SIGNING_KEY", STUDIO_KEY)
+    workspace = _workspace(tmp_path, "symlinkpub")
+    source = _quiet_tone(tmp_path / "symlinkpub.wav")
+    staged, digest = _stage(workspace, source)
+    result = asyncio.run(
+        creative_render_job(
+            _payload(
+                workspace,
+                staged,
+                digest,
+                operation="normalize",
+                args=["nagar_streaming_preset", "confirm"],
+            )
+        )
+    )
+    assert result["success"] is True, result
+    from nexus_ai_agent.creative.render_jobs import creative_render_publication_callback
+
+    with pytest.raises(RuntimeError, match="studio projection refused"):
+        creative_render_publication_callback(
+            {"_queue_job_id": "job-pub-1", "_queue_attempt": 1, "project_id": AUDIO_PROJECT},
+            dict(result),
+            tmp_path / "queue.artifacts",
+        )
+    assert list(outside.iterdir()) == []

@@ -3464,3 +3464,68 @@ containment/overwrite/fence refusals), `scripts/creative_audio_surface_mutations
 mutants killed, 2 mission items documented as not applicable in this zone), and the truth gate
 (`python -m nexus_ai_agent.nagar --docs`): exactly the three ids move L1 → L3, every other id is
 unchanged, L4 stays 0.
+
+## D-0050 — An artifact's download identity is a typed, sealed passport and an attempt-scoped projection, never a `.mp4` assumption
+
+**Status:** ACCEPTED (AUDIO-SURFACE-01 delivery closure, 2026-12-12).
+**Context.** D-0049 wired the three audio operations to the canonical lane, but the *download*
+contract underneath it still assumed every artifact is a storyboard MP4. A forensic reproduction of
+the real path (`submit_studio_render` → `creative_render_job` → queue verifier → publication →
+`GET /api/studio/projects/{p}/jobs/{j}/artifact`) failed at four independent points:
+
+1. the durable result never carried `output_rel_path` (publication recorded only the queue-side
+   `artifact_path`), so the route answered `409 artifact_not_ready`;
+2. the published bytes lived under `<db>.artifacts/published/...`, a different root from the
+   `NEXUS_STUDIO_WORKSPACE` the gate authorizes against, so even a relative path resolved to
+   nothing (`404 artifact_not_found`);
+3. the gate's path pattern accepted `.mp4` only (`422 malformed_path` for `.flac`/`.json`) and it
+   stripped a hard-coded `.mp4` to find the passport (`normalized..passport.json`);
+4. no passport was written for an audio artifact, and the storyboard passport (v1/v2) speaks for a
+   Merkle tree of video shots — a shape an audio file cannot honestly produce.
+
+**Decision.**
+
+1. **One sealed dialect, three kinds.** `creative/artifact_passport.py` gains **version 3**: a
+   typed-artifact passport carrying `artifact_kind`, `operation`, `attempt_id`,
+   `output_rel_path`, `output_suffix`, `content_type`, sealed `output_sha256`/`source_sha256`, and
+   the same HMAC seal and descriptor-level byte re-measurement as v1/v2. The media contract is a
+   **closed table** — `(video, .mp4)`, `(audio, .flac)`, `(audio, .wav)`, `(document, .json)` — so a
+   `.flac` can never be declared a video and a `.mp4` can never be declared audio. The operation is
+   sealed as identity but does not widen the table, because many operations legitimately produce the
+   same kind/suffix pair. The storyboard builder still emits v2; v1/v2 keep verifying unchanged.
+2. **The gate derives, never assumes.** `creative/artifact_download.py` takes its passport path from
+   the artifact's own stem (`.mp4` → `storyboard.passport.json` byte-for-byte as before), accepts
+   exactly the contract's suffix set syntactically, and refuses a *legacy* passport for anything but
+   MP4 (`409 passport_artifact_contract`). Every existing invariant is preserved: one `O_NOFOLLOW`
+   open, inode continuity, hash of the verified descriptor, `output_rel_path` equality,
+   symlink-chain refusal, no traversal, no shell.
+3. **Publication mints the identity, attempt-scoped.** `creative/render_jobs.py` projects a
+   **project-scoped** job's published bytes into
+   `<studio>/jobs/<job_id>/attempts/<attempt>/<name>` (copy → re-hash → `os.replace`), writes the v3
+   passport beside it, and records `output_rel_path`/`output_sha256`/`output_size_bytes` in the same
+   durable patch. A non-project (Telegram-only) job gets no projection; an unconfigured studio gets
+   no projection; a fence that lapses **between** publish and projection mints nothing. A destination
+   holding different bytes is refused, identical bytes are an idempotent accept, and a symlinked
+   `jobs` component is refused *before* anything is created.
+4. **Two adapters, one contract.** Telegram and Studio API keep the single handoff/queue/worker of
+   D-0049; the download contract is adapter-independent, so a future non-Telegram surface needs no
+   new artifact plumbing.
+
+**Why not reuse the storyboard passport.** It seals a shot Merkle root and `probed_duration_s` —
+facts a document (beats JSON) does not have and an audio file cannot provide through the MP4 box
+walker. Forcing audio into it would either weaken the video verifier or fabricate video facts.
+
+**Why attempt-scoped directories.** The retry identity is `(job, attempt, digest)`. Attempt-scoped
+paths make "identical retry is idempotent" and "a different attempt never overwrites a foreign
+artifact" both true by construction, without a lock.
+
+**Evidence.** `tests/unit/test_artifact_download_gates.py` (typed audio/document authorization, the
+legacy-MP4 rule, suffix/kind/content-type lies, foreign passport, tampered bytes, symlink),
+`tests/unit/test_artifact_verifier_passport.py` (v3 build/verify for every contract pair, unclean
+paths, non-PASS, broken seal, missing field), `tests/integration/test_studio_artifact_download.py`
+(the three operations downloaded through the real FastAPI route with real FFmpeg fixtures, plus
+missing-passport, tampered-bytes, other-project, non-PASS verdict, unfinished job, hostile rel
+paths, symlink and no-rel-path refusals), `tests/integration/test_creative_audio_render_e2e.py`
+(projection + passport, idempotent retry, foreign-byte refusal, per-attempt isolation, legacy skip,
+post-publication fence, symlinked `jobs`), and `scripts/creative_audio_surface_mutations.py`
+(9 new download-contract probes; 21/21 executable mutants killed, 0 survivors).

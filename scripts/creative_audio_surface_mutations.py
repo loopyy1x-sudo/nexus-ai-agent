@@ -38,10 +38,16 @@ ROOT = Path(__file__).resolve().parents[1]
 SURFACE = "src/nexus_ai_agent/bot/creative_surface.py"
 WORKER = "src/nexus_ai_agent/creative/render_jobs.py"
 HANDOFF = "src/nexus_ai_agent/nagar/creative/handoff.py"
+GATE = "src/nexus_ai_agent/creative/artifact_download.py"
+PASSPORT = "src/nexus_ai_agent/creative/artifact_passport.py"
+API = "src/nexus_ai_agent/api/studio.py"
 
 SURFACE_UNIT = "tests/unit/test_creative_audio_surface.py"
 STUDIO_UNIT = "tests/unit/test_studio_audio_submission.py"
 AUDIO_E2E = "tests/integration/test_creative_audio_render_e2e.py"
+GATE_UNIT = "tests/unit/test_artifact_download_gates.py"
+PASSPORT_UNIT = "tests/unit/test_artifact_verifier_passport.py"
+DOWNLOAD_ROUTE = "tests/integration/test_studio_artifact_download.py"
 
 
 @dataclass(frozen=True)
@@ -247,6 +253,120 @@ PROBES: tuple[Probe, ...] = (
             "tests/integration/test_creative_render_publication*.py and the "
             "publication mutation campaign."
         ),
+    ),
+    Probe(
+        name="M15-mp4-only-artifact-path",
+        invariant="the download gate must accept exactly the closed typed suffix set",
+        edits=(
+            Edit(
+                GATE,
+                '    r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}(?:" + "|".join(map(re.escape, ARTIFACT_SUFFIXES)) + r")$"',
+                '    r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}\\.mp4$"  # MUTANT: audio/document refused',
+            ),
+        ),
+        tests=(GATE_UNIT, DOWNLOAD_ROUTE),
+    ),
+    Probe(
+        name="M16-hardcoded-mp4-passport-name",
+        invariant="the passport is derived from the artifact stem, never a hard-coded .mp4",
+        edits=(
+            Edit(
+                GATE,
+                "    suffix = artifact_path.suffix\n"
+                '    stem = artifact_path.name[: -len(suffix)] if suffix else artifact_path.name',
+                "    stem = artifact_path.name[: -len('.mp4')]  # MUTANT: hard-coded .mp4",
+            ),
+        ),
+        tests=(GATE_UNIT, DOWNLOAD_ROUTE),
+    ),
+    Probe(
+        name="M17-legacy-passport-accepts-any-suffix",
+        invariant="a version 1/2 storyboard passport authorizes MP4 and nothing else",
+        edits=(
+            Edit(
+                GATE,
+                '        elif resolved.suffix != ".mp4":',
+                "        elif False:  # MUTANT: a legacy passport speaks for any suffix",
+            ),
+        ),
+        tests=(GATE_UNIT,),
+    ),
+    Probe(
+        name="M18-shared-attempt-directory",
+        invariant="the studio projection is attempt-scoped, so a retry never overwrites a foreign artifact",
+        edits=(
+            Edit(
+                WORKER,
+                "    destination = _studio_projection_root(root, job_component, component) / published.name",
+                '    destination = root / "jobs" / job_component / published.name  # MUTANT: shared',
+            ),
+        ),
+        tests=(AUDIO_E2E,),
+    ),
+    Probe(
+        name="M19-ignore-fence-before-projection",
+        invariant="a lease that lapses between publication and projection mints no download identity",
+        edits=(
+            Edit(
+                WORKER,
+                "    if callable(fence_check) and not fence_check():",
+                "    if False:  # MUTANT: the post-publication fence is skipped",
+            ),
+        ),
+        tests=(AUDIO_E2E,),
+    ),
+    Probe(
+        name="M20-overwrite-foreign-bytes",
+        invariant="a pre-existing destination with different bytes is refused, never overwritten",
+        edits=(
+            Edit(
+                WORKER,
+                "        if _bare_digest(sha256_file(destination)) != digest:\n"
+                '            raise RuntimeError("publish: studio projection would overwrite foreign bytes")',
+                "        if False:  # MUTANT: foreign bytes are overwritten\n"
+                '            raise RuntimeError("publish: studio projection would overwrite foreign bytes")',
+            ),
+        ),
+        tests=(AUDIO_E2E,),
+    ),
+    Probe(
+        name="M21-passport-accepts-any-media-pair",
+        invariant="the typed passport contract is closed: an unsupported (kind, suffix) pair is refused",
+        edits=(
+            Edit(
+                PASSPORT,
+                "    content_type = ARTIFACT_MEDIA_CONTRACT.get((artifact_kind, suffix))\n"
+                "    if content_type is None:",
+                '    content_type = ARTIFACT_MEDIA_CONTRACT.get((artifact_kind, suffix), "application/octet-stream")\n'
+                "    if False:  # MUTANT: any pair is sealed",
+            ),
+        ),
+        tests=(PASSPORT_UNIT, GATE_UNIT),
+    ),
+    Probe(
+        name="M22-skip-content-type-check",
+        invariant="a passport that lies about its content type is refused before any byte is read",
+        edits=(
+            Edit(
+                PASSPORT,
+                '        if declared != passport.get("content_type"):',
+                "        if False:  # MUTANT: the sealed content type is not checked",
+            ),
+        ),
+        tests=(PASSPORT_UNIT, GATE_UNIT),
+    ),
+    Probe(
+        name="M23-media-derivation-ignores-kind",
+        invariant="the download's content type and file name come from the measured result",
+        edits=(
+            Edit(
+                API,
+                "    kind = str(result.get(\"artifact_kind\") or \"\")",
+                "    return (\"video/mp4\", \"storyboard.mp4\")  # MUTANT: always video\n"
+                "    kind = str(result.get(\"artifact_kind\") or \"\")",
+            ),
+        ),
+        tests=(DOWNLOAD_ROUTE,),
     ),
     Probe(
         name="M14-publish-after-stale-takeover",

@@ -40,6 +40,8 @@ import os
 import re
 import shutil
 import stat
+import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -2220,6 +2222,140 @@ def _read_sidecar(sidecar: Path) -> dict[str, object] | None:
     return document
 
 
+def _bare_digest(value: str) -> str:
+    """The repository's one stored digest spelling: bare lowercase hex."""
+    return value[len("sha256:") :] if value.startswith("sha256:") else value
+
+
+def _studio_projection_root(studio_workspace: Path, job_id: str, attempt: str) -> Path:
+    """``<studio>/jobs/<job>/attempts/<attempt>`` — attempt-scoped, never shared.
+
+    Attempt scoping is the fencing rule: a retry writes its own directory, so a
+    superseded attempt can never overwrite a foreign artifact, while an
+    identical ``(job, attempt, digest)`` retry lands on the same path and is an
+    idempotent accept.
+    """
+    for component in (job_id, attempt):
+        if not component or component in {".", ".."} or "/" in component or "\\" in component:
+            raise RuntimeError(f"publish: unsafe studio projection component {component!r}")
+    return studio_workspace / "jobs" / job_id / "attempts" / attempt
+
+
+def _studio_projection(
+    payload: Mapping[str, object],
+    result: Mapping[str, object],
+    published: Path,
+    *,
+    attempt_id: str | None,
+    attempt_component: str | None,
+) -> dict[str, object] | None:
+    """Project a project-scoped artifact into the studio workspace with a passport.
+
+    Returns the durable patch fields (``output_rel_path`` and friends), or
+    ``None`` when the job is not studio-scoped, the studio is unconfigured, or
+    the worker result does not carry the identity a typed passport needs — in
+    which case nothing is written and the download route keeps answering
+    ``artifact_not_ready`` (fail closed, never a half-authorized artifact).
+
+    The bytes are copied from the *published* file (the same bytes the queue
+    verified and recorded), re-hashed here, and sealed by a version 3 passport
+    whose ``output_rel_path`` is relative to the studio workspace the download
+    gate authorizes against. A destination that already holds different bytes is
+    refused rather than overwritten; identical bytes are an idempotent accept.
+    """
+    from nexus_ai_agent.creative.artifact_passport import (
+        build_artifact_passport,
+        write_passport,
+    )
+    from nexus_ai_agent.creative.materializer import MaterializationError, refuse_symlink_chain
+    from nexus_ai_agent.creative.slideshow.ffmpeg import sha256_file
+    from nexus_ai_agent.creative.storyboard_jobs import (
+        StoryboardJobConfigError,
+        studio_settings,
+    )
+
+    project_id = payload.get("project_id")
+    if not isinstance(project_id, str) or not project_id:
+        return None  # a legacy (Telegram-only) job has no studio download identity
+    if not attempt_id:
+        return None
+    try:
+        studio_workspace, signing_key = studio_settings(os.environ)
+    except StoryboardJobConfigError:
+        return None  # no studio deployment: nothing to project, nothing to authorize
+    artifact_kind = result.get("artifact_kind")
+    operation = result.get("operation")
+    source_sha256 = result.get("source_sha256")
+    identity = (artifact_kind, operation, source_sha256)
+    if not all(isinstance(value, str) and value for value in identity):
+        return None
+    assert isinstance(artifact_kind, str)
+    assert isinstance(operation, str)
+    assert isinstance(source_sha256, str)
+    fence_check = result.get("_queue_fence_check")
+    if callable(fence_check) and not fence_check():
+        # The lease changed hands between publication and projection: the
+        # published artifact stays, but no download identity is minted for a
+        # stale attempt. The row simply never becomes downloadable.
+        logger.warning("studio_projection_fenced", job=payload.get("_queue_job_id"))
+        return None
+
+    root = Path(studio_workspace).resolve()
+    component = attempt_component or attempt_id
+    job_component = str(payload.get("_queue_job_id"))
+    destination = _studio_projection_root(root, job_component, component) / published.name
+    try:
+        # The chain is inspected BEFORE anything is created: ``mkdir(parents=True)``
+        # would happily walk through a symlinked ``jobs`` and materialise the tree
+        # outside the workspace. The second walk re-checks the components that the
+        # mkdir just created.
+        refuse_symlink_chain(root, destination.parent)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        refuse_symlink_chain(root, destination)
+    except (OSError, MaterializationError, ValueError) as exc:
+        raise RuntimeError(f"publish: studio projection refused: {exc}") from exc
+
+    digest = _bare_digest(sha256_file(published))
+    if destination.exists():
+        if _bare_digest(sha256_file(destination)) != digest:
+            raise RuntimeError("publish: studio projection would overwrite foreign bytes")
+    else:
+        temporary = destination.with_name(f".{destination.name}.tmp")
+        shutil.copyfile(published, temporary)
+        if _bare_digest(sha256_file(temporary)) != digest:
+            temporary.unlink(missing_ok=True)
+            raise RuntimeError("publish: studio projection copy does not verify")
+        os.replace(temporary, destination)
+    if _bare_digest(sha256_file(destination)) != digest:
+        raise RuntimeError("publish: studio projection bytes changed after the copy")
+
+    rel = destination.relative_to(root).as_posix()
+    passport = build_artifact_passport(
+        job_id=job_component,
+        project_id=project_id,
+        attempt_id=attempt_id,
+        artifact_kind=artifact_kind,
+        operation=operation,
+        output_rel_path=rel,
+        output_size_bytes=destination.stat().st_size,
+        output_sha256=digest,
+        source_sha256=_bare_digest(source_sha256),
+        verifier_status="PASS",
+        created_at_unix_s=time.time(),
+        signing_key=signing_key,
+    )
+    write_passport(
+        destination.parent / f"{destination.name[: -len(destination.suffix)]}.passport.json",
+        passport,
+    )
+    return {
+        "output_rel_path": rel,
+        "output_sha256": digest,
+        "output_size_bytes": destination.stat().st_size,
+        "studio_workspace": str(root),
+    }
+
+
 def creative_render_publication_callback(
     payload: dict[str, object], result: dict[str, object], artifact_root: Path
 ) -> dict[str, object]:
@@ -2323,6 +2459,18 @@ def creative_render_publication_callback(
         "artifact_path": str(resolved),
         "artifact_backup": str(backup_path) if backup_path.exists() else None,
     }
+    # 6) Studio projection: a project-scoped artifact also gets a durable,
+    # download-authorizable identity inside the studio workspace the HTTP gate
+    # authorizes against (attempt-scoped, typed passport, verified bytes).
+    projection = _studio_projection(
+        payload,
+        result,
+        published_bytes,
+        attempt_id=attempt_id_value,
+        attempt_component=attempt_component,
+    )
+    if projection is not None:
+        patch.update(projection)
     if attempt_id_value is not None:
         patch["attempt_id"] = attempt_id_value
     if parsed_epoch is not None:
