@@ -31,23 +31,43 @@
       "reason": "no-fix-released"
     },
     "PYSEC-2026-311": {
-      "note": "Pre-auth code injection; fixed version not yet released (1.5.9 is the latest on PyPI and still affected). chromadb is an OPTIONAL RAG backend, imported lazily in features/rag.py; the project does not expose a chroma HTTP server. Re-check when chromadb > 1.5.9 ships.",
+      "note": "Pre-auth code injection in ChromaDB HTTP API handling. chromadb is a CORE install dependency (pyproject.toml:38), imported lazily only in src/nexus_ai_agent/features/rag.py. NAGAR constructs chromadb.PersistentClient and does not expose a ChromaDB HTTP server; the advisory server route is not part of the current app wiring. Re-check when chromadb > 1.5.9 ships.",
       "package": "chromadb",
       "reason": "no-fix-released"
     },
     "PYSEC-2026-3813": {
-      "note": "Cross-tenant collection read/write; same unreleased fix as PYSEC-2026-311. Only reachable with a multi-tenant chroma server, which NEXUS does not run.",
+      "note": "Cross-tenant collection read/write in ChromaDB HTTP server authorization. chromadb is a CORE install dependency (pyproject.toml:38), imported lazily only in src/nexus_ai_agent/features/rag.py. NAGAR constructs chromadb.PersistentClient and does not expose a multi-tenant ChromaDB HTTP server; the advisory server path is not part of current app wiring. Re-check when chromadb > 1.5.9 ships.",
       "package": "chromadb",
       "reason": "no-fix-released"
     },
     "PYSEC-2026-3814": {
-      "note": "Code injection; same unreleased fix. See PYSEC-2026-311.",
+      "note": "Code injection in ChromaDB HTTP API handling. chromadb is a CORE install dependency (pyproject.toml:38), imported lazily only in src/nexus_ai_agent/features/rag.py. NAGAR constructs chromadb.PersistentClient and does not expose a ChromaDB HTTP server; the advisory server route is not part of the current app wiring. Re-check when chromadb > 1.5.9 ships.",
       "package": "chromadb",
       "reason": "no-fix-released"
     },
     "PYSEC-2026-3815": {
-      "note": "SimpleRBACAuthorizationProvider tenant/db/collection scope check; same unreleased fix.",
+      "note": "SimpleRBACAuthorizationProvider tenant/database/collection scope check in ChromaDB server. chromadb is a CORE install dependency (pyproject.toml:38), imported lazily only in src/nexus_ai_agent/features/rag.py. NAGAR constructs chromadb.PersistentClient and does not expose the affected multi-tenant ChromaDB server provider; the advisory path is not part of the current app wiring. Re-check when chromadb > 1.5.9 ships.",
       "package": "chromadb",
+      "reason": "no-fix-released"
+    },
+    "PYSEC-2026-4403": {
+      "note": "Hash-collision key substitution in orjson.loads(). Resolved orjson 3.13.0 is retained transitively by chromadb 1.5.9 (orjson>=3.9.12) and langgraph-checkpoint-postgres 3.1.3 (orjson>=3.11.5); litellm's orjson requirement is only in its unselected proxy extra. No direct orjson import exists in NAGAR source. Correction: LangSmith 0.16.12 is NOT an orjson requirer: its METADATA requires meteorjson>=3.13.0 on CPython, and langsmith/_internal/_orjson.py imports meteorjson with a stdlib-json fallback; it does not import orjson. NAGAR's current ChromaDB wiring is PersistentClient, not the HTTP API client/server callsites that use orjson. No claim that the vulnerable orjson call path is exercised by current app wiring. Published 2026-12-10. Recheck when a fixed orjson release is reported; owner approval pending in PR.",
+      "package": "orjson",
+      "reason": "no-fix-released"
+    },
+    "PYSEC-2026-4404": {
+      "note": "Heap buffer overflow in orjson.dumps() for strings followed by numbers in compact lists/tuples. Resolved orjson 3.13.0 is retained transitively by chromadb 1.5.9 (orjson>=3.9.12) and langgraph-checkpoint-postgres 3.1.3 (orjson>=3.11.5); litellm's orjson requirement is only in its unselected proxy extra. No direct orjson import exists in NAGAR source. Correction: LangSmith 0.16.12 is NOT an orjson requirer: its METADATA requires meteorjson>=3.13.0 on CPython, and langsmith/_internal/_orjson.py imports meteorjson with a stdlib-json fallback; it does not import orjson. NAGAR's current ChromaDB wiring is PersistentClient, not the HTTP API client/server callsites that use orjson. No claim that the vulnerable orjson call path is exercised by current app wiring. Published 2026-12-10. Recheck when a fixed orjson release is reported; owner approval pending in PR.",
+      "package": "orjson",
+      "reason": "no-fix-released"
+    },
+    "PYSEC-2026-4405": {
+      "note": "Use-after-free in orjson.loads() for a released memoryview. Resolved orjson 3.13.0 is retained transitively by chromadb 1.5.9 (orjson>=3.9.12) and langgraph-checkpoint-postgres 3.1.3 (orjson>=3.11.5); litellm's orjson requirement is only in its unselected proxy extra. No direct orjson import exists in NAGAR source. Correction: LangSmith 0.16.12 is NOT an orjson requirer: its METADATA requires meteorjson>=3.13.0 on CPython, and langsmith/_internal/_orjson.py imports meteorjson with a stdlib-json fallback; it does not import orjson. NAGAR's current ChromaDB wiring is PersistentClient, not the HTTP API client/server callsites that use orjson. No claim that the vulnerable orjson call path is exercised by current app wiring, and exploit-specific released-memoryview input is not established. Published 2026-12-10. Recheck when a fixed orjson release is reported; owner approval pending in PR.",
+      "package": "orjson",
+      "reason": "no-fix-released"
+    },
+    "PYSEC-2026-4406": {
+      "note": "Heap buffer overflow in orjson.dumps() when closing nested arrays. Resolved orjson 3.13.0 is retained transitively by chromadb 1.5.9 (orjson>=3.9.12) and langgraph-checkpoint-postgres 3.1.3 (orjson>=3.11.5); litellm's orjson requirement is only in its unselected proxy extra. No direct orjson import exists in NAGAR source. Correction: LangSmith 0.16.12 is NOT an orjson requirer: its METADATA requires meteorjson>=3.13.0 on CPython, and langsmith/_internal/_orjson.py imports meteorjson with a stdlib-json fallback; it does not import orjson. NAGAR's current ChromaDB wiring is PersistentClient, not the HTTP API client/server callsites that use orjson. No claim that the vulnerable orjson call path is exercised by current app wiring. Published 2026-12-08T17:17Z. Recheck when a fixed orjson release is reported; owner approval pending in PR.",
+      "package": "orjson",
       "reason": "no-fix-released"
     }
   },
