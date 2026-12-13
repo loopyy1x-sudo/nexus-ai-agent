@@ -43,14 +43,13 @@ EVIDENCE_ONLY_PATHS: Final[tuple[str, ...]] = (
     # without this entry the protocol itself reds python-parity, because the claim
     # commit lands after the newest artifact on every branch.
     ".agents/",
-    "docs/audits/benchmarks/",
-    # The capability-recovery program is a dated record derived from the
-    # immutable branch ledger; refreshing it must not invalidate media
-    # benchmarks (same rule the branch ledger follows).
-    "docs/audits/RECOVERY_PROGRAM_2026-12-10.md",
-    # The NAGAR branch-ledger summary is evidence derived from the immutable
-    # machine ledger; refreshing it must not invalidate media benchmarks.
-    "docs/audits/branch_ledger_2026-12-10.md",
+    # The coordination contract itself.  It states the protocol; it does not run.
+    "AGENTS.md",
+    # docs/audits/ holds dated records, "never sources of truth" (AGENTS.md §7):
+    # the benchmark pair, the capability-recovery program, the branch ledger and
+    # the branch inventory are all derived evidence, so refreshing any of them is
+    # not a code change.
+    "docs/audits/",
     # The Wave 8 runner writes its JSON/Markdown pair here (EV-1); those files
     # are evidence, so rebinding them is not a code change.
     "docs/benchmarks/",
