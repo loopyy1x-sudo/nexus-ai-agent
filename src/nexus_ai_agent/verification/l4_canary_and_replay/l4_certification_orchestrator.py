@@ -3142,7 +3142,14 @@ class L4CertificationLedgerStore:
                         if fencing_row is None or fencing_row["max_tok"] is None
                         else int(fencing_row["max_tok"])
                     )
-                    if expected_fencing_token != current_max_tok:
+                    # The literal ``if expected...: raise StaleCertificationAttemptError``
+                    # pair below must stay contiguous: M83 in
+                    # scripts/run_wave8_l4_and_allen_mutations.py anchors it, so the
+                    # diagnostic is emitted from the hoisted condition instead of
+                    # sitting between the two lines.  ``current_max_tok`` is a local
+                    # computed once above, so both tests are the same predicate.
+                    stale_phase1 = expected_fencing_token != current_max_tok
+                    if stale_phase1:
                         _write_l4_stale_fencing_diagnostic(
                             attempt_fencing_token=int(expected_fencing_token),
                             conflicting_token=current_max_tok,
@@ -3151,6 +3158,7 @@ class L4CertificationLedgerStore:
                             phase="phase_1_claim_validation",
                             recorded_at=self._clock(),
                         )
+                    if expected_fencing_token != current_max_tok:
                         raise StaleCertificationAttemptError(
                             f"stale expected_fencing_token {expected_fencing_token} != "
                             f"{current_max_tok} for {operation_id!r}"
