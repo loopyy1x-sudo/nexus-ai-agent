@@ -37,6 +37,12 @@ ARTIFACTS: Final[Path] = ROOT / "docs" / "audits" / "benchmarks"
 #: earlier code revision.  The benchmark pair and the regenerated truth projection
 #: are themselves evidence, so rebinding them must not look like a code change.
 EVIDENCE_ONLY_PATHS: Final[tuple[str, ...]] = (
+    # The coordination board is the shared medium between sandboxes, and AGENTS.md
+    # rule 1 requires every claim to be committed before the work it covers.  A
+    # claim is not a code change, so it must not invalidate a head-bound artifact:
+    # without this entry the protocol itself reds python-parity, because the claim
+    # commit lands after the newest artifact on every branch.
+    ".agents/",
     "docs/audits/benchmarks/",
     # The capability-recovery program is a dated record derived from the
     # immutable branch ledger; refreshing it must not invalidate media
@@ -342,3 +348,15 @@ def test_markdown_report_states_the_truth_level_and_every_tier() -> None:
         assert "| Benchmark | execution_tier |" in text, artifact.name
         for tier in BENCHMARK.EXECUTION_TIERS:
             assert tier in text, f"{artifact.name} never names {tier}"
+
+
+def test_coordination_board_is_evidence_and_source_is_not() -> None:
+    """The exemption that keeps the claim protocol green must not cover code.
+
+    ``EVIDENCE_ONLY_PATHS`` decides what "no code changed after the artifact" means.
+    The board belongs in it (a claim is coordination evidence, and AGENTS.md rule 1
+    makes it mandatory); ``src/`` must never be in it, or a real code change could
+    hide behind an old benchmark number.
+    """
+    assert ".agents/" in EVIDENCE_ONLY_PATHS
+    assert not any(path.startswith(("src/", "scripts/")) for path in EVIDENCE_ONLY_PATHS)
