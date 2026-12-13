@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-13T00:01:47Z",
+  "updated_at": "2026-12-10T16:20:36Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1498,11 +1498,18 @@
     },
     {
       "id": "l4-parity-determinism",
-      "description": "L4 certification determinism: injectable clock/latency evidence and per-id refusal diagnostics",
+      "description": "The L4 certification verdict must be a deterministic function of the declared evidence: every wall-clock, latency and module-global input to the ledger store and its SPRT/burn-rate path is enumerated, and per-certification_id refusal diagnostics survive a second refusal.",
       "paths": [
         "src/nexus_ai_agent/verification/l4_canary_and_replay/",
         "tests/verification/l4_canary_and_replay/",
-        ".github/workflows/ci.yml"
+        "OPERATION_TRUTH.json"
+      ]
+    },
+    {
+      "id": "wave9-evidence-policy",
+      "description": "What counts as code for head-bound Wave 9 evidence: the coordination board, the contract and dated audit records are evidence, so a claim never invalidates a benchmark artifact.",
+      "paths": [
+        "tests/architecture/test_wave9_benchmark_evidence.py"
       ]
     }
   ],
@@ -9859,6 +9866,37 @@
       "gates_owner": false,
       "generation": 1,
       "note": "docs/DECISION_LOG.md is leased by PR #11 (audio-surface-01) and check exits 1 for it. Per AGENTS.md §7 and docs/architecture/adr/README.md rule 3, a decision about the documentation/board layer belongs in docs/architecture/adr/, not the behaviour log, so the record lives in ADR-0014 and no DECISION_LOG mirror is required."
+    },
+    {
+      "task": "task-4xb-wave9-board-evidence-20261212",
+      "title": "The coordination board is evidence, not code: a board claim must not invalidate head-bound benchmark evidence",
+      "title_fa": "تختهٔ هماهنگی شاهد است نه کد: ثبت ادعا نباید شاهد بنچمارک متصل به HEAD را باطل کند",
+      "zone": "wave9-evidence-policy",
+      "priority": "P0",
+      "status": "active",
+      "scope": "EVIDENCE_ONLY_PATHS in tests/architecture/test_wave9_benchmark_evidence.py omits .agents/, so every board claim committed after the newest Wave 9 artifact makes that artifact stop being head-bound and python-parity fails on all three versions. AGENTS.md rule 1 requires that commit, so the protocol itself reds the matrix.",
+      "scope_fa": "فهرست EVIDENCE_ONLY_PATHS در تست شاهد Wave 9 مسیر .agents/ را ندارد؛ بنابراین هر ثبت ادعا در تخته پس از آخرین آرتیفکت Wave 9 باعث می‌شود آرتیفکت دیگر به HEAD متصل نباشد و python-parity روی هر سه نسخه قرمز شود. قانون ۱ AGENTS.md همان کامیت را الزام می‌کند، پس خود پروتکل ماتریس را قرمز می‌کند.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "a commit that only touches .agents/board.json no longer invalidates the newest Wave 9 artifact",
+        "a commit that touches src/ still invalidates it (the gate keeps its teeth)",
+        "the before/after run of the failing test is recorded with the exact command and output"
+      ],
+      "evidence_required": [
+        "the failing test name and message before the change on a board-only commit",
+        "the passing run after the change on the same tree",
+        "the synthetic src/ change that still fails after the change"
+      ],
+      "exclusive_paths": [
+        "tests/architecture/test_wave9_benchmark_evidence.py"
+      ],
+      "owner_hint": "",
+      "agent_branch": "arena/wave9-board-evidence-20261212",
+      "claimed_at": "2026-12-13T00:27:55Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": ""
     }
   ],
   "deferred_log": [
