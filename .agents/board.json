@@ -1495,6 +1495,22 @@
         "docs/engineering/SCRIPT_DISPOSITION_REGISTRY.md",
         "docs/audits/benchmarks/"
       ]
+    },
+    {
+      "id": "l4-parity-determinism",
+      "description": "The L4 certification verdict must be a deterministic function of the declared evidence: every wall-clock, latency and module-global input to the ledger store and its SPRT/burn-rate path is enumerated, and per-certification_id refusal diagnostics survive a second refusal.",
+      "paths": [
+        "src/nexus_ai_agent/verification/l4_canary_and_replay/",
+        "tests/verification/l4_canary_and_replay/",
+        "OPERATION_TRUTH.json"
+      ]
+    },
+    {
+      "id": "wave9-evidence-policy",
+      "description": "What counts as code for head-bound Wave 9 evidence: the coordination board, the contract and dated audit records are evidence, so a claim never invalidates a benchmark artifact.",
+      "paths": [
+        "tests/architecture/test_wave9_benchmark_evidence.py"
+      ]
     }
   ],
   "claims": [
@@ -9720,6 +9736,167 @@
       "gates_owner": false,
       "generation": 1,
       "note": "DEFERRED 2026-12-06: the authoritative queue is SQLite-only (InProcessJobQueue); no PostgreSQL queue adapter or migration target exists. SQLite trigger invariant is implemented and tested. Resume only if a PostgreSQL queue adapter is introduced."
+    },
+    {
+      "task": "task-4xx-l4-parity-determinism",
+      "title": "Make the 3.10 L4 certification parity verdict deterministic and keep per-id refusal diagnostics",
+      "title_fa": "قطعی‌سازی حکم برابری L4 روی 3.10 و نگه‌داشتن تشخیص‌های رد به تفکیک گواهی",
+      "zone": "l4-parity-determinism",
+      "priority": "P0",
+      "status": "active",
+      "scope": "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py::test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants asserts b_good.certified is True while the measured trial latency is wall-clock; NEXUS_L4_CERT_DIAGNOSTICS writes one shared ci-artifacts/l4-certification-diagnostics.json overwritten by every refusal.",
+      "scope_fa": "حکم گواهی L4 به تأخیر اندازه‌گیری‌شدهٔ ساعت دیواری وابسته است و تشخیص‌ها با هر رد بازنویسی می‌شوند؛ باید ورودی‌ها تزریق‌شدنی و شواهد به تفکیک certification_id باشند.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "50/50 identical verdicts for the parity test on CPython 3.10 and 3.12 under load",
+        "the refusal diagnostics are stored per certification_id and name the refusing gate",
+        "the determinism fix is proven load-bearing: reverting it reproduces the refusal, keeping it passes",
+        "CI python-parity is green on 3.10, 3.11 and 3.12 for the PR head"
+      ],
+      "evidence_required": [
+        "exact loop command, iteration count, per-version verdict tally and the SHA it ran against",
+        "the diagnostics file path produced per certification_id for a deliberately refused certification",
+        "the revert experiment: command, observed refusal, and the passing run with the fix"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/verification/l4_canary_and_replay/",
+        "tests/verification/l4_canary_and_replay/"
+      ],
+      "owner_hint": "",
+      "agent_branch": "arena/parity-determinism-l4-20261212",
+      "claimed_at": "2026-12-12T23:23:15Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": ""
+    },
+    {
+      "task": "task-4xy-agents-md-refresh-20261212",
+      "title": "Rebase PR #7 and refresh only the stale AGENTS.md facts (header, board summary, wave list, dead PR refs)",
+      "title_fa": "ریبیس PR #7 و به‌روزرسانی فقط واقعیت‌های کهنهٔ AGENTS.md",
+      "zone": "docs-architecture",
+      "priority": "P1",
+      "status": "active",
+      "scope": "PR #7 (openhands/agents-md-2026-W50) is CONFLICTING and two merges behind main 754f7216; AGENTS.md still carries the 2026-10-06/b733fb0 header, the pasted board table, the wave-4 list and PR numbers that belong to the old bot523h repository.",
+      "scope_fa": "شاخهٔ PR #7 دو مرج عقب است و AGENTS.md هنوز سرصفحهٔ کهنه، جدول تخته، فهرست موج ۴ و شماره‌های PR مخزن قدیم را دارد.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "the rebased PR #7 diff is AGENTS.md only and applies cleanly on current main",
+        "the board summary matches scripts/agent_board.py show (215 claims: 92 done, 65 queued, 24 expired, 14 completed_merged, 6 completed_released, 4 deferred)",
+        "no reference to an old-repository PR or issue number (#126, #183, #184, #236) remains",
+        "the five rules and the evidence rules are unchanged, and tests/unit/test_docs_integrity.py passes"
+      ],
+      "evidence_required": [
+        "the rebase commands, the resolved-conflict list and the resulting git diff --stat",
+        "the agent_board.py show tally compared with the numbers written in AGENTS.md",
+        "pytest -q tests/unit/test_docs_integrity.py output and the SHA it ran against"
+      ],
+      "exclusive_paths": [
+        "AGENTS.md"
+      ],
+      "owner_hint": "",
+      "agent_branch": "openhands/agents-md-2026-W50",
+      "claimed_at": "2026-12-12T23:33:04Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "docs/README.md is leased by PR #11 (audio-surface-01); the AGENTS.md refresh needs no index change because it adds no document."
+    },
+    {
+      "task": "task-4xz-branch-hygiene-20261212",
+      "title": "Classified inventory of 345 remote branches with tree-comparison proofs, plus the stranded-issue carry-over",
+      "title_fa": "فهرست طبقه‌بندی‌شدهٔ ۳۴۵ شاخهٔ ریموت با اثبات مقایسهٔ درخت، و انتقال موضوع‌های جامانده",
+      "zone": "docs-architecture",
+      "priority": "P1",
+      "status": "active",
+      "scope": "345 remote branches exist and 194 carry commits main does not have; nothing distinguishes superseded from abandoned from valuable, and the stranded issues/PRs of bot523h/nexus-ai-agent were never carried over.",
+      "scope_fa": "۳۴۵ شاخهٔ ریموت وجود دارد و ۱۹۴ شاخه کامیت‌هایی دارند که main ندارد؛ تفکیک شاخه‌های منسوخ/رهاشده/ارزشمند وجود ندارد و موضوع‌های جاماندهٔ مخزن قدیم منتقل نشده‌اند.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "every one of the 345 branches carries a class, commits ahead/behind, last commit date and a tree/blob proof of whether its content is already on main",
+        "the two named valuable branches (arena/foundation-census-l1-20261205, arena/513b1ebe-nexus-ai-agent) have a live verdict in this repository",
+        "no branch is deleted without a recorded supersession proof",
+        "the stranded items (bot523h#239, #236, #85, #387, #390) are carried over with their evidence and either open with a reason or closed with a proof"
+      ],
+      "evidence_required": [
+        "the generator commands (git fetch of branch tips, GitHub compare API) and the resulting counts",
+        "the ledger file path and its row count",
+        "the created issue/PR numbers with their URLs"
+      ],
+      "exclusive_paths": [
+        "docs/audits/branch-inventory-2026-12-12.json"
+      ],
+      "owner_hint": "",
+      "agent_branch": "arena/branch-hygiene-20261212",
+      "claimed_at": "2026-12-12T23:58:36Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "The human-readable summary lives in the PR body: docs/README.md is leased by PR #11, and a new docs/*.md would fail tests/unit/test_docs_integrity.py until it is indexed there."
+    },
+    {
+      "task": "task-4xa-authority-decision-20261212",
+      "title": "Record the repository authority decision: loopyy1x-sudo/nexus-ai-agent is the single authority",
+      "title_fa": "ثبت تصمیم مرجعیت مخزن: loopyy1x-sudo/nexus-ai-agent تنها مرجع است",
+      "zone": "docs-architecture",
+      "priority": "P2",
+      "status": "active",
+      "scope": "Two repositories hold the same history (bot523h/nexus-ai-agent and loopyy1x-sudo/nexus-ai-agent) and only one has moved; no decision entry says which one an agent must read, what happens to the other, or how to tell them apart.",
+      "scope_fa": "دو مخزن همین تاریخچه را دارند و فقط یکی جلو رفته است؛ هیچ تصمیم ثبت‌شده‌ای نمی‌گوید کدام مرجع است، با دیگری چه می‌شود، و عامل بعدی چگونه آن دو را از هم تشخیص دهد.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "one decision entry (D-0049) names loopyy1x-sudo/nexus-ai-agent as the single authority with a reproducible proof of the migration direction",
+        "the entry states what happens to bot523h/nexus-ai-agent and where its stranded issues/PRs now live",
+        "the entry gives a check a future agent can run to tell the two apart",
+        "the decision log still passes tests/unit/test_docs_integrity.py and tests/unit/test_decision_log_contract.py"
+      ],
+      "evidence_required": [
+        "the compare call proving the old main tip is an ancestor of this main (status/ahead_by/behind_by)",
+        "the exact file path and section heading of the entry",
+        "the gate command and its observed result"
+      ],
+      "exclusive_paths": [
+        "docs/architecture/adr/0014-repository-authority.md",
+        "docs/architecture/adr/README.md"
+      ],
+      "owner_hint": "",
+      "agent_branch": "arena/decision-authority-20261212",
+      "claimed_at": "2026-12-13T00:01:47Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "docs/DECISION_LOG.md is leased by PR #11 (audio-surface-01) and check exits 1 for it. Per AGENTS.md §7 and docs/architecture/adr/README.md rule 3, a decision about the documentation/board layer belongs in docs/architecture/adr/, not the behaviour log, so the record lives in ADR-0014 and no DECISION_LOG mirror is required."
+    },
+    {
+      "task": "task-4xb-wave9-board-evidence-20261212",
+      "title": "The coordination board is evidence, not code: a board claim must not invalidate head-bound benchmark evidence",
+      "title_fa": "تختهٔ هماهنگی شاهد است نه کد: ثبت ادعا نباید شاهد بنچمارک متصل به HEAD را باطل کند",
+      "zone": "wave9-evidence-policy",
+      "priority": "P0",
+      "status": "active",
+      "scope": "EVIDENCE_ONLY_PATHS in tests/architecture/test_wave9_benchmark_evidence.py omits .agents/, so every board claim committed after the newest Wave 9 artifact makes that artifact stop being head-bound and python-parity fails on all three versions. AGENTS.md rule 1 requires that commit, so the protocol itself reds the matrix.",
+      "scope_fa": "فهرست EVIDENCE_ONLY_PATHS در تست شاهد Wave 9 مسیر .agents/ را ندارد؛ بنابراین هر ثبت ادعا در تخته پس از آخرین آرتیفکت Wave 9 باعث می‌شود آرتیفکت دیگر به HEAD متصل نباشد و python-parity روی هر سه نسخه قرمز شود. قانون ۱ AGENTS.md همان کامیت را الزام می‌کند، پس خود پروتکل ماتریس را قرمز می‌کند.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "a commit that only touches .agents/board.json no longer invalidates the newest Wave 9 artifact",
+        "a commit that touches src/ still invalidates it (the gate keeps its teeth)",
+        "the before/after run of the failing test is recorded with the exact command and output"
+      ],
+      "evidence_required": [
+        "the failing test name and message before the change on a board-only commit",
+        "the passing run after the change on the same tree",
+        "the synthetic src/ change that still fails after the change"
+      ],
+      "exclusive_paths": [
+        "tests/architecture/test_wave9_benchmark_evidence.py"
+      ],
+      "owner_hint": "",
+      "agent_branch": "arena/wave9-board-evidence-20261212",
+      "claimed_at": "2026-12-13T00:27:55Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": ""
     }
   ],
   "deferred_log": [
