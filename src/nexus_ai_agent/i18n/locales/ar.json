@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *نکته:* با `/image <توضیح>` عکس بساز!\n\nمثال: `/image یک گربه در فضا digital-art`\n\nاستایل‌ها: realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 پیامت رو بفرست و چت رو شروع کن!",
   "onboarding.explore_hint": "🗺️ **همه دستورات:**\n\n🤖 `/ai` — چت با Gemini\n🎨 `/image` — ساخت عکس\n🔊 `/tts` — متن به صدا\n☁️ `/cloud` — آپلود فایل\n🔗 `/referral` — دعوت دوستان\n🎮 `/quiz` — بازی\n🌐 `/language` — تغییر زبان\n❓ `/help` — لیست کامل دستورات",
-  "creative.invalid_command": "❌ أمر استوديو غير معروف. جرّب /edit أو /caption أو /grade.",
+  "creative.invalid_command": "❌ أمر استوديو غير معروف. جرّب /edit أو /caption أو /grade أو /audio.",
   "creative.invalid_operation": "❌ عملية غير مدعومة لـ /{command}. الخيارات: {operations}",
   "creative.not_replied": "❌ رُدَّ على رسالة فيديو (أو صوت) بهذا الأمر.",
   "creative.limit_exceeded": "❌ يجب ألا تتجاوز مدة الوسائط {max_seconds} ثانية.",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ محرك العرض غير مثبَّت في هذا النشر.",
   "creative.failed.internal": "❌ حدث خطأ داخلي؛ التفاصيل متاحة للفريق.",
   "creative.request_conflict": "♻️ سبق إدراج هذه الرسالة بوسائط مختلفة. أرسل الوسائط الجديدة في رسالة جديدة.",
-  "creative.failed.artifact_binding_failed": "❌ تعذّر ربط الناتج المنشور بالمراجعة الدقيقة للمشروع، لذلك رُفض العرض. أعد إرسال الأمر."
+  "creative.failed.artifact_binding_failed": "❌ تعذّر ربط الناتج المنشور بالمراجعة الدقيقة للمشروع، لذلك رُفض العرض. أعد إرسال الأمر.",
+  "creative.failed.no_audio_stream": "❌ لا يحتوي هذا الوسائط على مسار صوتي قابل للقراءة؛ أرسل فيديو أو ملفًا صوتيًا يحتوي على صوت.",
+  "creative.failed.no_tempo": "❌ لم يتم قياس إيقاع موثوق؛ أرسل مقطعًا بإيقاع واضح.",
+  "creative.audio.queued": "🎧 تمت إضافة /audio {operation} إلى قائمة الانتظار — المهمة {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}: {lufs} LUFS، {dbtp} dBTP، {lra} LU. للتنفيذ أرسل /audio normalize {profile} confirm",
+  "creative.audio.confirm_required": "⚠️ التطبيع يتطلب تأكيدًا صريحًا: أضف `confirm` إلى الأمر.",
+  "creative.audio.denoise_status": "🧹 تم تقليل الضوضاء بقوة {strength}.",
+  "creative.audio.beats_result": "🥁 الإيقاع المقاس: {bpm} BPM، {count} نبضة. تم إرفاق beats.json.",
+  "creative.audio.no_audio_stream": "❌ لا يوجد مسار صوتي قابل للقراءة في هذا الملف.",
+  "creative.audio.no_tempo": "❌ لم يتم العثور على إيقاع واضح؛ لم يُكتب شيء.",
+  "creative.audio.invalid_args": "❌ وسائط صوتية غير صالحة. الاستخدام: /audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} جاهز.",
+  "creative.audio.failed": "❌ فشل /audio {operation} ({code})."
 }

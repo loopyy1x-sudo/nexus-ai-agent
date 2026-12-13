@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *टिप:* इमेज बनाने के लिए `/image <विवरण>` इस्तेमाल करें!\n\nआज़माएं: `/image अंतरिक्ष में बिल्ली digital-art`\n\nस्टाइल: realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 चैट शुरू करने के लिए कोई संदेश भेजें!",
   "onboarding.explore_hint": "🗺️ **सभी कमांड:**\n\n🤖 `/ai` — Gemini से चैट\n🎨 `/image` — इमेज बनाएं\n🔊 `/tts` — टेक्स्ट से वाणी\n☁️ `/cloud` — फ़ाइलें अपलोड करें\n🔗 `/referral` — दोस्तों को आमंत्रित करें\n🎮 `/quiz` — खेलें\n🌐 `/language` — भाषा बदलें\n❓ `/help` — पूरी कमांड सूची",
-  "creative.invalid_command": "❌ अज्ञात स्टूडियो कमांड। /edit, /caption या /grade का उपयोग करें।",
+  "creative.invalid_command": "❌ अज्ञात स्टूडियो कमांड। /edit, /caption, /grade या /audio का उपयोग करें।",
   "creative.invalid_operation": "❌ /{command} के लिए यह कार्रवाई समर्थित नहीं है। विकल्प: {operations}",
   "creative.not_replied": "❌ इस कमांड को किसी वीडियो (या ऑडियो) संदेश के जवाब में भेजें।",
   "creative.limit_exceeded": "❌ मीडिया अधिकतम {max_seconds} सेकंड का होना चाहिए।",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ इस डिप्लॉयमेंट पर रेंडर इंजन इंस्टॉल नहीं है।",
   "creative.failed.internal": "❌ आंतरिक त्रुटि हुई; विवरण टीम को दिखाई देता है।",
   "creative.request_conflict": "♻️ यह संदेश पहले ही भिन्न मीडिया के साथ कतार में जुड़ चुका है। नया मीडिया नए संदेश में भेजें।",
-  "creative.failed.artifact_binding_failed": "❌ प्रकाशित आर्टिफ़ैक्ट को प्रोजेक्ट के सटीक रिवीज़न से बाँधा नहीं जा सका, इसलिए रेंडर अस्वीकार कर दिया गया। कमांड दोबारा भेजें।"
+  "creative.failed.artifact_binding_failed": "❌ प्रकाशित आर्टिफ़ैक्ट को प्रोजेक्ट के सटीक रिवीज़न से बाँधा नहीं जा सका, इसलिए रेंडर अस्वीकार कर दिया गया। कमांड दोबारा भेजें।",
+  "creative.failed.no_audio_stream": "❌ इस मीडिया में पढ़ने योग्य ऑडियो स्ट्रीम नहीं है; ध्वनि वाला वीडियो या ऑडियो फ़ाइल भेजें।",
+  "creative.failed.no_tempo": "❌ कोई विश्वसनीय टेम्पो मापा नहीं जा सका; स्पष्ट बीट वाला ट्रैक भेजें।",
+  "creative.audio.queued": "🎧 /audio {operation} कतार में — जॉब {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}: {lufs} LUFS, {dbtp} dBTP, {lra} LU. चलाने के लिए /audio normalize {profile} confirm भेजें",
+  "creative.audio.confirm_required": "⚠️ नॉर्मलाइज़ेशन के लिए स्पष्ट पुष्टि चाहिए: कमांड में `confirm` जोड़ें।",
+  "creative.audio.denoise_status": "🧹 {strength} तीव्रता पर शोर हटाया गया।",
+  "creative.audio.beats_result": "🥁 मापा गया टेम्पो: {bpm} BPM, {count} बीट। beats.json संलग्न।",
+  "creative.audio.no_audio_stream": "❌ इस फ़ाइल में पढ़ने योग्य ऑडियो स्ट्रीम नहीं है।",
+  "creative.audio.no_tempo": "❌ स्पष्ट टेम्पो नहीं मिला; कुछ नहीं लिखा गया।",
+  "creative.audio.invalid_args": "❌ अमान्य ऑडियो आर्ग्युमेंट। उपयोग: /audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} तैयार है।",
+  "creative.audio.failed": "❌ /audio {operation} विफल ({code})।"
 }
