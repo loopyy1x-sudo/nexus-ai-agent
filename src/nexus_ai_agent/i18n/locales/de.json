@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *Tipp:* Nutze `/image <Beschreibung>` zum Generieren von Bildern!\n\nVersuch: `/image eine Katze im Weltraum digital-art`\n\nStile: realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 Sende eine Nachricht, um zu chatten!",
   "onboarding.explore_hint": "🗺️ **Alle Befehle:**\n\n🤖 `/ai` — Chat mit Gemini\n🎨 `/image` — Bilder generieren\n🔊 `/tts` — Text zu Sprache\n☁️ `/cloud` — Dateien hochladen\n🔗 `/referral` — Freunde einladen\n🎮 `/quiz` — Spielen\n🌐 `/language` — Sprache ändern\n❓ `/help` — Vollständige Befehlsliste",
-  "creative.invalid_command": "❌ Unbekannter Studio-Befehl. Nutze /edit, /caption oder /grade.",
+  "creative.invalid_command": "❌ Unbekannter Studio-Befehl. Nutze /edit, /caption, /grade oder /audio.",
   "creative.invalid_operation": "❌ Vorgang für /{command} nicht unterstützt. Optionen: {operations}",
   "creative.not_replied": "❌ Antworte mit diesem Befehl auf eine Video- (oder Audio-)Nachricht.",
   "creative.limit_exceeded": "❌ Das Medium darf höchstens {max_seconds} Sekunden lang sein.",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ Die Render-Engine ist in dieser Bereitstellung nicht installiert.",
   "creative.failed.internal": "❌ Ein interner Fehler ist aufgetreten; Details sind für das Team sichtbar.",
   "creative.request_conflict": "♻️ Diese Nachricht wurde bereits mit anderen Medien eingereiht. Sende die neuen Medien als neue Nachricht.",
-  "creative.failed.artifact_binding_failed": "❌ Das veröffentlichte Artefakt konnte nicht an die exakte Projektversion gebunden werden, daher wurde das Rendern abgelehnt. Senden Sie den Befehl erneut."
+  "creative.failed.artifact_binding_failed": "❌ Das veröffentlichte Artefakt konnte nicht an die exakte Projektversion gebunden werden, daher wurde das Rendern abgelehnt. Senden Sie den Befehl erneut.",
+  "creative.failed.no_audio_stream": "❌ Dieses Medium hat keinen lesbaren Audiostream; sende ein Video oder eine Audiodatei mit Ton.",
+  "creative.failed.no_tempo": "❌ Es konnte kein verlässliches Tempo gemessen werden; sende einen Track mit klarem Beat.",
+  "creative.audio.queued": "🎧 /audio {operation} eingereiht — Job {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}: {lufs} LUFS, {dbtp} dBTP, {lra} LU. Zum Ausführen: /audio normalize {profile} confirm",
+  "creative.audio.confirm_required": "⚠️ Die Normalisierung braucht eine ausdrückliche Bestätigung: `confirm` an den Befehl anhängen.",
+  "creative.audio.denoise_status": "🧹 Rauschunterdrückung mit Stärke {strength} angewendet.",
+  "creative.audio.beats_result": "🥁 Gemessenes Tempo: {bpm} BPM, {count} Beats. beats.json angehängt.",
+  "creative.audio.no_audio_stream": "❌ Kein lesbarer Audiostream in dieser Datei.",
+  "creative.audio.no_tempo": "❌ Kein klares Tempo gefunden; es wurde nichts geschrieben.",
+  "creative.audio.invalid_args": "❌ Ungültige Audio-Argumente. Verwendung: /audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} ist fertig.",
+  "creative.audio.failed": "❌ /audio {operation} fehlgeschlagen ({code})."
 }

@@ -73,6 +73,25 @@ def _failure_class_line(status: Any, lang: str) -> str:
     return head + "\n"
 
 
+async def _send_audio_artifact(bot: Any, *, chat_id: int, path: Any, caption: str) -> None:
+    """Deliver an audio artifact, degrading to a document when audio is refused.
+
+    ``send_audio`` is the right channel for a playable track, but a client (or a
+    bot double) may not support it; the bytes are the artifact, so a document
+    delivery is an honest fallback, never a dropped result.
+    """
+    send_audio = getattr(bot, "send_audio", None)
+    if send_audio is not None:
+        try:
+            with path.open("rb") as handle:
+                await send_audio(chat_id=chat_id, audio=handle, caption=caption)
+            return
+        except Exception:  # noqa: BLE001 - fall back to the document channel
+            logger.warning("creative_audio_delivery_fallback", exc_info=True)
+    with path.open("rb") as handle:
+        await bot.send_document(chat_id=chat_id, document=handle, caption=caption)
+
+
 async def _notify_creative_completion(completion: Any, token: str) -> None:
     """task-166 (P0-B): deliver one-shot /edit·/caption·/grade results.
 
@@ -117,7 +136,19 @@ async def _notify_creative_completion(completion: Any, token: str) -> None:
             )
             await bot.send_message(chat_id=chat_id, text=text)
             return
-        caption = i18n.t("creative.completed", lang=lang, command=command, operation=operation)
+        measured_operation = str(result.get("operation") or "")
+        if measured_operation.startswith("audio."):
+            if measured_operation == "audio.remove_noise":
+                measurement = result.get("audio_measurement") or {}
+                caption = i18n.t(
+                    "creative.audio.denoise_status",
+                    lang=lang,
+                    strength=measurement.get("strength", "—"),
+                )
+            else:
+                caption = i18n.t("creative.audio.result_ready", lang=lang, operation=operation)
+        else:
+            caption = i18n.t("creative.completed", lang=lang, command=command, operation=operation)
         artifact = result.get("artifact_path")
         if artifact and Path(str(artifact)).exists():
             path = Path(str(artifact))
@@ -130,6 +161,23 @@ async def _notify_creative_completion(completion: Any, token: str) -> None:
                         caption=caption,
                         duration=int(duration_us / 1_000_000) if duration_us else None,
                     )
+            elif result.get("artifact_kind") == "audio":
+                await _send_audio_artifact(bot, chat_id=chat_id, path=path, caption=caption)
+            elif str(result.get("operation") or "") == "audio.detect_beats":
+                # The measured tempo is the user-facing result; the JSON document
+                # is the evidence.  A document-only delivery would hide the number.
+                measurement = result.get("audio_measurement") or {}
+                await bot.send_message(
+                    chat_id=chat_id,
+                    text=i18n.t(
+                        "creative.audio.beats_result",
+                        lang=lang,
+                        bpm=measurement.get("tempo_bpm", "—"),
+                        count=measurement.get("total_beats", 0),
+                    ),
+                )
+                with path.open("rb") as handle:
+                    await bot.send_document(chat_id=chat_id, document=handle, caption=caption)
             else:
                 with path.open("rb") as handle:
                     await bot.send_document(chat_id=chat_id, document=handle, caption=caption)

@@ -40,6 +40,8 @@ import os
 import re
 import shutil
 import stat
+import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -53,6 +55,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from nexus_ai_agent.application.creative_intent import CanonicalCreativeIntent
 from nexus_ai_agent.application.principal import PrincipalId
 from nexus_ai_agent.config.settings import get_settings
+from nexus_ai_agent.nagar.creative.handoff import AUDIO_SURFACE_TO_CANONICAL
 from nexus_ai_agent.observability.logging import get_logger
 
 logger = get_logger(__name__)
@@ -79,6 +82,12 @@ SURFACE_TO_CANONICAL: dict[tuple[str, str], str] = {
     ("grade", "exposure"): "color.adjust_exposure",
     ("grade", "proxy"): "delivery.make_proxy_480p",
     ("grade", "otio"): "delivery.export_otio",
+    # AUDIO-SURFACE-01: the three audio operations the pack already implements.
+    # The surface tokens are literal, so a hand-queued row cannot invent a
+    # fourth audio operation (``audio.remove_vocal`` stays an honest refusal).
+    ("audio", "beats"): "audio.detect_beats",
+    ("audio", "normalize"): "audio.normalize_loudness",
+    ("audio", "denoise"): "audio.remove_noise",
 }
 
 #: Server-controlled EXPERIMENTAL-pack opt-in (task-183 trust boundary).
@@ -97,6 +106,11 @@ EXPERIMENTAL_OPT_IN_OPERATIONS: frozenset[str] = frozenset(
         "color.adjust_exposure",
         "delivery.make_proxy_480p",
         "delivery.export_otio",
+        # ``nexus.audio.studio`` is EXPERIMENTAL (lifecycle table): the three
+        # audio operations need the server-side opt-in like the delivery pack.
+        "audio.detect_beats",
+        "audio.normalize_loudness",
+        "audio.remove_noise",
     }
 )
 
@@ -146,6 +160,12 @@ ERROR_CODES: frozenset[str] = frozenset(
         # revision, an artifact already bound to a different revision, or an
         # unwritable binding). Fail closed: never a success without provenance.
         "artifact_binding_failed",
+        # AUDIO-SURFACE-01: the staged container has no decodable audio stream
+        # (refused before dispatch), or the beat detector found no trustworthy
+        # tempo (silence/noise-only). Both are typed user failures — never a
+        # fabricated artifact with default values.
+        "no_audio_stream",
+        "no_tempo",
     }
 )
 
@@ -173,7 +193,7 @@ class CreativeRenderPayload(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    command: Literal["edit", "caption", "grade"]
+    command: Literal["edit", "caption", "grade", "audio"]
     operation: str = Field(min_length=1)
     args: list[str] = Field(default_factory=list)
     workspace_dir: str = Field(min_length=1)
@@ -490,9 +510,20 @@ def _guarded_input(payload: CreativeRenderPayload, workspace: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def _build_project(*, payload: CreativeRenderPayload, duration_us: int, sha256: str) -> Any:  # noqa: ANN401
+def _build_project(
+    *,
+    payload: CreativeRenderPayload,
+    duration_us: int,
+    sha256: str,
+    media_kind: Literal["video", "audio"] = "video",
+) -> Any:  # noqa: ANN401
     """One asset ("src") + an empty main timeline — the minimal central state
-    a pack operation can lawfully mutate."""
+    a pack operation can lawfully mutate.
+
+    ``media_kind`` is the *measured* kind of the staged bytes: the audio branch
+    registers "audio", every legacy video branch keeps "video".  A hard-coded
+    "video" made every audio asset lie about itself (F3).
+    """
     from nexus_ai_agent.creative.studio.models import (
         AssetRecord,
         Playhead,
@@ -513,7 +544,7 @@ def _build_project(*, payload: CreativeRenderPayload, duration_us: int, sha256: 
     )
     src = AssetRecord(
         asset_id=SOURCE_ASSET_ID,
-        media_kind="video",
+        media_kind=media_kind,
         content_sha256=sha256,
         duration_us=duration_us,
         parent_asset_ids=(),
@@ -556,20 +587,78 @@ def _engine_ports_for(operation: str | None) -> dict[str, Any]:
     return build_engine_ports([engine])
 
 
-def _audio_engine_for(operation: str | None) -> Any:  # noqa: ANN401
+def _audio_media_root(workspace: Path, input_path: Path, expected_sha256: str | None) -> Path:
+    """Stage the VERIFIED input as ``<workspace>/audio_src/src<suffix>``.
+
+    ``LocalDirectorySourceCatalog`` resolves ``<media_root>/src.<ext>``, while
+    the surface stages the input as ``input-<digest><suffix>`` (F2).  The bytes
+    are hardlinked (copied when the filesystem refuses a link, e.g. a
+    cross-device workspace) under exactly the name the catalog expects, and the
+    digest is re-measured *after* staging: the engine never reads bytes the
+    worker did not verify.
+
+    The media root is always a child of the job's guarded workspace — never an
+    env/cwd-derived default (the old ``build_native_audio_engine("", "")``
+    fallback silently wrote into ``cwd/.nagar``).
+    """
+    from nexus_ai_agent.creative.audio_engine.execution import AUDIO_SUFFIXES
+
+    suffix = input_path.suffix.lower()
+    if suffix not in AUDIO_SUFFIXES:
+        raise CreativeRenderError(
+            "no_audio_stream", f"unsupported audio container {suffix or '<none>'!r}"
+        )
+    media_root = workspace / "audio_src"
+    refuse_symlinked_node(media_root, "audio media root")
+    media_root.mkdir(parents=True, exist_ok=True)
+    if not _resolved_within(media_root, workspace):
+        raise CreativeRenderError("invalid_request", "audio media root escapes the workspace")
+    destination = media_root / f"{SOURCE_ASSET_ID}{suffix}"
+    if destination.is_symlink():
+        raise CreativeRenderError(
+            "invalid_request", f"audio source link is a symlink: {destination}"
+        )
+    destination.unlink(missing_ok=True)
+    try:
+        os.link(input_path, destination)
+    except OSError:
+        shutil.copy2(input_path, destination)
+    _verify_input_digest(destination, expected_sha256)
+    return media_root
+
+
+def _audio_engine_for(
+    operation: str | None,
+    *,
+    workspace: Path | None = None,
+    input_path: Path | None = None,
+    input_sha256: str | None = None,
+) -> Any:  # noqa: ANN401
     """Compose the audio engine for an engine-backed operation (else ``None``).
 
     ``None`` is deliberate for every other operation: a state-only handler must
     never be handed a process-spawning engine it does not need, and a caller
     cannot smuggle one in.  When the operation *does* need an engine the engine
-    is built here; if FFmpeg is missing the engine reports ``UNAVAILABLE`` and
-    the handler answers honestly (``UNAVAILABLE``), it does not crash the job.
+    is built here with **job-scoped** roots; if FFmpeg is missing the engine
+    reports ``UNAVAILABLE`` and the handler answers honestly, it does not crash
+    the job.
+
+    Without job-scoped roots the function returns ``None`` instead of falling
+    back to the engine's env/cwd defaults: a dispatch with no verified,
+    contained media is refused by the pack as ``UNAVAILABLE`` — never run
+    against whatever happens to sit in the process's working directory.
     """
     if operation not in AUDIO_ENGINE_OPERATIONS:
         return None
+    if workspace is None or input_path is None:
+        return None
     from nexus_ai_agent.creative.audio_engine.execution import build_native_audio_engine
 
-    return build_native_audio_engine(workspace_root="", media_root="")
+    media_root = _audio_media_root(workspace, input_path, input_sha256)
+    return build_native_audio_engine(
+        workspace_root=str(workspace / "audio_rt"),
+        media_root=str(media_root),
+    )
 
 
 def build_job_bus(
@@ -667,6 +756,8 @@ def _dispatch(
     idempotency_key: str,
     trace_id: str | None = None,
     canonical: _CanonicalExecution | None = None,
+    audio_engine: Any = None,  # noqa: ANN401
+    media_kind: Literal["video", "audio"] = "video",
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Registry lookup → bus dispatch; returns output plus schema-2 evidence.
 
@@ -687,6 +778,11 @@ def _dispatch(
     use the persistent directory both before media work and here inside the
     bus; the returned evidence comes only from the resulting command, result
     and transaction history.
+
+    ``audio_engine`` and ``media_kind`` are explicit so the audio branch can
+    hand the bus a *job-scoped* engine and describe the source honestly.  Their
+    defaults keep every pre-existing caller byte-identical: a video dispatch
+    composes no engine and registers ``media_kind="video"``.
     """
     from nexus_ai_agent.creative.studio.authorization import ProjectAccess
     from nexus_ai_agent.creative.studio.models import (
@@ -750,7 +846,7 @@ def _dispatch(
             project_id=project.project_id,
             ref_id=SOURCE_ASSET_ID,
             metadata=InputRefMetadata(
-                media_kind="video",
+                media_kind=media_kind,
                 content_sha256=project.assets[0].content_sha256,
             ),
         )
@@ -763,9 +859,13 @@ def _dispatch(
         project,
         operation=operation,
         authorizer=authorizer,
-        audio_engine=_audio_engine_for(operation),
+        audio_engine=(audio_engine if audio_engine is not None else _audio_engine_for(operation)),
     )
     schema_version: Literal[1, 2] = 2 if canonical is not None else 1
+    # Level C is carried by the *validated* input, and only for the one
+    # operation whose permission level is CONFIRMATION: a row cannot confirm a
+    # different operation by smuggling the key.
+    confirmed = operation == "audio.normalize_loudness" and input_data.get("confirmed") is True
     command = TypedCommand(
         schema_version=schema_version,
         command_id=f"cmd-{idempotency_key}-{operation}",
@@ -779,6 +879,7 @@ def _dispatch(
         preconditions=preconditions,
         trace_id=(canonical.intent.proposal_id if canonical is not None else trace_id),
         idempotency_key=idempotency_key,
+        confirmed=confirmed,
     )
     try:
         result = bus.dispatch(command)
@@ -878,6 +979,19 @@ def _operation_inputs(payload: CreativeRenderPayload, duration_us: int) -> dict[
         return {"video_asset_id": SOURCE_ASSET_ID, "output_asset_id": "proxy-480p"}
     if payload.operation == "otio":
         return {"frame_rate": 24.0}
+    if payload.operation in AUDIO_SURFACE_TO_CANONICAL:
+        # One argv->input mapping for surface, handoff and worker (no drift):
+        # the canonical intent's input and this recomputation call the same
+        # function with the same argv.
+        from nexus_ai_agent.nagar.creative.handoff import (
+            HandoffRefusal,
+            audio_operation_inputs,
+        )
+
+        try:
+            return audio_operation_inputs(payload.operation, payload.args)
+        except HandoffRefusal as exc:
+            raise CreativeRenderError("invalid_request", str(exc)) from exc
     raise CreativeRenderError("unsupported_operation", payload.operation)
 
 
@@ -889,9 +1003,10 @@ def _canonical_execution(
 
     if payload.schema_version == 1:
         return None
-    if canonical_id != "timeline.trim":
+    if canonical_id != "timeline.trim" and canonical_id not in AUDIO_ENGINE_OPERATIONS:
         raise CreativeRenderError(
-            "unsupported_operation", "schema 2 currently supports timeline.trim only"
+            "unsupported_operation",
+            "schema 2 currently supports timeline.trim and the audio operations only",
         )
     assert payload.principal_id is not None
     assert payload.project_id is not None
@@ -1194,6 +1309,244 @@ async def _run_caption_branch(
         "output_asset_id": "captions",
         "workspace_dir": str(workspace),
     }
+
+
+#: The beats document's schema id.  A versioned document (never a loose dict) so
+#: a consumer can refuse a shape it does not understand.
+BEATS_DOCUMENT_SCHEMA = "nagar.beats.v1"
+
+
+def _refuse_existing_artifact(path: Path) -> None:
+    """Fail closed instead of replacing a file this attempt did not produce."""
+    if path.exists() or path.is_symlink():
+        raise CreativeRenderError("invalid_request", f"artifact already exists: {path}")
+
+
+def _beats_document(
+    *,
+    output: dict[str, Any],
+    duration_us: int,
+    input_sha256: str,
+) -> dict[str, Any]:
+    """The measured ``beats.json`` document — or a typed refusal.
+
+    Every number comes from the engine's measurement (``OperationOutcome``);
+    nothing is defaulted.  ``input_sha256`` is labelled ``INPUT`` so a reader can
+    never mistake the source digest for the artifact's own digest (which is the
+    job result's ``sha256``, measured over this JSON's bytes).
+    """
+    status = str(output.get("execution_status") or "")
+    tempo_bpm = output.get("tempo_bpm")
+    beat_grid = output.get("beat_grid")
+    total_beats = output.get("total_beats")
+    if status != "READY" or not isinstance(tempo_bpm, (int, float)) or isinstance(tempo_bpm, bool):
+        code = "no_audio_stream" if output.get("code") == "REQUIRES_MEDIA_BYTES" else "no_tempo"
+        raise CreativeRenderError(code, str(output.get("detail") or "no tempo could be measured"))
+    if not isinstance(beat_grid, dict) or not isinstance(total_beats, int) or total_beats <= 0:
+        raise CreativeRenderError("no_tempo", "the beat detector produced no usable beat grid")
+    return {
+        "schema": BEATS_DOCUMENT_SCHEMA,
+        "operation": "audio.detect_beats",
+        "execution_status": status,
+        "tempo_bpm": float(tempo_bpm),
+        "total_beats": total_beats,
+        "beat_grid": beat_grid,
+        "tempo_source": str(output.get("tempo_source") or ""),
+        "confidence": output.get("confidence"),
+        "onset_count": output.get("onset_count"),
+        "bpm_window": output.get("bpm_window"),
+        "analyzer": output.get("analyzer"),
+        "duration_us": int(duration_us),
+        "input_sha256": {"role": "INPUT", "value": input_sha256},
+    }
+
+
+def _audio_artifact(
+    *,
+    canonical_id: str,
+    output: dict[str, Any],
+    workspace: Path,
+) -> tuple[Path, str, str]:
+    """Copy the engine's verified artifact into the job workspace.
+
+    The engine publishes into its own ``media/`` directory; the job's artifact
+    is a copy under a stable, kind-derived name.  The copy is accepted only when
+    the *engine's* digest (``content_sha256`` of the published record) equals the
+    bytes on disk — a mismatched or missing file is ``render_failed``, never a
+    result that points at unverified bytes.
+    """
+    from nexus_ai_agent.creative.audio_engine.models import CanonicalStreamProfile
+    from nexus_ai_agent.creative.audio_engine.workspace import RuntimeWorkspace
+    from nexus_ai_agent.creative.slideshow.ffmpeg import sha256_file
+
+    asset_id = output.get("asset_id")
+    verified_sha = output.get("content_sha256")
+    if not isinstance(asset_id, str) or not asset_id:
+        raise CreativeRenderError("render_failed", "the engine published no output asset")
+    if not isinstance(verified_sha, str) or not verified_sha:
+        raise CreativeRenderError("render_failed", "the engine published no content digest")
+    suffix = CanonicalStreamProfile().container
+    published = RuntimeWorkspace(workspace / "audio_rt").media_path(asset_id, suffix=suffix)
+    if not published.is_file():
+        raise CreativeRenderError("render_failed", "the engine's published artifact is missing")
+    if sha256_file(published) != verified_sha:
+        raise CreativeRenderError(
+            "render_failed", "the engine's published bytes do not match its verified digest"
+        )
+    stem = "normalized" if canonical_id == "audio.normalize_loudness" else "denoised"
+    destination = workspace / f"{stem}{suffix}"
+    _refuse_existing_artifact(destination)
+    shutil.copy2(published, destination)
+    if sha256_file(destination) != verified_sha:
+        raise CreativeRenderError("render_failed", "the copied artifact bytes do not verify")
+    return destination, "audio", asset_id
+
+
+async def _run_audio_branch(
+    payload: CreativeRenderPayload,
+    workspace: Path,
+    canonical_id: str,
+    canonical: _CanonicalExecution | None = None,
+) -> dict[str, Any]:
+    """Execute one engine-backed audio operation (F1: never the video lane).
+
+    The staged input is verified, probed for a real audio stream, staged under
+    a job-scoped media root, and dispatched to the pack with a job-scoped
+    engine.  The artifact is then either the engine's verified audio bytes
+    (normalize/denoise) or a measured ``beats.json`` document (detect_beats);
+    the staged source is asserted unchanged afterwards.
+    """
+    from nexus_ai_agent.creative.slideshow.ffmpeg import (
+        FfmpegUnavailableError,
+        probe_video,
+        resolve_ffmpeg_bin,
+        sha256_file,
+    )
+
+    input_path = _guarded_input(payload, workspace)
+    source_sha = sha256_file(input_path)
+    if payload.input_sha256 is not None and source_sha != f"sha256:{payload.input_sha256}":
+        raise CreativeRenderError("input_integrity", "the staged source is not the admitted bytes")
+    try:
+        binary = resolve_ffmpeg_bin()
+    except FfmpegUnavailableError as exc:
+        raise CreativeRenderError("ffmpeg_unavailable", str(exc)) from exc
+    try:
+        probed = probe_video(input_path, binary=binary)
+    except Exception as exc:  # noqa: BLE001 - an unreadable container is a typed refusal
+        raise CreativeRenderError("no_audio_stream", f"unreadable media: {exc}") from exc
+    if not probed.has_audio:
+        raise CreativeRenderError(
+            "no_audio_stream", "the staged container carries no readable audio stream"
+        )
+    duration_us = payload.media_duration_us or probed.duration_us
+    if duration_us <= 0:
+        raise CreativeRenderError("invalid_request", "audio operations need a measured duration")
+
+    engine = _audio_engine_for(
+        canonical_id,
+        workspace=workspace,
+        input_path=input_path,
+        input_sha256=payload.input_sha256,
+    )
+    project = _build_project(
+        payload=payload, duration_us=duration_us, sha256=source_sha, media_kind="audio"
+    )
+    output, execution_evidence = _dispatch(
+        project,
+        operation=canonical_id,
+        input_data=(
+            canonical.input_data
+            if canonical is not None
+            else _operation_inputs(payload, duration_us)
+        ),
+        idempotency_key=payload.idempotency_key,
+        trace_id=_bound_trace_id(payload),
+        canonical=canonical,
+        audio_engine=engine,
+        media_kind="audio",
+    )
+
+    if canonical_id == "audio.detect_beats":
+        document = _beats_document(output=output, duration_us=duration_us, input_sha256=source_sha)
+        out_path = workspace / "beats.json"
+        _refuse_existing_artifact(out_path)
+        _atomic_write_text(
+            out_path,
+            json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        )
+        artifact_kind = "document"
+        output_asset_id = "beats"
+        measured_facts = {
+            "tempo_bpm": document["tempo_bpm"],
+            "total_beats": document["total_beats"],
+            "tempo_source": document["tempo_source"],
+            "confidence": document["confidence"],
+        }
+    elif canonical_id == "audio.normalize_loudness":
+        out_path, artifact_kind, output_asset_id = _audio_artifact(
+            canonical_id="audio.normalize_loudness", output=output, workspace=workspace
+        )
+        measured_facts = {
+            key: output.get(key)
+            for key in (
+                "profile",
+                "target_lufs",
+                "true_peak_db",
+                "measured_integrated_lufs",
+                "measured_true_peak_dbtp",
+                "measured_lra_lu",
+                "loudness_passed",
+                "strength",
+                "preserve_speech",
+                "rms_dbfs",
+                "passport_id",
+            )
+            if output.get(key) is not None
+        }
+    elif canonical_id == "audio.remove_noise":
+        out_path, artifact_kind, output_asset_id = _audio_artifact(
+            canonical_id="audio.remove_noise", output=output, workspace=workspace
+        )
+        measured_facts = {
+            key: output.get(key)
+            for key in (
+                "strength",
+                "preserve_speech",
+                "rms_dbfs",
+                "passport_id",
+            )
+            if output.get(key) is not None
+        }
+    else:
+        raise CreativeRenderError("unsupported_operation", f"no audio branch for {canonical_id}")
+
+    if sha256_file(input_path) != source_sha:
+        raise CreativeRenderError("input_integrity", "the staged source changed during the render")
+
+    # Only a media artifact is probed as media; a JSON document is verified by its
+    # bytes and carries the *source* duration it was measured against.
+    measured_duration_us = (
+        probe_video(out_path, binary=binary).duration_us
+        if artifact_kind == "audio"
+        else duration_us
+    )
+    result: dict[str, Any] = {
+        "success": True,
+        "artifact_path": str(out_path),
+        "artifact_kind": artifact_kind,
+        "sha256": sha256_file(out_path),
+        "size_bytes": out_path.stat().st_size,
+        "duration_us": measured_duration_us,
+        "operation": canonical_id,
+        "output_asset_id": output_asset_id,
+        "workspace_dir": str(workspace),
+        "source_sha256": source_sha,
+        "audio_measurement": measured_facts,
+    }
+    if execution_evidence is not None:
+        result["canonical_execution"] = execution_evidence
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1529,6 +1882,8 @@ async def creative_render_job(payload: dict[str, Any]) -> dict[str, Any]:
             result = await _run_otio_branch(data, workspace)
         elif canonical_id == "caption.transcribe":
             result = await _run_caption_branch(data, workspace, canonical_id)
+        elif canonical_id in AUDIO_ENGINE_OPERATIONS:
+            result = await _run_audio_branch(data, workspace, canonical_id, canonical_execution)
         else:
             result = await _run_render_branch(
                 data,
@@ -1867,6 +2222,140 @@ def _read_sidecar(sidecar: Path) -> dict[str, object] | None:
     return document
 
 
+def _bare_digest(value: str) -> str:
+    """The repository's one stored digest spelling: bare lowercase hex."""
+    return value[len("sha256:") :] if value.startswith("sha256:") else value
+
+
+def _studio_projection_root(studio_workspace: Path, job_id: str, attempt: str) -> Path:
+    """``<studio>/jobs/<job>/attempts/<attempt>`` — attempt-scoped, never shared.
+
+    Attempt scoping is the fencing rule: a retry writes its own directory, so a
+    superseded attempt can never overwrite a foreign artifact, while an
+    identical ``(job, attempt, digest)`` retry lands on the same path and is an
+    idempotent accept.
+    """
+    for component in (job_id, attempt):
+        if not component or component in {".", ".."} or "/" in component or "\\" in component:
+            raise RuntimeError(f"publish: unsafe studio projection component {component!r}")
+    return studio_workspace / "jobs" / job_id / "attempts" / attempt
+
+
+def _studio_projection(
+    payload: Mapping[str, object],
+    result: Mapping[str, object],
+    published: Path,
+    *,
+    attempt_id: str | None,
+    attempt_component: str | None,
+) -> dict[str, object] | None:
+    """Project a project-scoped artifact into the studio workspace with a passport.
+
+    Returns the durable patch fields (``output_rel_path`` and friends), or
+    ``None`` when the job is not studio-scoped, the studio is unconfigured, or
+    the worker result does not carry the identity a typed passport needs — in
+    which case nothing is written and the download route keeps answering
+    ``artifact_not_ready`` (fail closed, never a half-authorized artifact).
+
+    The bytes are copied from the *published* file (the same bytes the queue
+    verified and recorded), re-hashed here, and sealed by a version 3 passport
+    whose ``output_rel_path`` is relative to the studio workspace the download
+    gate authorizes against. A destination that already holds different bytes is
+    refused rather than overwritten; identical bytes are an idempotent accept.
+    """
+    from nexus_ai_agent.creative.artifact_passport import (
+        build_artifact_passport,
+        write_passport,
+    )
+    from nexus_ai_agent.creative.materializer import MaterializationError, refuse_symlink_chain
+    from nexus_ai_agent.creative.slideshow.ffmpeg import sha256_file
+    from nexus_ai_agent.creative.storyboard_jobs import (
+        StoryboardJobConfigError,
+        studio_settings,
+    )
+
+    project_id = payload.get("project_id")
+    if not isinstance(project_id, str) or not project_id:
+        return None  # a legacy (Telegram-only) job has no studio download identity
+    if not attempt_id:
+        return None
+    try:
+        studio_workspace, signing_key = studio_settings(os.environ)
+    except StoryboardJobConfigError:
+        return None  # no studio deployment: nothing to project, nothing to authorize
+    artifact_kind = result.get("artifact_kind")
+    operation = result.get("operation")
+    source_sha256 = result.get("source_sha256")
+    identity = (artifact_kind, operation, source_sha256)
+    if not all(isinstance(value, str) and value for value in identity):
+        return None
+    assert isinstance(artifact_kind, str)
+    assert isinstance(operation, str)
+    assert isinstance(source_sha256, str)
+    fence_check = result.get("_queue_fence_check")
+    if callable(fence_check) and not fence_check():
+        # The lease changed hands between publication and projection: the
+        # published artifact stays, but no download identity is minted for a
+        # stale attempt. The row simply never becomes downloadable.
+        logger.warning("studio_projection_fenced", job=payload.get("_queue_job_id"))
+        return None
+
+    root = Path(studio_workspace).resolve()
+    component = attempt_component or attempt_id
+    job_component = str(payload.get("_queue_job_id"))
+    destination = _studio_projection_root(root, job_component, component) / published.name
+    try:
+        # The chain is inspected BEFORE anything is created: ``mkdir(parents=True)``
+        # would happily walk through a symlinked ``jobs`` and materialise the tree
+        # outside the workspace. The second walk re-checks the components that the
+        # mkdir just created.
+        refuse_symlink_chain(root, destination.parent)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        refuse_symlink_chain(root, destination)
+    except (OSError, MaterializationError, ValueError) as exc:
+        raise RuntimeError(f"publish: studio projection refused: {exc}") from exc
+
+    digest = _bare_digest(sha256_file(published))
+    if destination.exists():
+        if _bare_digest(sha256_file(destination)) != digest:
+            raise RuntimeError("publish: studio projection would overwrite foreign bytes")
+    else:
+        temporary = destination.with_name(f".{destination.name}.tmp")
+        shutil.copyfile(published, temporary)
+        if _bare_digest(sha256_file(temporary)) != digest:
+            temporary.unlink(missing_ok=True)
+            raise RuntimeError("publish: studio projection copy does not verify")
+        os.replace(temporary, destination)
+    if _bare_digest(sha256_file(destination)) != digest:
+        raise RuntimeError("publish: studio projection bytes changed after the copy")
+
+    rel = destination.relative_to(root).as_posix()
+    passport = build_artifact_passport(
+        job_id=job_component,
+        project_id=project_id,
+        attempt_id=attempt_id,
+        artifact_kind=artifact_kind,
+        operation=operation,
+        output_rel_path=rel,
+        output_size_bytes=destination.stat().st_size,
+        output_sha256=digest,
+        source_sha256=_bare_digest(source_sha256),
+        verifier_status="PASS",
+        created_at_unix_s=time.time(),
+        signing_key=signing_key,
+    )
+    write_passport(
+        destination.parent / f"{destination.name[: -len(destination.suffix)]}.passport.json",
+        passport,
+    )
+    return {
+        "output_rel_path": rel,
+        "output_sha256": digest,
+        "output_size_bytes": destination.stat().st_size,
+        "studio_workspace": str(root),
+    }
+
+
 def creative_render_publication_callback(
     payload: dict[str, object], result: dict[str, object], artifact_root: Path
 ) -> dict[str, object]:
@@ -1970,6 +2459,18 @@ def creative_render_publication_callback(
         "artifact_path": str(resolved),
         "artifact_backup": str(backup_path) if backup_path.exists() else None,
     }
+    # 6) Studio projection: a project-scoped artifact also gets a durable,
+    # download-authorizable identity inside the studio workspace the HTTP gate
+    # authorizes against (attempt-scoped, typed passport, verified bytes).
+    projection = _studio_projection(
+        payload,
+        result,
+        published_bytes,
+        attempt_id=attempt_id_value,
+        attempt_component=attempt_component,
+    )
+    if projection is not None:
+        patch.update(projection)
     if attempt_id_value is not None:
         patch["attempt_id"] = attempt_id_value
     if parsed_epoch is not None:
