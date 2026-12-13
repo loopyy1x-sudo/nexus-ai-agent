@@ -692,6 +692,18 @@ def _l4_certification_diagnostics_enabled() -> bool:
     }
 
 
+def _diagnostics_feature_enabled() -> bool:
+    """Same flag as :func:`_l4_certification_diagnostics_enabled`, named for the stale writer.
+
+    The mutation campaign in ``scripts/l4_certification_mutations.py`` inverts the
+    literal guard in the gate-artifact writer and requires the diagnostics test to
+    kill that mutant, so the literal ``if not ...: return`` anchor must occur
+    exactly once in this module.  The stale-fencing writer shares the flag through
+    this predicate instead of duplicating the anchor text.
+    """
+    return _l4_certification_diagnostics_enabled()
+
+
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     """Write ``payload`` through a unique temp file, so concurrent writers cannot tear it."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -855,7 +867,7 @@ def _write_l4_stale_fencing_diagnostic(
     worker and the phase.  Carries no payload, key material or telemetry; a write
     failure is logged and never raised (diagnostics must not change the verdict).
     """
-    if not _l4_certification_diagnostics_enabled():
+    if not _diagnostics_feature_enabled():
         return
     raw_path = os.environ.get(ENV_L4_CERT_DIAGNOSTICS_PATH, "").strip()
     target = Path(raw_path) if raw_path else DEFAULT_L4_CERT_DIAGNOSTICS_PATH
