@@ -839,6 +839,64 @@ def _write_l4_certification_diagnostics(
         _LOGGER.exception("failed to write L4 certification diagnostics artifact")
 
 
+def _write_l4_stale_fencing_diagnostic(
+    *,
+    attempt_fencing_token: int,
+    conflicting_token: int,
+    operation_id: str,
+    idempotency_key: str,
+    phase: str,
+    recorded_at: str,
+) -> None:
+    """Best-effort, default-off structured record of a stale-fencing rejection.
+
+    Written at the stale-validation boundary, before the transaction rolls back,
+    so the CI artifact names the exact attempt, the token it collided with, the
+    worker and the phase.  Carries no payload, key material or telemetry; a write
+    failure is logged and never raised (diagnostics must not change the verdict).
+    """
+    if not _l4_certification_diagnostics_enabled():
+        return
+    raw_path = os.environ.get(ENV_L4_CERT_DIAGNOSTICS_PATH, "").strip()
+    target = Path(raw_path) if raw_path else DEFAULT_L4_CERT_DIAGNOSTICS_PATH
+    _, aggregate_path = _diagnostics_paths(target, "stale-fencing")
+    event = {
+        "schema": "l4-certification-diagnostics/v1",
+        "event": "stale_fencing_rejection",
+        "outcome": "StaleCertificationAttemptError",
+        "phase": phase,
+        "transaction_outcome": "rolled_back",
+        "attempt_id": attempt_fencing_token,
+        "fencing_token": attempt_fencing_token,
+        "conflicting_token": conflicting_token,
+        "attempt_status_at_validation": "IN_PROGRESS",
+        "operation_id": operation_id,
+        "idempotency_key": idempotency_key,
+        "worker": threading.current_thread().name,
+        "recorded_at": recorded_at,
+    }
+    try:
+        aggregate: dict[str, Any] = {"schema": "l4-certification-diagnostics/v1"}
+        if aggregate_path.exists():
+            try:
+                existing = json.loads(aggregate_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                existing = None
+            if isinstance(existing, Mapping):
+                aggregate = dict(existing)
+        index = aggregate.get("stale_rejections")
+        events = (
+            [dict(item) for item in index if isinstance(item, Mapping)]
+            if isinstance(index, list)
+            else []
+        )
+        events.append(event)
+        aggregate["stale_rejections"] = events
+        _atomic_write_json(aggregate_path, aggregate)
+    except Exception:  # noqa: BLE001 - diagnostics must never mask the real verdict
+        _LOGGER.exception("failed to write L4 stale-fencing diagnostic artifact")
+
+
 _SCHEMA_KEYRING = """
 CREATE TABLE IF NOT EXISTS l4_certification_keyring (
     key_id TEXT PRIMARY KEY,
@@ -3073,6 +3131,14 @@ class L4CertificationLedgerStore:
                         else int(fencing_row["max_tok"])
                     )
                     if expected_fencing_token != current_max_tok:
+                        _write_l4_stale_fencing_diagnostic(
+                            attempt_fencing_token=int(expected_fencing_token),
+                            conflicting_token=current_max_tok,
+                            operation_id=operation_id,
+                            idempotency_key=resolved_idem_key,
+                            phase="phase_1_claim_validation",
+                            recorded_at=self._clock(),
+                        )
                         raise StaleCertificationAttemptError(
                             f"stale expected_fencing_token {expected_fencing_token} != "
                             f"{current_max_tok} for {operation_id!r}"
@@ -3237,6 +3303,14 @@ class L4CertificationLedgerStore:
                     0 if max_row is None or max_row["max_tok"] is None else int(max_row["max_tok"])
                 )
                 if max_completed_tok > attempt_fencing_token:
+                    _write_l4_stale_fencing_diagnostic(
+                        attempt_fencing_token=attempt_fencing_token,
+                        conflicting_token=max_completed_tok,
+                        operation_id=operation_id,
+                        idempotency_key=resolved_idem_key,
+                        phase="phase_3_stale_validation",
+                        recorded_at=self._clock(),
+                    )
                     raise StaleCertificationAttemptError(
                         f"attempt token {attempt_fencing_token} superseded by completed token "
                         f"{max_completed_tok} for {operation_id!r}"
