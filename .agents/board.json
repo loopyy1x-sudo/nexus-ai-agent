@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-13T00:27:55Z",
+  "updated_at": "2026-12-10T16:20:36Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1498,11 +1498,18 @@
     },
     {
       "id": "l4-parity-determinism",
-      "description": "L4 certification determinism: injectable clock/latency evidence and per-id refusal diagnostics",
+      "description": "The L4 certification verdict must be a deterministic function of the declared evidence: every wall-clock, latency and module-global input to the ledger store and its SPRT/burn-rate path is enumerated, and per-certification_id refusal diagnostics survive a second refusal.",
       "paths": [
         "src/nexus_ai_agent/verification/l4_canary_and_replay/",
         "tests/verification/l4_canary_and_replay/",
-        ".github/workflows/ci.yml"
+        "OPERATION_TRUTH.json"
+      ]
+    },
+    {
+      "id": "wave9-evidence-policy",
+      "description": "What counts as code for head-bound Wave 9 evidence: the coordination board, the contract and dated audit records are evidence, so a claim never invalidates a benchmark artifact.",
+      "paths": [
+        "tests/architecture/test_wave9_benchmark_evidence.py"
       ]
     }
   ],
@@ -9864,7 +9871,7 @@
       "task": "task-4xb-wave9-board-evidence-20261212",
       "title": "The coordination board is evidence, not code: a board claim must not invalidate head-bound benchmark evidence",
       "title_fa": "تختهٔ هماهنگی شاهد است نه کد: ثبت ادعا نباید شاهد بنچمارک متصل به HEAD را باطل کند",
-      "zone": "tests-architecture",
+      "zone": "wave9-evidence-policy",
       "priority": "P0",
       "status": "active",
       "scope": "EVIDENCE_ONLY_PATHS in tests/architecture/test_wave9_benchmark_evidence.py omits .agents/, so every board claim committed after the newest Wave 9 artifact makes that artifact stop being head-bound and python-parity fails on all three versions. AGENTS.md rule 1 requires that commit, so the protocol itself reds the matrix.",
