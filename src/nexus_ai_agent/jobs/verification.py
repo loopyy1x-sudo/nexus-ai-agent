@@ -236,7 +236,11 @@ def verify_artifact(
     if measured_sha != claim.sha256:
         return fail(REASON_SHA_MISMATCH)
 
-    if claim.kind == "video":
+    if claim.kind in {"video", "audio"}:
+        # AUDIO-SURFACE-01: an audio artifact is verified by the same
+        # allow-listed-binary probe as video, plus the one fact that makes it
+        # an *audio* artifact: the produced container really carries a
+        # decodable audio stream.  No probe would mean "verified by hash only".
         probe_fn = probe or default_media_probe
         try:
             evidence = probe_fn(path)
@@ -244,6 +248,8 @@ def verify_artifact(
             physical["probe_error"] = f"{type(exc).__name__}: {exc}"[:400]
             return fail(REASON_PROBE_FAILED)
         summary["probe"] = evidence
+        if claim.kind == "audio" and not evidence.get("has_audio"):
+            return fail(REASON_PROBE_FAILED)
         if (
             claim.duration_us is not None
             and abs(int(evidence.get("duration_us") or 0) - claim.duration_us) > _TOLERANCE_US

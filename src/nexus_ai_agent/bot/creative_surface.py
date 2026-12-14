@@ -3,7 +3,7 @@
 This module is the *only* Telegram entrypoint for one-shot media edits beyond
 ``/slideshow`` and ``/imagine``. The full canonical chain is:
 
-    Telegram /edit|/caption|/grade
+    Telegram /edit|/caption|/grade|/audio
       → creative_surface (validation + workspace staging)
       → JobQueuePort.enqueue(creative_render)        (durable, idempotent)
       → worker handler creative/render_jobs.py       (packs runtime registry)
@@ -17,7 +17,7 @@ enforce elsewhere):
 * the pure mapping layer (``CreativeSurfaceMapper``) stays framework-free so
   unit tests drive it without a live bot; the PTB glue is duck-typed through
   ``bot/surface/_ptb.py`` accessors and never imports ``telegram``;
-* the handler map contains EXACTLY the three command names — never a helper
+* the handler map contains EXACTLY the public command names — never a helper
   object under a fake key (the ``mapper`` regression of wave-4 step5);
 * every user-visible string comes from the ``i18n`` catalog — never a raw
   key and never a hard-coded sentence;
@@ -39,7 +39,8 @@ import re
 import shutil
 import stat
 import tempfile
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,15 @@ from nexus_ai_agent.creative.render_jobs import (
 )
 from nexus_ai_agent.i18n import i18n
 from nexus_ai_agent.jobs.creative_passport import CreativeRequestConflictError
+from nexus_ai_agent.nagar.creative.handoff import (
+    AUDIO_BEATS_SURFACE_OPERATION,
+    AUDIO_CONFIRM_TOKEN,
+    AUDIO_CUSTOM_PROFILE,
+    AUDIO_DENOISE_SURFACE_OPERATION,
+    AUDIO_NORMALIZE_SURFACE_OPERATION,
+    HandoffRefusal,
+    audio_operation_inputs,
+)
 from nexus_ai_agent.observability.logging import get_logger
 
 logger = get_logger(__name__)
@@ -80,6 +90,9 @@ class CreativeErrorCode(str, Enum):
     MEDIA_TOO_LARGE = "media_too_large"
     NOT_REPLIED = "not_replied"
     QUEUE_FAILED = "queue_failed"
+    # Level C: the request is understood but nothing executes until the user
+    # types the explicit confirmation token (a preview, never an error).
+    CONFIRMATION_REQUIRED = "confirmation_required"
 
 
 @dataclass(frozen=True)
@@ -88,6 +101,8 @@ class CreativeFailure:
     # i18n key — the surface ALWAYS resolves it through ``i18n.t`` before
     # replying; a key must never appear in a user-visible string.
     message_key: str = ""
+    #: Translation parameters for the key (e.g. the measured preview numbers).
+    params: Mapping[str, Any] = field(default_factory=dict)
 
 
 # -- mapper: pure product logic (no Telegram) -------------------------------
@@ -95,8 +110,10 @@ class CreativeFailure:
 
 @dataclass(frozen=True)
 class CreativeRequest:
-    command: str  # edit | caption | grade
-    operation: str  # trim | speed | reverse | transcribe | exposure | proxy | otio
+    command: str  # edit | caption | grade | audio
+    # trim | speed | reverse | transcribe | exposure | proxy | otio |
+    # beats | normalize | denoise
+    operation: str
     args: tuple[str, ...]
     media_file_id: str | None
     media_duration_s: float | None
@@ -118,6 +135,16 @@ class CreativeSurfaceMapper:
         "edit": frozenset({"trim", "speed", "reverse"}),
         "caption": frozenset({"transcribe"}),
         "grade": frozenset({"exposure", "proxy", "otio"}),
+        # AUDIO-SURFACE-01: exactly the three engine-backed operations. The
+        # pack's other audio ids (deess, duck_music, remove_vocal, ...) stay
+        # unreachable from this surface — no silent widening.
+        "audio": frozenset(
+            {
+                AUDIO_BEATS_SURFACE_OPERATION,
+                AUDIO_NORMALIZE_SURFACE_OPERATION,
+                AUDIO_DENOISE_SURFACE_OPERATION,
+            }
+        ),
     }
     # Operations that can run without a staged media file.
     MEDIALESS_OPS: frozenset[str] = frozenset({"otio"})
@@ -147,6 +174,58 @@ class CreativeSurfaceMapper:
             return CreativeFailure(
                 CreativeErrorCode.MEDIA_TOO_LARGE,
                 message_key="creative.media_too_large",
+            )
+        if req.command == "audio":
+            return self._map_audio(req)
+        return req
+
+    def _map_audio(self, req: CreativeRequest) -> CreativeRequest | CreativeFailure:
+        """Validate audio argv and enforce Level C *at the surface*.
+
+        Every token is parsed by the one argv->input mapping the worker also
+        uses, so an invalid strength/profile is refused here with translated
+        copy instead of becoming a job that fails later.  ``normalize`` never
+        executes on this message: without the literal ``confirm`` the surface
+        answers with the measured preview and refuses.
+        """
+        if req.operation == AUDIO_NORMALIZE_SURFACE_OPERATION:
+            tokens = list(req.args) or ["nagar_streaming_preset"]
+            if tokens[0] == AUDIO_CUSTOM_PROFILE:
+                # Custom targets are an API-only contract: the Telegram surface
+                # has no preview/approval binding for arbitrary numbers.
+                return CreativeFailure(
+                    CreativeErrorCode.INVALID_REQUEST,
+                    message_key="creative.audio.invalid_args",
+                )
+            try:
+                inputs = audio_operation_inputs(req.operation, tokens)
+            except HandoffRefusal:
+                return CreativeFailure(
+                    CreativeErrorCode.INVALID_REQUEST,
+                    message_key="creative.audio.invalid_args",
+                )
+            if not inputs.get("confirmed"):
+                from nexus_ai_agent.creative.packs.audio.models import LOUDNESS_PROFILES
+
+                profile = str(inputs.get("profile") or "")
+                targets = LOUDNESS_PROFILES.get(profile, (None, None, None))
+                return CreativeFailure(
+                    CreativeErrorCode.CONFIRMATION_REQUIRED,
+                    message_key="creative.audio.preview_normalize",
+                    params={
+                        "profile": profile,
+                        "lufs": targets[0],
+                        "dbtp": targets[1],
+                        "lra": targets[2],
+                    },
+                )
+            return req
+        try:
+            audio_operation_inputs(req.operation, req.args)
+        except HandoffRefusal:
+            return CreativeFailure(
+                CreativeErrorCode.INVALID_REQUEST,
+                message_key="creative.audio.invalid_args",
             )
         return req
 
@@ -233,6 +312,21 @@ def idempotency_key(user_id: int, chat_id: int, message_id: int | None) -> str:
 
         return f"creative:{user_id}:{chat_id}:ad-hoc:{uuid4().hex}"
     return f"creative:{user_id}:{chat_id}:{message_id}"
+
+
+def audio_confirmation_key(*, user_id: int, chat_id: int, input_sha256: str, profile: str) -> str:
+    """Level C binding: the job key for one *confirmed* normalization.
+
+    Derived from the user, the chat, the measured source digest, the profile
+    and the literal confirmation token.  Re-sending ``confirm`` for the same
+    media and profile therefore resolves to the SAME durable job (the queue's
+    UNIQUE key), while a different source or profile is a different job.  A
+    retry or a background requeue never re-derives this key — it is minted only
+    on the message that carried the explicit confirmation.
+    """
+    seed = f"{user_id}\x00{chat_id}\x00{input_sha256}\x00{profile}\x00{AUDIO_CONFIRM_TOKEN}"
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:40]
+    return f"creative:audio-confirm:{digest}"
 
 
 def _workspace_for(key: str, temp_root: str) -> Path:
@@ -460,7 +554,7 @@ def build_creative_handlers(
     job_queue: JobQueuePort,
     mapper: CreativeSurfaceMapper | None = None,
 ) -> dict[str, Any]:
-    """Return ``{command_name: handler}`` for EXACTLY edit/caption/grade.
+    """Return ``{command_name: handler}`` for EXACTLY edit/caption/grade/audio.
 
     No helper objects in this map (the wave-4 ``mapper`` regression): the
     caller registers every value as a command handler, so the keys are the
@@ -474,6 +568,8 @@ def build_creative_handlers(
             await message.reply_text(text)
 
     def _failure_text(failure: CreativeFailure, lang: str, command: str) -> str:
+        if failure.params:
+            return i18n.t(failure.message_key, lang=lang, **failure.params)
         if failure.message_key == "creative.invalid_operation":
             operations = " ".join(sorted(_mapper.ALLOWED.get(command, ())))
             return i18n.t(
@@ -485,19 +581,16 @@ def build_creative_handlers(
             return i18n.t(failure.message_key, lang=lang, max_mb=MAX_MEDIA_BYTES // (1024 * 1024))
         return i18n.t(failure.message_key, lang=lang)
 
-    async def _stage_media(  # noqa: ANN401
-        req: CreativeRequest, context: Any, workspace: Path, staging: Path
-    ) -> tuple[str, str]:
-        """Download into *private staging* and atomically publish an immutable input.
+    async def _download_media(  # noqa: ANN401
+        req: CreativeRequest, context: Any, staging: Path
+    ) -> tuple[Path, str]:
+        """Download into *private staging* and measure the real bytes.
 
-        Returns ``(published_path, sha256_hex)``. The bytes that are measured are the
-        bytes that are published: the digest is computed from the staged file, then
-        the file is hard-linked into its deterministic, content-addressed destination
-        with **no clobber**. Nothing is ever written over an existing input.
-
-        The SHA-256 covers the actual downloaded object, not Telegram's metadata, and
-        the publication path is derived from the measured digest, so two deliveries
-        with different bytes can never resolve to the same final input.
+        Returns ``(staged_path, sha256_hex)``.  Publication is a separate step
+        because a confirmed normalization derives its durable job key from this
+        digest (Level C binding), so the workspace must be chosen *after* the
+        download is measured.  The SHA-256 covers the actual downloaded object,
+        not Telegram's metadata.
         """
         bot = bot_of(context)
         if bot is None or req.media_file_id is None:
@@ -516,8 +609,7 @@ def build_creative_handlers(
         if stat_result.st_size != _size_of(staged):
             raise _StagingError("media_missing", "staged download changed while measured")
 
-        published = _publish_immutable(source=staged, workspace=workspace, digest=digest)
-        return str(published), digest
+        return staged, digest
 
     async def _dispatch(update: Any, context: Any, command: str) -> None:  # noqa: ANN401
         message = getattr(update, "message", None) or getattr(update, "edited_message", None)
@@ -600,16 +692,19 @@ def build_creative_handlers(
                 logger.warning("creative_root_refused", command=command, detail=exc.detail)
                 await _reply(update, i18n.t("creative.media_download_failed", lang=lang))
                 return
-            workspace = _workspace_for(key, str(temp_root))
-            input_path: str | None = None
-            input_sha256: str | None = None
+            # The workspace (and therefore the trusted root) is created BEFORE any
+            # staging directory: ``get_settings()`` is lru_cache'd, so a root that
+            # vanished after the cache was warmed is only re-created here.
             try:
-                workspace = _ensure_private_directory(workspace, temp_root, "workspace")
+                workspace = _ensure_private_directory(
+                    _workspace_for(key, str(temp_root)), temp_root, "workspace"
+                )
             except _StagingError as exc:
                 logger.warning("creative_workspace_refused", command=command, detail=exc.detail)
                 await _reply(update, i18n.t("creative.media_download_failed", lang=lang))
                 return
-
+            input_path: str | None = None
+            input_sha256: str | None = None
             if mapped.operation not in CreativeSurfaceMapper.MEDIALESS_OPS:
                 try:
                     staging = Path(
@@ -617,9 +712,40 @@ def build_creative_handlers(
                     ).resolve(strict=False)
                     if not _is_within(staging, temp_root):
                         raise _StagingError("media_missing", "staging escapes the creative root")
-                    input_path, input_sha256 = await _stage_media(
-                        mapped, context, workspace, staging
+                    staged, digest = await _download_media(mapped, context, staging)
+                    if mapped.command == "audio":
+                        # Level C binding: the confirmed job's identity is the
+                        # (user, chat, source digest, profile, "confirm") tuple,
+                        # so a replayed confirmation is the same durable job.
+                        inputs = audio_operation_inputs(mapped.operation, mapped.args)
+                        if inputs.get("confirmed"):
+                            key = audio_confirmation_key(
+                                user_id=user_id,
+                                chat_id=chat_id,
+                                input_sha256=digest,
+                                profile=str(inputs.get("profile") or ""),
+                            )
+                    workspace = _ensure_private_directory(
+                        _workspace_for(key, str(temp_root)), temp_root, "workspace"
                     )
+                    input_path = str(_publish_immutable(staged, workspace, digest))
+                    input_sha256 = digest
+                except _StagingError as exc:
+                    logger.warning(
+                        "creative_media_stage_failed", command=command, detail=exc.detail
+                    )
+                    if exc.code == "media_too_large":
+                        await _reply(
+                            update,
+                            i18n.t(
+                                "creative.media_too_large",
+                                lang=lang,
+                                max_mb=MAX_MEDIA_BYTES // (1024 * 1024),
+                            ),
+                        )
+                    else:
+                        await _reply(update, i18n.t("creative.media_download_failed", lang=lang))
+                    return
                 except Exception:  # noqa: BLE001 - download errors are user-visible
                     logger.warning("creative_media_stage_failed", command=command)
                     await _reply(update, i18n.t("creative.media_download_failed", lang=lang))
@@ -665,13 +791,18 @@ def build_creative_handlers(
             if staging is not None:
                 shutil.rmtree(staging, ignore_errors=True)
 
-        queued_text = i18n.t(
-            "creative.queued",
-            lang=lang,
-            command=command,
-            operation=operation,
-            job_id=job_id,
-        )
+        if command == "audio":
+            queued_text = i18n.t(
+                "creative.audio.queued", lang=lang, operation=operation, job_id=job_id
+            )
+        else:
+            queued_text = i18n.t(
+                "creative.queued",
+                lang=lang,
+                command=command,
+                operation=operation,
+                job_id=job_id,
+            )
         await _reply(update, queued_text)
 
     def _make(command: str) -> Any:  # noqa: ANN401
@@ -685,4 +816,5 @@ def build_creative_handlers(
         "edit": _make("edit"),
         "caption": _make("caption"),
         "grade": _make("grade"),
+        "audio": _make("audio"),
     }

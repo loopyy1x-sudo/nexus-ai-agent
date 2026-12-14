@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *Совет:* используйте `/image <описание>` для генерации изображений!\n\nПопробуйте: `/image кот в космосе digital-art`\n\nСтили: realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 Отправьте сообщение, чтобы начать общение!",
   "onboarding.explore_hint": "🗺️ **Все команды:**\n\n🤖 `/ai` — чат с Gemini\n🎨 `/image` — генерация изображений\n🔊 `/tts` — текст в речь\n☁️ `/cloud` — загрузка файлов\n🔗 `/referral` — приглашение друзей\n🎮 `/quiz` — играть\n🌐 `/language` — смена языка\n❓ `/help` — полный список команд",
-  "creative.invalid_command": "❌ Неизвестная команда студии. Используйте /edit, /caption или /grade.",
+  "creative.invalid_command": "❌ Неизвестная команда студии. Используйте /edit, /caption, /grade или /audio.",
   "creative.invalid_operation": "❌ Операция не поддерживается для /{command}. Варианты: {operations}",
   "creative.not_replied": "❌ Отправьте эту команду в ответ на сообщение с видео (или аудио).",
   "creative.limit_exceeded": "❌ Медиа должно быть не длиннее {max_seconds} секунд.",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ Движок рендера не установлен в этом развёртывании.",
   "creative.failed.internal": "❌ Произошла внутренняя ошибка; детали доступны команде.",
   "creative.request_conflict": "♻️ Это сообщение уже поставлено в очередь с другим медиафайлом. Отправьте новый медиафайл новым сообщением.",
-  "creative.failed.artifact_binding_failed": "❌ Не удалось привязать опубликованный артефакт к точной ревизии проекта, поэтому рендеринг отклонён. Отправьте команду снова."
+  "creative.failed.artifact_binding_failed": "❌ Не удалось привязать опубликованный артефакт к точной ревизии проекта, поэтому рендеринг отклонён. Отправьте команду снова.",
+  "creative.failed.no_audio_stream": "❌ В этом медиафайле нет читаемого аудиопотока; отправьте видео или аудиофайл со звуком.",
+  "creative.failed.no_tempo": "❌ Не удалось измерить достоверный темп; отправьте трек с чётким ритмом.",
+  "creative.audio.queued": "🎧 /audio {operation} в очереди — задача {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}: {lufs} LUFS, {dbtp} dBTP, {lra} LU. Чтобы выполнить, ответьте /audio normalize {profile} confirm",
+  "creative.audio.confirm_required": "⚠️ Нормализация требует явного подтверждения: добавьте `confirm` к команде.",
+  "creative.audio.denoise_status": "🧹 Шумоподавление применено с силой {strength}.",
+  "creative.audio.beats_result": "🥁 Измеренный темп: {bpm} BPM, {count} ударов. beats.json приложен.",
+  "creative.audio.no_audio_stream": "❌ В этом файле нет читаемого аудиопотока.",
+  "creative.audio.no_tempo": "❌ Чёткий темп не найден; ничего не записано.",
+  "creative.audio.invalid_args": "❌ Неверные аудиопараметры. Использование: /audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} готово.",
+  "creative.audio.failed": "❌ /audio {operation} не выполнено ({code})."
 }

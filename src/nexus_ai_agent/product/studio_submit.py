@@ -34,18 +34,27 @@ Three rules keep it honest:
 from __future__ import annotations
 
 import hashlib
+import hmac
+import json
 import os
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nexus_ai_agent.creative.studio.models import ActorIdentity
 from nexus_ai_agent.nagar.creative.handoff import (
+    AUDIO_BEATS_SURFACE_OPERATION,
+    AUDIO_DENOISE_SURFACE_OPERATION,
+    AUDIO_LOCKED_PROFILES,
+    AUDIO_NORMALIZE_SURFACE_OPERATION,
     CREATIVE_RENDER_JOB_TYPE,
-    TRIM_COMMAND,
+    DEFAULT_DENOISE_STRENGTH,
     TRIM_OPERATION,
     TRIM_SURFACE_OPERATION,
+    AudioBeatsProposal,
+    AudioDenoiseProposal,
+    AudioNormalizeProposal,
     CanonicalHandoffFacts,
     build_creative_payload,
     derive_intent_idempotency_key,
@@ -54,15 +63,17 @@ from nexus_ai_agent.nagar.creative.handoff import (
 
 __all__ = [
     "StudioCanonicalFacts",
+    "confirmation_digest_for",
     "StudioRenderSubmission",
     "StudioRenderSubmissionService",
     "StudioSubmissionRefused",
     "resolve_studio_facts_from_env",
 ]
 
-#: The one surface operation this lane can admit. Widening it means widening
+#: The operations this lane can admit. Widening it means widening
 #: ``build_creative_payload`` first — never a second code path here.
 SUBMISSION_OPERATION: Literal["trim"] = "trim"
+AudioOperation = Literal["beats", "normalize", "denoise"]
 
 
 class StudioSubmissionRefused(ValueError):
@@ -80,19 +91,79 @@ class StudioSubmissionRefused(ValueError):
 
 
 class StudioRenderSubmission(BaseModel):
-    """One authenticated render request (a *request*, never an authorization)."""
+    """One authenticated render request (a *request*, never an authorization).
+
+    ``trim`` keeps its historical shape.  The audio operations add typed
+    parameters only — the *confirmation* of a Level C normalization is not a
+    boolean the caller can assert on its own: ``confirmed`` must be ``true``
+    **and** ``confirmation_digest`` must equal
+    :func:`confirmation_digest_for` over this exact project, source digest,
+    profile and resolved targets.  A mismatch is a 400 before any enqueue.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    operation: Literal["trim"] = SUBMISSION_OPERATION
-    in_point_us: int = Field(ge=0)
-    out_point_us: int = Field(gt=0)
+    operation: Literal["trim", "beats", "normalize", "denoise"] = SUBMISSION_OPERATION
+    in_point_us: int | None = Field(default=None, ge=0)
+    out_point_us: int | None = Field(default=None, gt=0)
     workspace_dir: str = Field(min_length=1, max_length=4096)
     input_path: str = Field(min_length=1, max_length=4096)
     media_duration_us: int = Field(ge=0)
     input_sha256: str | None = Field(default=None, min_length=64, max_length=71)
     lang: str = Field(default="en", min_length=2, max_length=16)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
+
+    # Audio-only parameters.  Each operation rejects the ones it does not own.
+    profile: Literal["nagar_streaming_preset", "ebu_r128_broadcast", "custom"] | None = None
+    target_lufs: float | None = None
+    true_peak_db: float | None = None
+    target_lra_lu: float | None = None
+    strength: float | None = Field(default=None, ge=0.0, le=1.0)
+    preserve_speech: bool = True
+    confirmed: bool = False
+    confirmation_digest: str | None = Field(default=None, min_length=64, max_length=71)
+
+    @model_validator(mode="after")
+    def _operation_shape(self) -> StudioRenderSubmission:
+        targets = (self.target_lufs, self.true_peak_db, self.target_lra_lu)
+        if self.operation == "trim":
+            if self.in_point_us is None or self.out_point_us is None:
+                raise ValueError("trim requires in_point_us and out_point_us")
+            if self.profile is not None or any(v is not None for v in targets):
+                raise ValueError("trim does not take audio targets")
+            if self.strength is not None or self.confirmed or self.confirmation_digest:
+                raise ValueError("trim does not take audio confirmation fields")
+            return self
+        if self.in_point_us is not None or self.out_point_us is not None:
+            raise ValueError("audio operations do not take trim points")
+        if self.input_sha256 is None:
+            raise ValueError("audio operations require input_sha256 (the admitted bytes)")
+        if self.operation == "beats":
+            if self.profile is not None or any(v is not None for v in targets):
+                raise ValueError("beats does not take loudness targets")
+            if self.strength is not None or self.confirmed or self.confirmation_digest:
+                raise ValueError("beats does not take audio confirmation fields")
+            return self
+        if self.operation == "denoise":
+            if self.profile is not None or any(v is not None for v in targets):
+                raise ValueError("denoise does not take loudness targets")
+            if self.confirmed or self.confirmation_digest:
+                raise ValueError("denoise is Level B; it takes no confirmation")
+            return self
+        if self.profile is None:
+            raise ValueError("normalize requires a profile")
+        if not self.confirmed:
+            raise ValueError("normalize requires confirmed=true (Level C never auto-confirms)")
+        if not self.confirmation_digest:
+            raise ValueError("normalize requires confirmation_digest")
+        if self.strength is not None:
+            raise ValueError("normalize does not take a denoise strength")
+        if self.profile == "custom":
+            if any(v is None for v in targets):
+                raise ValueError("custom profile requires all three targets")
+        elif any(v is not None for v in targets):
+            raise ValueError(f"{self.profile} has locked targets; do not pass any")
+        return self
 
 
 @dataclass(frozen=True)
@@ -128,6 +199,69 @@ class _SubmissionProposal(BaseModel):
                 "out_point_us": out_point_us,
             },
         )
+
+
+def _bare_hex(digest: str) -> str:
+    """Accept the repository's ``sha256:`` spelling or bare lowercase hex."""
+    value = digest.strip().lower()
+    return value[len("sha256:") :] if value.startswith("sha256:") else value
+
+
+def confirmation_digest_for(
+    *,
+    project_id: str,
+    input_sha256: str,
+    profile: str,
+    targets: tuple[float, float, float],
+) -> str:
+    """The Level C confirmation binding for one normalization request.
+
+    ``sha256`` (bare hex) over the RFC 8785-style canonical JSON of exactly
+    ``{project_id, input_sha256, profile, targets{target_lufs, true_peak_db,
+    target_lra_lu}}`` with sorted keys and no whitespace.  ``targets`` are the
+    *resolved* numbers: the locked profile's table values, or the custom triple
+    the caller stated.  A client that confirms a different project, source,
+    profile or target set produces a different digest and is refused (400).
+    """
+
+    lufs, peak, lra = targets
+    material = {
+        "project_id": project_id,
+        "input_sha256": _bare_hex(input_sha256),
+        "profile": profile,
+        "targets": {
+            "target_lufs": float(lufs),
+            "true_peak_db": float(peak),
+            "target_lra_lu": float(lra),
+        },
+    }
+    encoded = json.dumps(
+        material,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _resolved_targets(submission: StudioRenderSubmission) -> tuple[float, float, float]:
+    """The loudness targets a normalization is confirming."""
+    if submission.profile == "custom":
+        assert submission.target_lufs is not None
+        assert submission.true_peak_db is not None
+        assert submission.target_lra_lu is not None
+        return (
+            float(submission.target_lufs),
+            float(submission.true_peak_db),
+            float(submission.target_lra_lu),
+        )
+    from nexus_ai_agent.creative.packs.audio.models import LOUDNESS_PROFILES
+
+    profile = str(submission.profile)
+    if profile not in AUDIO_LOCKED_PROFILES or profile not in LOUDNESS_PROFILES:
+        raise StudioSubmissionRefused("invalid_request", f"unknown loudness profile {profile!r}")
+    return LOUDNESS_PROFILES[profile]
 
 
 class _RevisionStorePort(Protocol):
@@ -195,18 +329,19 @@ class StudioRenderSubmissionService:
             revision_pin = (str(head.revision_id), str(head.state_hash))
 
         source_text = normalize_intent(
-            f"studio render {SUBMISSION_OPERATION} of {submission.input_path}"
+            f"studio render {submission.operation} of {submission.input_path}"
+        )
+        proposal, fingerprint, surface_operation, canonical_operation = self._proposal(
+            project_id=project_id, submission=submission
         )
         idempotency_key = submission.idempotency_key or derive_intent_idempotency_key(
             project_id,
             ActorIdentity(kind="user", actor_id=facts.principal_id),
-            f"{source_text}:{submission.in_point_us}:{submission.out_point_us}",
+            f"{source_text}:{fingerprint}",
         )
         try:
             payload = build_creative_payload(
-                _SubmissionProposal.for_trim(
-                    in_point_us=submission.in_point_us, out_point_us=submission.out_point_us
-                ),
+                proposal,
                 workspace_dir=submission.workspace_dir,
                 input_path=submission.input_path,
                 media_duration_us=submission.media_duration_us,
@@ -238,13 +373,90 @@ class StudioRenderSubmissionService:
             "job_id": job_id,
             "attempt": attempt,
             "status": status,
-            "operation": TRIM_SURFACE_OPERATION,
-            "canonical_operation": TRIM_OPERATION,
-            "command": TRIM_COMMAND,
+            "operation": surface_operation,
+            "canonical_operation": canonical_operation,
+            "command": str(payload["command"]),
             "idempotency_key": payload["idempotency_key"],
             "revision_id": payload.get("revision_id"),
             "state_url": f"/api/studio/projects/{project_id}/jobs/{job_id}/state",
         }
+
+    @staticmethod
+    def _proposal(
+        *, project_id: str, submission: StudioRenderSubmission
+    ) -> tuple[Any, str, str, str]:
+        """The typed proposal + the fingerprint that makes its job key unique.
+
+        Level C is enforced *here*, before any payload exists: a normalization
+        is admitted only when the caller's confirmation digest matches this
+        exact project, source digest, profile and resolved targets.
+        """
+        if submission.operation == "trim":
+            assert submission.in_point_us is not None and submission.out_point_us is not None
+            return (
+                _SubmissionProposal.for_trim(
+                    in_point_us=submission.in_point_us,
+                    out_point_us=submission.out_point_us,
+                ),
+                f"{submission.in_point_us}:{submission.out_point_us}",
+                TRIM_SURFACE_OPERATION,
+                TRIM_OPERATION,
+            )
+        if submission.operation == AUDIO_BEATS_SURFACE_OPERATION:
+            return (
+                AudioBeatsProposal(),
+                "beats",
+                AUDIO_BEATS_SURFACE_OPERATION,
+                "audio.detect_beats",
+            )
+        if submission.operation == AUDIO_DENOISE_SURFACE_OPERATION:
+            denoise = AudioDenoiseProposal(
+                strength=(
+                    submission.strength
+                    if submission.strength is not None
+                    else DEFAULT_DENOISE_STRENGTH
+                ),
+                preserve_speech=submission.preserve_speech,
+            )
+            return (
+                denoise,
+                f"denoise:{denoise.strength:g}:{int(denoise.preserve_speech)}",
+                AUDIO_DENOISE_SURFACE_OPERATION,
+                "audio.remove_noise",
+            )
+        if submission.operation != AUDIO_NORMALIZE_SURFACE_OPERATION:  # pragma: no cover
+            raise StudioSubmissionRefused(
+                "invalid_request", f"unsupported operation {submission.operation!r}"
+            )
+        assert submission.profile is not None
+        assert submission.input_sha256 is not None
+        assert submission.confirmation_digest is not None
+        targets = _resolved_targets(submission)
+        expected = confirmation_digest_for(
+            project_id=project_id,
+            input_sha256=submission.input_sha256,
+            profile=submission.profile,
+            targets=targets,
+        )
+        if not hmac.compare_digest(_bare_hex(submission.confirmation_digest), expected):
+            raise StudioSubmissionRefused(
+                "invalid_request",
+                "confirmation_digest does not match this project, source, profile and targets",
+            )
+        custom = submission.profile == "custom"
+        normalize = AudioNormalizeProposal(
+            profile=submission.profile,
+            confirmed=True,
+            target_lufs=targets[0] if custom else None,
+            true_peak_db=targets[1] if custom else None,
+            target_lra_lu=targets[2] if custom else None,
+        )
+        return (
+            normalize,
+            f"normalize:{submission.profile}:{targets[0]}:{targets[1]}:{targets[2]}:confirm",
+            AUDIO_NORMALIZE_SURFACE_OPERATION,
+            "audio.normalize_loudness",
+        )
 
 
 def _envelope_digest(submission: StudioRenderSubmission) -> str:

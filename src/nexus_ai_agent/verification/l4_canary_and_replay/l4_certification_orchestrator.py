@@ -17,6 +17,30 @@ Unifies:
 Epistemic Honesty (Constitutional Invariant 2):
 Every sealed bundle explicitly stamps ``execution_tier = "DETERMINISTIC_CANARY_REPLAY"``
 and ``live_multi_region_cluster_verified = False``.
+
+Determinism contract (gate inputs that are NOT the request payload):
+``certify_operation`` must be a pure function of its arguments plus the evidence it
+measures.  Every non-argument input is listed here, with its seam, because an
+unpinned one makes the verdict environment-dependent (the 3.10 parity flake):
+
+1. ``recorded_at`` / attempt + keyring timestamps — ``self._clock`` (constructor
+   ``clock=``).  Feeds ``certification_id``, the ledger row and the proof record;
+   no G-gate reads it, so a frozen clock changes identity, never the verdict.
+2. Measured trial latency — ``DeterministicReplayOracle`` ``perf_counter_ns``
+   deltas (constructor ``trial_latency_provider=``).  Feeds the GUM trial state
+   (G10), ``duration_ms`` in G10's SLO budget, G8 finiteness and the independent
+   verifier verdict (G6).  This is the flake: one descheduled trial widens the
+   GUM interval across the SLO threshold and refuses a healthy bundle.
+3. Canary window staleness — ``datetime.now(timezone.utc)`` inside
+   ``WaldSPRTCanaryGate.evaluate`` when ``reference_now_utc`` is omitted while a
+   window end is supplied; feeds ``telemetry_stale`` (G6).  Callers that pass
+   window ends must pass ``reference_now_utc``.
+4. Keyring row ordering — ``_now_epoch_fraction()`` (``time.time_ns``); only
+   consulted to break a tie between keys created in the same instant.
+5. Module-global state — ``CERTIFIED_OPERATIONS`` / ``OPERATION_CONTRACTS``
+   (snapshot at construction, extended in-memory after a certified operation),
+   the ``NEXUS_L4_*`` environment flags, and ``tracemalloc``'s process-global
+   tracing state (memory deltas; no gate reads them).
 """
 
 from __future__ import annotations
@@ -668,6 +692,55 @@ def _l4_certification_diagnostics_enabled() -> bool:
     }
 
 
+def _diagnostics_feature_enabled() -> bool:
+    """Same flag as :func:`_l4_certification_diagnostics_enabled`, named for the stale writer.
+
+    The mutation campaign in ``scripts/l4_certification_mutations.py`` inverts the
+    literal guard in the gate-artifact writer and requires the diagnostics test to
+    kill that mutant, so the literal ``if not ...: return`` anchor must occur
+    exactly once in this module.  The stale-fencing writer shares the flag through
+    this predicate instead of duplicating the anchor text.
+    """
+    return _l4_certification_diagnostics_enabled()
+
+
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+    """Write ``payload`` through a unique temp file, so concurrent writers cannot tear it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    temporary.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+
+
+def _refusal_index(aggregate_path: Path) -> list[dict[str, Any]]:
+    """Return the append-only refusal index already stored in the aggregate artifact."""
+    try:
+        raw = json.loads(aggregate_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(raw, Mapping):
+        return []
+    refusals = raw.get("refusals")
+    if not isinstance(refusals, list):
+        return []
+    return [dict(item) for item in refusals if isinstance(item, Mapping)]
+
+
+def _diagnostics_paths(target: Path, certification_id: str) -> tuple[Path, Path]:
+    """Return ``(per_id_file, aggregate_file)`` for one refused certification.
+
+    One shared file was the defect: every refusal overwrote the previous bundle's
+    gate vector, so the failing evidence was gone by the time CI uploaded it. The
+    per-id file is the primary record; the aggregate keeps the newest refusal at
+    top level (the shape CI uploads) plus an append-only ``refusals`` index.
+    """
+    safe_id = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in certification_id)
+    return target.parent / target.stem / f"{safe_id}.json", target
+
+
 def _write_l4_certification_diagnostics(
     *,
     certification_id: str,
@@ -697,6 +770,8 @@ def _write_l4_certification_diagnostics(
         return
     raw_path = os.environ.get(ENV_L4_CERT_DIAGNOSTICS_PATH, "").strip()
     target = Path(raw_path) if raw_path else DEFAULT_L4_CERT_DIAGNOSTICS_PATH
+    per_id_path, aggregate_path = _diagnostics_paths(target, certification_id)
+    refusing_gates = [gate_id for gate_id, passed in gate_map.items() if not passed]
     measured_trial_latencies_ms = [
         float(trial.latency_ns) / 1_000_000.0 for trial in replay_report.trials
     ]
@@ -709,6 +784,8 @@ def _write_l4_certification_diagnostics(
         "certified": certified,
         "prelim_certified": prelim_certified,
         "gate_map": dict(gate_map),
+        "refusing_gates": refusing_gates,
+        "per_id_path": str(per_id_path),
         "gate_details": [
             {
                 "gate_id": gate.gate_id.value,
@@ -754,15 +831,82 @@ def _write_l4_certification_diagnostics(
         "attempt_fencing_token": attempt_fencing_token,
     }
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(target.name + ".tmp")
-        temporary.write_text(
-            json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-            encoding="utf-8",
+        _atomic_write_json(per_id_path, payload)
+        refusals = _refusal_index(aggregate_path)
+        refusals.append(
+            {
+                "certification_id": certification_id,
+                "operation_id": operation_id,
+                "idempotency_key": idempotency_key,
+                "recorded_at": recorded_at,
+                "refusing_gates": refusing_gates,
+                "proof_failures": list(proof_ver.failures),
+                "artifact": str(per_id_path),
+            }
         )
-        os.replace(temporary, target)
+        aggregate = dict(payload)
+        aggregate["refusals"] = refusals
+        _atomic_write_json(aggregate_path, aggregate)
     except Exception:  # noqa: BLE001 - diagnostics must never mask the real verdict
         _LOGGER.exception("failed to write L4 certification diagnostics artifact")
+
+
+def _write_l4_stale_fencing_diagnostic(
+    *,
+    attempt_fencing_token: int,
+    conflicting_token: int,
+    operation_id: str,
+    idempotency_key: str,
+    phase: str,
+    recorded_at: str,
+) -> None:
+    """Best-effort, default-off structured record of a stale-fencing rejection.
+
+    Written at the stale-validation boundary, before the transaction rolls back,
+    so the CI artifact names the exact attempt, the token it collided with, the
+    worker and the phase.  Carries no payload, key material or telemetry; a write
+    failure is logged and never raised (diagnostics must not change the verdict).
+    """
+    if not _diagnostics_feature_enabled():
+        return
+    raw_path = os.environ.get(ENV_L4_CERT_DIAGNOSTICS_PATH, "").strip()
+    target = Path(raw_path) if raw_path else DEFAULT_L4_CERT_DIAGNOSTICS_PATH
+    _, aggregate_path = _diagnostics_paths(target, "stale-fencing")
+    event = {
+        "schema": "l4-certification-diagnostics/v1",
+        "event": "stale_fencing_rejection",
+        "outcome": "StaleCertificationAttemptError",
+        "phase": phase,
+        "transaction_outcome": "rolled_back",
+        "attempt_id": attempt_fencing_token,
+        "fencing_token": attempt_fencing_token,
+        "conflicting_token": conflicting_token,
+        "attempt_status_at_validation": "IN_PROGRESS",
+        "operation_id": operation_id,
+        "idempotency_key": idempotency_key,
+        "worker": threading.current_thread().name,
+        "recorded_at": recorded_at,
+    }
+    try:
+        aggregate: dict[str, Any] = {"schema": "l4-certification-diagnostics/v1"}
+        if aggregate_path.exists():
+            try:
+                existing = json.loads(aggregate_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                existing = None
+            if isinstance(existing, Mapping):
+                aggregate = dict(existing)
+        index = aggregate.get("stale_rejections")
+        events = (
+            [dict(item) for item in index if isinstance(item, Mapping)]
+            if isinstance(index, list)
+            else []
+        )
+        events.append(event)
+        aggregate["stale_rejections"] = events
+        _atomic_write_json(aggregate_path, aggregate)
+    except Exception:  # noqa: BLE001 - diagnostics must never mask the real verdict
+        _LOGGER.exception("failed to write L4 stale-fencing diagnostic artifact")
 
 
 _SCHEMA_KEYRING = """
@@ -2998,6 +3142,22 @@ class L4CertificationLedgerStore:
                         if fencing_row is None or fencing_row["max_tok"] is None
                         else int(fencing_row["max_tok"])
                     )
+                    # The literal ``if expected...: raise StaleCertificationAttemptError``
+                    # pair below must stay contiguous: M83 in
+                    # scripts/run_wave8_l4_and_allen_mutations.py anchors it, so the
+                    # diagnostic is emitted from the hoisted condition instead of
+                    # sitting between the two lines.  ``current_max_tok`` is a local
+                    # computed once above, so both tests are the same predicate.
+                    stale_phase1 = expected_fencing_token != current_max_tok
+                    if stale_phase1:
+                        _write_l4_stale_fencing_diagnostic(
+                            attempt_fencing_token=int(expected_fencing_token),
+                            conflicting_token=current_max_tok,
+                            operation_id=operation_id,
+                            idempotency_key=resolved_idem_key,
+                            phase="phase_1_claim_validation",
+                            recorded_at=self._clock(),
+                        )
                     if expected_fencing_token != current_max_tok:
                         raise StaleCertificationAttemptError(
                             f"stale expected_fencing_token {expected_fencing_token} != "
@@ -3163,6 +3323,14 @@ class L4CertificationLedgerStore:
                     0 if max_row is None or max_row["max_tok"] is None else int(max_row["max_tok"])
                 )
                 if max_completed_tok > attempt_fencing_token:
+                    _write_l4_stale_fencing_diagnostic(
+                        attempt_fencing_token=attempt_fencing_token,
+                        conflicting_token=max_completed_tok,
+                        operation_id=operation_id,
+                        idempotency_key=resolved_idem_key,
+                        phase="phase_3_stale_validation",
+                        recorded_at=self._clock(),
+                    )
                     raise StaleCertificationAttemptError(
                         f"attempt token {attempt_fencing_token} superseded by completed token "
                         f"{max_completed_tok} for {operation_id!r}"
