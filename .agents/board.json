@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-13T21:12:44Z",
+  "updated_at": "2026-12-14T12:20:28Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9884,7 +9884,7 @@
       "title_fa": "قطعی‌سازی حکم برابری L4 روی 3.10 و نگه‌داشتن تشخیص‌های رد به تفکیک گواهی",
       "zone": "l4-parity-determinism",
       "priority": "P0",
-      "status": "active",
+      "status": "done",
       "scope": "tests/verification/l4_canary_and_replay/test_f7_f8_d1_d12_complete_proof.py::test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants asserts b_good.certified is True while the measured trial latency is wall-clock; NEXUS_L4_CERT_DIAGNOSTICS writes one shared ci-artifacts/l4-certification-diagnostics.json overwritten by every refusal.",
       "scope_fa": "حکم گواهی L4 به تأخیر اندازه‌گیری‌شدهٔ ساعت دیواری وابسته است و تشخیص‌ها با هر رد بازنویسی می‌شوند؛ باید ورودی‌ها تزریق‌شدنی و شواهد به تفکیک certification_id باشند.",
       "prerequisites": [],
@@ -9904,12 +9904,13 @@
         "tests/verification/l4_canary_and_replay/"
       ],
       "owner_hint": "",
-      "agent_branch": "arena/parity-determinism-l4-20261212",
-      "claimed_at": "2026-12-12T23:23:15Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 1,
-      "note": ""
+      "generation": 2,
+      "note": "",
+      "release_reason": "released by arena/wave5-8-audit-repair-20261214: work merged as PR #13 @ 888cd74aeefe87859e27af900eeb7c764ce89c32"
     },
     {
       "task": "task-4xy-agents-md-refresh-20261212",
@@ -9917,7 +9918,7 @@
       "title_fa": "ریبیس PR #7 و به‌روزرسانی فقط واقعیت‌های کهنهٔ AGENTS.md",
       "zone": "docs-architecture",
       "priority": "P1",
-      "status": "active",
+      "status": "done",
       "scope": "PR #7 (openhands/agents-md-2026-W50) is CONFLICTING and two merges behind main 754f7216; AGENTS.md still carries the 2026-10-06/b733fb0 header, the pasted board table, the wave-4 list and PR numbers that belong to the old bot523h repository.",
       "scope_fa": "شاخهٔ PR #7 دو مرج عقب است و AGENTS.md هنوز سرصفحهٔ کهنه، جدول تخته، فهرست موج ۴ و شماره‌های PR مخزن قدیم را دارد.",
       "prerequisites": [],
@@ -9936,12 +9937,13 @@
         "AGENTS.md"
       ],
       "owner_hint": "",
-      "agent_branch": "openhands/agents-md-2026-W50",
-      "claimed_at": "2026-12-12T23:33:04Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 1,
-      "note": "docs/README.md is leased by PR #11 (audio-surface-01); the AGENTS.md refresh needs no index change because it adds no document."
+      "generation": 2,
+      "note": "docs/README.md is leased by PR #11 (audio-surface-01); the AGENTS.md refresh needs no index change because it adds no document.",
+      "release_reason": "released by arena/wave5-8-audit-repair-20261214: work merged as PR #7 @ 7a86cd5bc31d4bdf4f31aefb8ab95332876897ec"
     },
     {
       "task": "task-4xz-branch-hygiene-20261212",
@@ -9949,7 +9951,7 @@
       "title_fa": "فهرست طبقه‌بندی‌شدهٔ ۳۴۵ شاخهٔ ریموت با اثبات مقایسهٔ درخت، و انتقال موضوع‌های جامانده",
       "zone": "docs-architecture",
       "priority": "P1",
-      "status": "active",
+      "status": "done",
       "scope": "345 remote branches exist and 194 carry commits main does not have; nothing distinguishes superseded from abandoned from valuable, and the stranded issues/PRs of bot523h/nexus-ai-agent were never carried over.",
       "scope_fa": "۳۴۵ شاخهٔ ریموت وجود دارد و ۱۹۴ شاخه کامیت‌هایی دارند که main ندارد؛ تفکیک شاخه‌های منسوخ/رهاشده/ارزشمند وجود ندارد و موضوع‌های جاماندهٔ مخزن قدیم منتقل نشده‌اند.",
       "prerequisites": [],
@@ -9968,12 +9970,13 @@
         "docs/audits/branch-inventory-2026-12-12.json"
       ],
       "owner_hint": "",
-      "agent_branch": "arena/branch-hygiene-20261212",
-      "claimed_at": "2026-12-12T23:58:36Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 1,
-      "note": "The human-readable summary lives in the PR body: docs/README.md is leased by PR #11, and a new docs/*.md would fail tests/unit/test_docs_integrity.py until it is indexed there."
+      "generation": 2,
+      "note": "The human-readable summary lives in the PR body: docs/README.md is leased by PR #11, and a new docs/*.md would fail tests/unit/test_docs_integrity.py until it is indexed there.",
+      "release_reason": "released by arena/wave5-8-audit-repair-20261214: work merged as PR #18 @ 616147edae3fb550674da815cf3897489fa37478"
     },
     {
       "task": "task-4xa-authority-decision-20261212",
@@ -9981,7 +9984,7 @@
       "title_fa": "ثبت تصمیم مرجعیت مخزن: loopyy1x-sudo/nexus-ai-agent تنها مرجع است",
       "zone": "docs-architecture",
       "priority": "P2",
-      "status": "active",
+      "status": "done",
       "scope": "Two repositories hold the same history (bot523h/nexus-ai-agent and loopyy1x-sudo/nexus-ai-agent) and only one has moved; no decision entry says which one an agent must read, what happens to the other, or how to tell them apart.",
       "scope_fa": "دو مخزن همین تاریخچه را دارند و فقط یکی جلو رفته است؛ هیچ تصمیم ثبت‌شده‌ای نمی‌گوید کدام مرجع است، با دیگری چه می‌شود، و عامل بعدی چگونه آن دو را از هم تشخیص دهد.",
       "prerequisites": [],
@@ -10001,12 +10004,13 @@
         "docs/architecture/adr/README.md"
       ],
       "owner_hint": "",
-      "agent_branch": "arena/decision-authority-20261212",
-      "claimed_at": "2026-12-13T00:01:47Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 1,
-      "note": "docs/DECISION_LOG.md is leased by PR #11 (audio-surface-01) and check exits 1 for it. Per AGENTS.md §7 and docs/architecture/adr/README.md rule 3, a decision about the documentation/board layer belongs in docs/architecture/adr/, not the behaviour log, so the record lives in ADR-0014 and no DECISION_LOG mirror is required."
+      "generation": 2,
+      "note": "docs/DECISION_LOG.md is leased by PR #11 (audio-surface-01) and check exits 1 for it. Per AGENTS.md §7 and docs/architecture/adr/README.md rule 3, a decision about the documentation/board layer belongs in docs/architecture/adr/, not the behaviour log, so the record lives in ADR-0014 and no DECISION_LOG mirror is required.",
+      "release_reason": "released by arena/wave5-8-audit-repair-20261214: work merged as PR #20 @ f103396caeee88c5d75c67c073ace0cb4f895934"
     },
     {
       "task": "task-4xb-wave9-board-evidence-20261212",
@@ -10014,7 +10018,7 @@
       "title_fa": "تختهٔ هماهنگی شاهد است نه کد: ثبت ادعا نباید شاهد بنچمارک متصل به HEAD را باطل کند",
       "zone": "wave9-evidence-policy",
       "priority": "P0",
-      "status": "active",
+      "status": "done",
       "scope": "EVIDENCE_ONLY_PATHS in tests/architecture/test_wave9_benchmark_evidence.py omits .agents/, so every board claim committed after the newest Wave 9 artifact makes that artifact stop being head-bound and python-parity fails on all three versions. AGENTS.md rule 1 requires that commit, so the protocol itself reds the matrix.",
       "scope_fa": "فهرست EVIDENCE_ONLY_PATHS در تست شاهد Wave 9 مسیر .agents/ را ندارد؛ بنابراین هر ثبت ادعا در تخته پس از آخرین آرتیفکت Wave 9 باعث می‌شود آرتیفکت دیگر به HEAD متصل نباشد و python-parity روی هر سه نسخه قرمز شود. قانون ۱ AGENTS.md همان کامیت را الزام می‌کند، پس خود پروتکل ماتریس را قرمز می‌کند.",
       "prerequisites": [],
@@ -10032,12 +10036,46 @@
         "tests/architecture/test_wave9_benchmark_evidence.py"
       ],
       "owner_hint": "",
-      "agent_branch": "arena/wave9-board-evidence-20261212",
-      "claimed_at": "2026-12-13T00:27:55Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 1,
-      "note": ""
+      "generation": 2,
+      "note": "",
+      "release_reason": "released by arena/wave5-8-audit-repair-20261214: PR #19 closed unmerged; its change landed on main via PR #21 (b63d76f, merge 9e48a4230d46edba799f00992d9e4c33f49833cd)"
+    },
+    {
+      "task": "task-wave5-8-audit-repair-20261214",
+      "title": "Independent audit of the WAVE 5-8 merge campaign: free the five leaked claims and correct the stale ADR-0014 pull-request count",
+      "title_fa": "ممیزی مستقل کمپین WAVE 5-8: آزادسازی پنج claim جامانده و اصلاح عدد کهنهٔ PR در ADR-0014",
+      "zone": "docs-architecture",
+      "priority": "P1",
+      "status": "completed_released",
+      "scope": "The WAVE 5-8 campaign merged five PRs into main (8970d3e9) but left their five board leases active past their 24 h TTL (merge != release), and ADR-0014 still states the authority holds 15 pull requests when it now holds 20. Free the frozen leases with their merge evidence and make the ADR count non-brittle.",
+      "scope_fa": "کمپین WAVE 5-8 پنج PR را روی main ادغام کرد اما پنج lease را فعال (و منقضی) رها گذاشت و ADR-0014 هنوز می‌گوید مرجع ۱۵ PR دارد در حالی که ۲۰ دارد.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "the five campaign claims (task-4xx/4xy/4xz/4xa/4xb) are terminal and free their zones, each carrying its merge evidence",
+        "ADR-0014 no longer asserts a fixed, already-wrong pull-request count",
+        "tests/unit/test_agent_board.py and tests/unit/test_docs_integrity.py pass on the changed tree"
+      ],
+      "evidence_required": [
+        "the board diff showing the five claims transitioned to done with release_reason",
+        "the ADR-0014 diff",
+        "pytest -q tests/unit/test_agent_board.py tests/unit/test_docs_integrity.py output and the SHA it ran against"
+      ],
+      "exclusive_paths": [
+        ".agents/board.json",
+        "docs/architecture/adr/0014-repository-authority.md"
+      ],
+      "owner_hint": "",
+      "agent_branch": "",
+      "claimed_at": null,
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 2,
+      "note": "Independent audit of the WAVE 5-8 campaign: the five merged/closed leases were freed and the stale '15 pull requests' count in ADR-0014 made non-brittle. Deliverable is in the branch's PR.",
+      "release_reason": "released by arena/wave5-8-audit-repair-20261214: board hygiene + ADR-0014 count fix delivered in PR (branch arena/wave5-8-audit-repair-20261214)"
     }
   ],
   "deferred_log": [

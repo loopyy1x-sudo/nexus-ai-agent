@@ -60,9 +60,9 @@ result says it is an **ancestor** of this repository's `main`, which is 94 commi
   request a document cites can still be read.
 - (−) The old repository still accepts pushes at the GitHub level until the owner archives it; the
   freeze is a policy enforced by review, not by a permission bit.
-- (~) PR and issue numbers restart here (this repository has 15 pull requests in total, while the
-  archive reached #390). A bare `#390` in a document therefore means *the archive*, and must be
-  written as `bot523h/nexus-ai-agent#390`.
+- (~) PR and issue numbers restart here: this repository's pull-request count is still in the low
+  two digits, while the archive reached #390. A bare `#390` in a document therefore means *the
+  archive*, and must be written as `bot523h/nexus-ai-agent#390`.
 
 ### What happens to the old repository
 
@@ -91,8 +91,8 @@ Run any one of these; the first two are decisive.
 1. `git config --get remote.origin.url` — the owner must be `loopyy1x-sudo`. `bot523h` is the archive.
 2. `gh api repos/<owner>/<repo>/compare/b65e57af933482e5bc64f50d2824e8f8d0ebd718...main --jq .status`
    — `ahead` means you are in the authority; `behind` or `diverged` means you are not.
-3. `gh pr list --state all --limit 100 | wc -l` — this repository has 15 pull requests; the archive
-   has 390. A reference such as `#236` or `#390` in a document is an archive number.
+3. `gh pr list --state all --limit 100 | wc -l` — a low two-digit number here, versus 390 in the
+   archive. A reference such as `#236` or `#390` in a document is an archive number.
 4. `git log -1 --format=%cI origin/main` — `2026-12-12` or later here; `2026-12-06` in the archive.
 5. `.agents/board.json` — live claims with `claimed_at` inside the 24 h TTL here; a static
    2026-12-06 board in the archive.
