@@ -108,6 +108,9 @@ def _passport_graph(graph: CreativeGraph) -> str:
             "artifact_sha256": DIGEST_B,
             "base_revision_id": "r0",
             "accepted_revision_id": "r1",
+            # The verifier refuses a signed envelope whose proof digest is not the
+            # one the durable node witnessed, so the node must record it.
+            "verification_proof_digest": DIGEST,
         },
         entity_triple=EntityIdentityTriple(
             logical_entity_id="artifact:p1:art1",

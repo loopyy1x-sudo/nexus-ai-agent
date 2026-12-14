@@ -404,6 +404,14 @@ def test_reconciler_skips_an_event_that_is_already_materialised(
     summary = reconciler.reconcile_pending(graph)
     assert summary.replayed == ()
     assert summary.skipped == (event.idempotency_key,)
+    # Regression (report finding 7): the row is materialised *and* must now be
+    # marked reconciled. A replay that only appends to ``skipped`` leaves the row
+    # pending forever and the window never drains — so the pending count must
+    # fall back to zero, and a third pass must skip nothing at all.
+    assert std_counts(store) == (1, 0)
+    third = reconciler.reconcile_pending(graph)
+    assert third.skipped_count == 0
+    assert std_counts(store) == (1, 0)
 
 
 def test_reconciler_skips_an_already_reconciled_row_in_the_batch(
@@ -913,8 +921,12 @@ def _envelope(**overrides: Any) -> RevisionBoundPassportEnvelope:
     return RevisionBoundPassportEnvelope(**payload)
 
 
-def _passport_graph(graph: CreativeGraph) -> str:
-    """An artifact node with the nine audit facts and a real asset ancestor."""
+def _passport_graph(graph: CreativeGraph, *, proof_digest: str | None = DIGEST) -> str:
+    """An artifact node with the nine audit facts and a real asset ancestor.
+
+    ``proof_digest`` is the verification witness the durable node records; pass
+    ``None`` to model a node that never recorded one.
+    """
     asset = graph.put_node(
         kind="ARTIFACT",
         identity={"project_id": "p1", "asset_version_id": "av1"},
@@ -927,18 +939,21 @@ def _passport_graph(graph: CreativeGraph) -> str:
         source="test",
     ).node
     assert asset is not None
+    artifact_payload: dict[str, Any] = {
+        "project_id": "p1",
+        "job_id": "j1",
+        "attempt_id": "a1",
+        "attempt_epoch": "1",
+        "artifact_sha256": DIGEST_B,
+        "base_revision_id": "r0",
+        "accepted_revision_id": "r1",
+    }
+    if proof_digest is not None:
+        artifact_payload["verification_proof_digest"] = proof_digest
     artifact = graph.put_node(
         kind="ARTIFACT",
         identity={"project_id": "p1", "artifact_id": "art1"},
-        payload={
-            "project_id": "p1",
-            "job_id": "j1",
-            "attempt_id": "a1",
-            "attempt_epoch": "1",
-            "artifact_sha256": DIGEST_B,
-            "base_revision_id": "r0",
-            "accepted_revision_id": "r1",
-        },
+        payload=artifact_payload,
         entity_triple=EntityIdentityTriple(
             logical_entity_id="artifact:p1:art1",
             revision_id="art1",
@@ -1096,6 +1111,10 @@ def test_verification_refuses_a_node_the_graph_does_not_have(
         ("artifact_sha256", DIGEST),
         ("base_revision_id", "r9"),
         ("accepted_revision_id", "r9"),
+        # Report finding 8: the proof digest is a signed field but it must also
+        # match the witness the durable node recorded; a signed envelope that
+        # carries a *different* digest is a broken link, not a valid one.
+        ("verification_proof_digest", DIGEST_B),
     ],
 )
 def test_verification_refuses_a_node_that_records_other_facts(
@@ -1106,6 +1125,23 @@ def test_verification_refuses_a_node_that_records_other_facts(
         _envelope(provenance_node_id=node_id, **{field_name: value}), key_ring
     )
     with pytest.raises(PassportRevisionLinkError, match=field_name):
+        RevisionPassportLinker().verify_passport_revision_link(
+            sealed, key_ring=key_ring, durable_graph=graph
+        )
+
+
+def test_verification_refuses_a_node_without_a_proof_digest(
+    graph: CreativeGraph, key_ring: StaticKeyRing
+) -> None:
+    # Report finding 8: a *valid signature* is not a valid witness. The envelope
+    # here is correctly sealed, yet the durable node never recorded a proof
+    # digest, so the link must be refused rather than verified on signature alone.
+    node_id = _passport_graph(graph, proof_digest=None)
+    sealed = RevisionPassportLinker(clock_ns=Clock()).seal_revision_passport(
+        _envelope(provenance_node_id=node_id), key_ring
+    )
+    assert sealed.signed is True
+    with pytest.raises(PassportRevisionLinkError, match="verification_proof_digest"):
         RevisionPassportLinker().verify_passport_revision_link(
             sealed, key_ring=key_ring, durable_graph=graph
         )
