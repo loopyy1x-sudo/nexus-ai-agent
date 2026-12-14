@@ -10120,7 +10120,7 @@
       "title_fa": "نجات کار پارک‌شدهٔ G1 از PR #17 با rebase جراحی‌شده، اثبات سه باگ و اجباری‌کردن merge-gate در محافظت شاخه",
       "zone": "pr-repair-campaign",
       "priority": "P0",
-      "status": "active",
+      "status": "active_in_review",
       "scope": "Cherry-pick the 16 code/test commits of arena/513b1ebe-nexus-ai-agent onto main in chronological order (dropping the 7 evidence/merge rebind commits), resolve the three docs conflicts additively, prove B1 loudness / B2 /image path key / B3 handle+exception leak RED-on-main then GREEN, regenerate OPERATION_TRUTH via the official command, bind a fresh Wave 9 benchmark artifact to the new head, and request merge-gate in main protection.",
       "prerequisites": [],
       "acceptance_criteria": [
@@ -10168,7 +10168,7 @@
       "claimed_at": "2026-12-14T21:54:10Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "",
+      "note": "PR #25 open against main @ d3643058 (branch arena/g1-rebase-20261215). Coding stopped; 16 commits cherry-picked, 7 evidence/merge commits dropped, docs/DECISION_LOG.md collision resolved by keeping both entries and renumbering the branch's loudness entry D-0051; RED->GREEN evidence in docs/audits/G1_RED_GREEN_EVIDENCE_2026-12-15.md; OPERATION_TRUTH regenerated with the official command; fresh head-bound Wave 9 artifact; merge-gate added to main protection. Waiting on CI.",
       "generation": 1
     }
   ],
