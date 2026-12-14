@@ -665,6 +665,20 @@ class ProvenanceOutboxReconciler:
                 continue
             node_id, edge_ids, created = self._replay(durable_graph, event)
             if not created:
+                # The node already exists: an earlier, interrupted batch wrote it
+                # but crashed before ``mark_reconciled``. Record this row as
+                # reconciled against that node so it stops re-appearing in every
+                # batch (the pending window never drains otherwise). It is still
+                # *skipped* — nothing new was materialised.
+                finished = self.clock_ns()
+                with self._store.transaction() as connection:
+                    self._store.mark_reconciled(
+                        connection,
+                        key=event.idempotency_key,
+                        node_id=node_id,
+                        edge_ids=edge_ids,
+                        reconciled_at_ns=finished,
+                    )
                 skipped.append(event.idempotency_key)
                 continue
             finished = self.clock_ns()
@@ -1336,6 +1350,19 @@ class RevisionPassportLinker:
                     f"provenance node disagrees on {field_name}: "
                     f"recorded={actual!r} passport={expected_value!r}"
                 )
+        # The seal signs every field, but a signature only proves the envelope is
+        # unmodified — not that its proof digest is the one the durable node
+        # witnessed. Compare them (after normalization) and refuse a missing or
+        # divergent digest: a signed envelope that disagrees with the graph is
+        # still a broken link.
+        recorded_proof = _normalize_sha256(recorded.get("verification_proof_digest"))
+        expected_proof = _normalize_sha256(envelope.verification_proof_digest)
+        if recorded_proof is None or recorded_proof != expected_proof:
+            raise PassportRevisionLinkError(
+                "provenance node disagrees on verification_proof_digest: "
+                f"recorded={recorded.get('verification_proof_digest')!r} "
+                f"passport={envelope.verification_proof_digest!r}"
+            )
         ancestors = {
             str(row["node"]["node_id"])
             for row in durable_graph.ancestors(envelope.provenance_node_id, max_depth=8)
@@ -1359,12 +1386,28 @@ def _recorded_facts(node: GraphNode) -> dict[str, Any]:
         "artifact_sha256": payload.get("artifact_sha256") or node.content_digest,
         "base_revision_id": payload.get("base_revision_id"),
         "accepted_revision_id": payload.get("accepted_revision_id"),
+        # The witness the envelope binds: the durable node records it, and the
+        # verifier refuses a signed envelope whose digest is absent or differs.
+        "verification_proof_digest": payload.get("verification_proof_digest"),
     }
     epoch = payload.get("attempt_epoch")
     facts["attempt_epoch"] = (
         int(epoch) if isinstance(epoch, (int, str)) and str(epoch) != "" else None
     )
     return facts
+
+
+def _normalize_sha256(value: Any) -> str | None:
+    """The bare 64-hex spelling of ``value``, or ``None`` when it is not a digest.
+
+    The envelope stores its digest without the ``sha256:`` prefix, while a durable
+    node payload may carry either spelling; normalizing both sides before the
+    comparison is what makes the check an equality of *digests*, not of strings.
+    """
+    try:
+        return _require_sha256(str(value), field_name="verification_proof_digest")
+    except (Stage2BError, TypeError):
+        return None
 
 
 def _find_asset_node(

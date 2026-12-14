@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-14T12:20:28Z",
+  "updated_at": "2026-12-14T16:12:51Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10076,6 +10076,41 @@
       "generation": 2,
       "note": "Independent audit of the WAVE 5-8 campaign: the five merged/closed leases were freed and the stale '15 pull requests' count in ADR-0014 made non-brittle. Deliverable is in the branch's PR.",
       "release_reason": "released by arena/wave5-8-audit-repair-20261214: board hygiene + ADR-0014 count fix delivered in PR (branch arena/wave5-8-audit-repair-20261214)"
+    },
+    {
+      "task": "task-wave10-stage2b-verifier-reconcile-repair",
+      "title": "Stage2B passport verifier binds proof digest + reconciler drains pending window",
+      "title_fa": "اتصال proof digest در verifier پاسپورت Stage2B و تخلیهٔ پنجرهٔ pending در reconciler",
+      "zone": "pr-repair-campaign",
+      "priority": "P0",
+      "status": "active",
+      "scope": "Apply report findings 7 and 8: (8) the revision-bound passport verifier must compare the signed verification_proof_digest against the digest the durable node recorded and refuse a missing/divergent one; (7) ProvenanceOutboxReconciler.reconcile_pending must mark an already-materialised row reconciled so the pending window drains.",
+      "scope_fa": "اعمال یافته‌های ۷ و ۸ گزارش: (۸) verifier پاسپورت باید verification_proof_digest امضاشده را با digest ثبت‌شده روی گرهٔ پایدار مقایسه و نبود/اختلاف را رد کند؛ (۷) reconcile_pending باید ردیفِ already-materialised را reconciled کند تا پنجرهٔ pending تخلیه شود.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "verifier پاسپورت، verification_proof_digest امضاشده را با digest شاهدِ ثبت‌شده روی گرهٔ پایدار مقایسه می‌کند و نبود/اختلاف را با PassportRevisionLinkError رد می‌کند.",
+        "reconcile_pending ردیفِ already-materialised (created=False) را هم mark_reconciled می‌کند تا pending_count به صفر برگردد.",
+        "نویسندهٔ production (L4) همان verification_proof_digest را یک‌بار محاسبه و روی گره و envelope ثبت می‌کند.",
+        "آزمون رگرسیون برای proof digest نادرست/غایب و برای تخلیهٔ پنجرهٔ pending افزوده شده است."
+      ],
+      "evidence_required": [
+        "PYTHONPATH=src python -m pytest --noconftest tests/unit/provenance/test_stage2b_closure.py -q  → pass",
+        "PYTHONPATH=src python -m pytest --noconftest tests/unit/provenance/test_stage2b_bridges.py tests/unit/nagar/test_l4_golden_certification.py -q  → pass",
+        "python scripts/agent_board.py check --files <changed> --branch <branch>  → exit 0"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/provenance/stage2b_closure.py",
+        "src/nexus_ai_agent/nagar/l4_golden_certification.py",
+        "tests/unit/provenance/test_stage2b_closure.py",
+        "tests/unit/provenance/test_stage2b_bridges.py"
+      ],
+      "owner_hint": "arena agent (Trae sandbox)",
+      "agent_branch": "arena/stage2b-passport-reconcile-repair-20261214",
+      "claimed_at": "2026-12-14T09:21:26Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "note": "",
+      "generation": 1
     }
   ],
   "deferred_log": [

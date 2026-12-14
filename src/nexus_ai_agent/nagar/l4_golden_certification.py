@@ -861,6 +861,12 @@ class L4GoldenWorkflowCertifier:
         verifier_verdict = "PASS" if (header_ok and content_ok) else "VIOLATED"
 
         now = clock()
+        # The durable node is the passport's provenance node, so the envelope's
+        # proof digest must be the one that node records: it is computed once
+        # here and bound into both, never recomputed per side.
+        verification_digest = hashlib.sha256(
+            f"{operation_id}:{verifier_verdict}".encode()
+        ).hexdigest()
         for event_type, payload in (
             (
                 "JOB_QUEUED",
@@ -887,6 +893,7 @@ class L4GoldenWorkflowCertifier:
                     "base_revision_id": "rev-1",
                     "accepted_revision_id": "rev-2",
                     "input_asset_version_ids": ["asset-v1"],
+                    "verification_proof_digest": verification_digest,
                 },
             ),
             (
@@ -954,9 +961,7 @@ class L4GoldenWorkflowCertifier:
             artifact_sha256=recomputed_sha,
             artifact_size_bytes=recomputed_size,
             graph=graph,
-            verification_digest=hashlib.sha256(
-                f"{operation_id}:{verifier_verdict}".encode()
-            ).hexdigest(),
+            verification_digest=verification_digest,
         )
         passport_digest = hashlib.sha256(passport.hmac_signature.encode()).hexdigest()
         quality_state = telemetry.epistemic_state
