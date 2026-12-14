@@ -932,11 +932,35 @@ class DeterministicReplayOracle:
 
     MIN_REQUIRED_TRIALS: int = 3
 
-    def __init__(self, *, min_required_trials: int = 3) -> None:
+    def __init__(
+        self,
+        *,
+        min_required_trials: int = 3,
+        trial_latency_provider: Callable[[int], int] | None = None,
+    ) -> None:
         checked_min = _validate_non_bool_int(min_required_trials, name="min_required_trials")
         if checked_min < 3:
             raise ValueError("min_required_trials must be >= 3 (Constitutional Invariant 8)")
+        if trial_latency_provider is not None and not callable(trial_latency_provider):
+            raise TypeError("trial_latency_provider must be callable or None")
         self._min_required_trials = checked_min
+        self._trial_latency_provider = trial_latency_provider
+
+    def _trial_latency_ns(self, trial_index: int, *, start_ns: int, end_ns: int) -> int:
+        """Observed trial latency: real ``perf_counter_ns`` delta or an injected sample.
+
+        The verdict of ``certify_operation`` reads this observation (GUM trial state,
+        G10 SLO budget), so a *deterministic* certification test must pin it: on a
+        loaded runner one descheduled trial stretches the GUM interval over the SLO
+        threshold and flips the verdict with no product change. Production leaves the
+        provider ``None`` and measures the wall clock.
+        """
+        if self._trial_latency_provider is None:
+            return max(1, end_ns - start_ns)
+        injected = self._trial_latency_provider(trial_index)
+        if isinstance(injected, bool) or not isinstance(injected, int) or injected < 1:
+            raise ValueError("trial_latency_provider must return a positive non-bool int")
+        return injected
 
     @property
     def min_required_trials(self) -> int:
@@ -1018,7 +1042,9 @@ class DeterministicReplayOracle:
                     except Exception as exc:  # noqa: BLE001 - fail-closed trial capture
                         end_ns = time.perf_counter_ns()
                         _, mem_peak = tracemalloc.get_traced_memory()
-                        latency_ns = max(1, end_ns - start_ns)
+                        latency_ns = self._trial_latency_ns(
+                            trial_idx, start_ns=start_ns, end_ns=end_ns
+                        )
                         mem_delta = max(0, mem_peak - mem_before)
                         all_atomic_disk_ok = False
                         measurements.append(
@@ -1036,7 +1062,9 @@ class DeterministicReplayOracle:
                     else:
                         end_ns = time.perf_counter_ns()
                         _, mem_peak = tracemalloc.get_traced_memory()
-                        latency_ns = max(1, end_ns - start_ns)
+                        latency_ns = self._trial_latency_ns(
+                            trial_idx, start_ns=start_ns, end_ns=end_ns
+                        )
                         mem_delta = max(0, mem_peak - mem_before)
                         if not outcome.atomic_disk_verified:
                             all_atomic_disk_ok = False

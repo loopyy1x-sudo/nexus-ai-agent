@@ -8,7 +8,6 @@ import hashlib
 import sqlite3
 import tempfile
 import threading
-import time
 from collections.abc import Mapping
 from fractions import Fraction
 from pathlib import Path
@@ -61,6 +60,16 @@ from nexus_ai_agent.verification.l4_canary_and_replay.wald_sprt_canary_gate impo
 
 def _jittered_latencies(n: int = 32, base: float = 10.0) -> list[float]:
     return [base + (i % 7) * 0.05 + (i % 3) * 0.01 for i in range(n)]
+
+
+# The certification verdict must be a function of the declared evidence, not of the
+# runner's wall clock: a single descheduled trial widens the GUM interval across the
+# 250 ms SLO budget and refuses a healthy bundle (main run 48975371853, parity 3.10).
+_FROZEN_CLOCK = "2026-12-12T00:00:00Z"
+
+
+def _injected_trial_latency_ns(trial_index: int) -> int:
+    return 5_000_000 + trial_index * 100_000
 
 
 def test_f7_actor_binding_secret_separation_length_entropy_and_token_rejection(
@@ -400,7 +409,14 @@ def test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants() -> None:
 
         db_path = Path(tmp) / "d7_d9_d11.sqlite3"
         kr_path = Path(tmp) / "d7_d9_d11.keyring.json"
-        store = L4CertificationLedgerStore(db_path, keyring_path=kr_path)
+        store = L4CertificationLedgerStore(
+            db_path,
+            keyring_path=kr_path,
+            clock=lambda: _FROZEN_CLOCK,
+            replay_oracle=DeterministicReplayOracle(
+                trial_latency_provider=_injected_trial_latency_ns
+            ),
+        )
         store.register_actor("cert-main", ActorRole.CERTIFIER)
         store.register_actor("appr-main", ActorRole.APPROVER)
         payload = {
@@ -462,28 +478,51 @@ def test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants() -> None:
         finally:
             conn.close()
 
-        barrier = threading.Barrier(2)
+        # The fencing race is ordered by an explicit handshake, never by wall-clock
+        # sleeps: both attempts must pass phase 1 (token committed, lock released),
+        # the attempt that claims the LOWER token waits inside its post-phase-1
+        # hook until the NEWER attempt has fully committed, and only then resumes
+        # into its phase-3 stale validation.  The interleaving is fixed, so the
+        # outcome is a function of the fencing invariant, not of runner speed.
+        phase1_tokens: dict[int, int] = {}
+        phase1_lock = threading.Lock()
+        both_phase1 = threading.Event()
+        newer_completed = threading.Event()
+        race_role = threading.local()
 
         def _hook_race(tok: int) -> None:
-            if tok == 3:
-                barrier.wait(timeout=5.0)
-                time.sleep(0.05)
-            elif tok == 4:
-                barrier.wait(timeout=5.0)
+            with phase1_lock:
+                phase1_tokens[threading.get_ident()] = tok
+                paired = len(phase1_tokens) == 2
+            if paired:
+                both_phase1.set()
+            elif not both_phase1.wait(timeout=10.0):
+                raise RuntimeError("the competing fencing attempt never reached phase 1")
+            with phase1_lock:
+                peer = [t for tid, t in phase1_tokens.items() if tid != threading.get_ident()]
+            if len(peer) != 1:
+                raise RuntimeError(f"expected two competing attempts, saw {phase1_tokens}")
+            race_role.older = tok < peer[0]
+            if race_role.older and not newer_completed.wait(timeout=10.0):
+                raise RuntimeError("the newer fencing attempt did not complete first")
 
         def _worker(idem: str) -> Any:
-            return store.certify_operation(
-                actor_id="cert-main",
-                operation_id="timeline.trim",
-                payload=payload,
-                canary_observations=600,
-                canary_failures=0,
-                long_window_observations=3600,
-                baseline_latencies_ms=_jittered_latencies(),
-                canary_latencies_ms=_jittered_latencies(),
-                idempotency_key=idem,
-                on_after_phase1_hook=_hook_race,
-            )
+            try:
+                return store.certify_operation(
+                    actor_id="cert-main",
+                    operation_id="timeline.trim",
+                    payload=payload,
+                    canary_observations=600,
+                    canary_failures=0,
+                    long_window_observations=3600,
+                    baseline_latencies_ms=_jittered_latencies(),
+                    canary_latencies_ms=_jittered_latencies(),
+                    idempotency_key=idem,
+                    on_after_phase1_hook=_hook_race,
+                )
+            finally:
+                if getattr(race_role, "older", None) is False:
+                    newer_completed.set()
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             f1 = pool.submit(_worker, "idem-race-1")
@@ -491,10 +530,45 @@ def test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants() -> None:
             outcomes: list[Any] = []
             for fut in (f1, f2):
                 try:
-                    outcomes.append(fut.result(timeout=15.0))
+                    # Hang guard only: the handshake bounds every wait at 10 s.
+                    outcomes.append(fut.result(timeout=45.0))
                 except StaleCertificationAttemptError as exc:
                     outcomes.append(exc)
-        assert any(isinstance(x, StaleCertificationAttemptError) for x in outcomes)
+        stale_outcomes = [x for x in outcomes if isinstance(x, StaleCertificationAttemptError)]
+        committed_outcomes = [x for x in outcomes if not isinstance(x, BaseException)]
+        assert len(stale_outcomes) == 1, outcomes
+        assert len(committed_outcomes) == 1, outcomes
+        # Exactly the older attempt is rejected: one COMPLETED and one FAILED row,
+        # a certification record only for the newer attempt, no stale side effect.
+        by_idem = {"idem-race-1": outcomes[0], "idem-race-2": outcomes[1]}
+        rejected_idem = next(k for k, v in by_idem.items() if isinstance(v, BaseException))
+        committed_idem = next(k for k, v in by_idem.items() if not isinstance(v, BaseException))
+        race_conn = sqlite3.connect(str(db_path))
+        try:
+            race_conn.row_factory = sqlite3.Row
+            rows = race_conn.execute(
+                "SELECT idempotency_key, status FROM l4_certification_attempts "
+                "WHERE idempotency_key IN (?, ?) ORDER BY idempotency_key",
+                ("idem-race-1", "idem-race-2"),
+            ).fetchall()
+            record_rows = race_conn.execute(
+                "SELECT idempotency_key FROM l4_certification_records "
+                "WHERE idempotency_key IN (?, ?)",
+                ("idem-race-1", "idem-race-2"),
+            ).fetchall()
+        finally:
+            race_conn.close()
+        assert {r["idempotency_key"]: r["status"] for r in rows} == {
+            rejected_idem: "FAILED",
+            committed_idem: "COMPLETED",
+        }
+        # Exactly one certification record for the pair — the newer attempt's;
+        # the rejected older attempt owns no record (no stale side effect).
+        # Direct SQL on purpose: get_bundle_by_idempotency_key re-verifies the
+        # whole chain and fail-closes on the key revoked earlier in D9.
+        assert [r["idempotency_key"] for r in record_rows] == [committed_idem]
+        committed_bundle = committed_outcomes[0]
+        assert committed_bundle.certified is True
 
 
 def test_d12_missing_rho_typeerror_and_exact_1_1_4_9_power_vectors() -> None:

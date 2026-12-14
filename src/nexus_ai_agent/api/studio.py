@@ -29,6 +29,7 @@ from nexus_ai_agent.api.studio_session import authenticate_studio_caller
 from nexus_ai_agent.creative.artifact_download import (
     AuthorizedDownload,
     DownloadRefused,
+    artifact_media_for,
     artifact_rel_path_for_job,
     authorize_artifact_download,
     iter_authorized_chunks,
@@ -152,7 +153,32 @@ async def get_studio_job_state(project_id: str, job_id: str) -> dict[str, Any]:
     except ProjectReadDenied:
         # Hide cross-project job existence and never return its row.
         raise HTTPException(status_code=404, detail="studio state not found") from None
-    return view.to_dict()
+    payload = view.to_dict()
+    # A beats job's result is a *document*: the measured tempo summary is the
+    # user-facing answer, so the state route carries it next to the evidence.
+    # The row is re-read through the same registry the service used, and the
+    # same project predicate is applied — no second authority path.
+    try:
+        row = await get_creative_registry().get_job(job_id)
+    except Exception:  # noqa: BLE001 - additive enrichment must not break the read
+        row = None
+    if isinstance(row, Mapping):
+        input_data = row.get("input_data")
+        result_map = row.get("result")
+        if (
+            isinstance(input_data, Mapping)
+            and input_data.get("project_id") == project_id
+            and isinstance(result_map, Mapping)
+            and result_map.get("operation") == "audio.detect_beats"
+        ):
+            measurement = result_map.get("audio_measurement")
+            payload["beats"] = {
+                "tempo_bpm": (measurement or {}).get("tempo_bpm"),
+                "total_beats": (measurement or {}).get("total_beats"),
+                "tempo_source": (measurement or {}).get("tempo_source"),
+                "artifact_sha256": result_map.get("sha256"),
+            }
+    return payload
 
 
 def get_studio_submission_service() -> StudioRenderSubmissionService:
@@ -207,7 +233,7 @@ def _require_completed_and_verified(row: Mapping[str, object] | None) -> None:
     dependencies=[Depends(require_studio_project)],
 )
 async def download_studio_artifact(project_id: str, job_id: str) -> StreamingResponse:
-    """Stream the verified MP4 of one authorized project job.
+    """Stream the verified artifact of one authorized project job.
 
     Passport first, bytes second: the artifact is authorized (passport seal,
     PASS verdict, digest of the bytes on disk) before a single byte is sent. A
@@ -246,13 +272,17 @@ async def download_studio_artifact(project_id: str, job_id: str) -> StreamingRes
         if authorized is not None:
             authorized.close()  # belt and braces: nothing may outlive the request
         raise
+    result_map = row.get("result") if isinstance(row, Mapping) else None
+    media_type, filename = artifact_media_for(
+        result_map if isinstance(result_map, Mapping) else {}, rel
+    )
     return StreamingResponse(
         stream,
-        media_type="video/mp4",
+        media_type=media_type,
         background=BackgroundTask(stream.close),
         headers={
             "Content-Length": str(authorized.size_bytes),
-            "Content-Disposition": 'attachment; filename="storyboard.mp4"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Artifact-SHA256": authorized.sha256,
         },
     )

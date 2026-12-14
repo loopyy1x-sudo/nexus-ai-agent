@@ -91,16 +91,22 @@ PROBES: tuple[Probe, ...] = (
     ),
     Probe(
         name="M3-destructive-shared-rmtree-reintroduced",
-        invariant="the surface must never recursively delete a job workspace",
+        invariant="the surface must never recursively delete a shared creative root",
+        # The anchor is the ONE choke point every workspace/staging directory is
+        # created through, so a single edit re-introduces the prohibited behaviour
+        # on both the pre-staging and the reuse path (the pre-change code deleted
+        # the shared root before re-creating it, which destroys every admitted
+        # input of every job under it).
         edits=(
             Edit(
                 SURFACE,
-                "            try:\n                workspace = _ensure_private_directory("
-                'workspace, temp_root, "workspace")',
-                "            try:\n"
-                "                shutil.rmtree(workspace, ignore_errors=True)  # MUTANT\n"
-                "                workspace = _ensure_private_directory("
-                'workspace, temp_root, "workspace")',
+                '    _refuse_symlinked_directory(root, f"{label} root")\n'
+                "    try:\n"
+                "        root.mkdir(mode=0o700, parents=True, exist_ok=True)",
+                '    _refuse_symlinked_directory(root, f"{label} root")\n'
+                "    shutil.rmtree(root, ignore_errors=True)  # MUTANT: destructive shared rmtree\n"
+                "    try:\n"
+                "        root.mkdir(mode=0o700, parents=True, exist_ok=True)",
             ),
         ),
         tests=(REDELIVERY,),

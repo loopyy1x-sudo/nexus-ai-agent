@@ -245,3 +245,185 @@ def test_passport_rejects_non_finite_duration(real_mp4: Path) -> None:
             created_at_unix_s=1,
             signing_key=KEY,
         )
+
+
+# --------------------------------------------------------------------------- #
+# Version 3 typed-artifact passport (audio / document / canonical video)
+# --------------------------------------------------------------------------- #
+
+TYPED_KEY = "t" * 48
+
+
+def _typed(tmp_path: Path, rel: str, body: bytes, kind: str, operation: str) -> tuple[Path, dict]:
+    artifact = tmp_path / rel
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_bytes(body)
+    passport = ap.build_artifact_passport(
+        job_id="job-t",
+        project_id="proj-t",
+        attempt_id="attempt_1",
+        artifact_kind=kind,
+        operation=operation,
+        output_rel_path=rel,
+        output_size_bytes=len(body),
+        output_sha256=hashlib.sha256(body).hexdigest(),
+        source_sha256="f" * 64,
+        verifier_status="PASS",
+        created_at_unix_s=1_700_000_000,
+        signing_key=TYPED_KEY,
+    )
+    target = tmp_path / f"{rel[: -len(Path(rel).suffix)]}{ap.PASSPORT_SUFFIX}"
+    ap.write_passport(target, passport)
+    return target, passport
+
+
+@pytest.mark.parametrize(
+    ("rel", "body", "kind", "operation", "content_type"),
+    [
+        (
+            "jobs/j/attempts/1/normalized.flac",
+            b"fLaC" + b"\x01" * 32,
+            "audio",
+            "audio.normalize_loudness",
+            "audio/flac",
+        ),
+        (
+            "jobs/j/attempts/1/denoised.wav",
+            b"RIFF" + b"\x02" * 32,
+            "audio",
+            "audio.remove_noise",
+            "audio/wav",
+        ),
+        (
+            "jobs/j/attempts/1/beats.json",
+            b'{"tempo_bpm": 120.0}\n',
+            "document",
+            "audio.detect_beats",
+            "application/json",
+        ),
+        (
+            "jobs/j/attempts/1/clip.mp4",
+            b"\x00\x00\x00\x18ftypmp42" + b"\x03" * 32,
+            "video",
+            "timeline.trim",
+            "video/mp4",
+        ),
+    ],
+)
+def test_a_typed_passport_round_trips_for_every_contract_pair(
+    tmp_path: Path, rel: str, body: bytes, kind: str, operation: str, content_type: str
+) -> None:
+    target, passport = _typed(tmp_path, rel, body, kind, operation)
+    assert passport["passport_version"] == ap.ARTIFACT_PASSPORT_VERSION == 3
+    assert passport["content_type"] == content_type
+    check = ap.verify_artifact_passport(target, tmp_path / rel, TYPED_KEY)
+    assert check.passport["output_sha256"] == hashlib.sha256(body).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("kind", "suffix"),
+    [("audio", ".mp4"), ("video", ".flac"), ("document", ".flac"), ("music", ".flac")],
+)
+def test_the_media_contract_refuses_unsupported_pairs(kind: str, suffix: str) -> None:
+    with pytest.raises(ap.PassportError) as info:
+        ap.artifact_media_contract(kind, suffix)
+    assert info.value.reason == "artifact_contract"
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ["/abs/normalized.flac", "jobs/../escape.flac", "jobs\\x.flac", "jobs/x\x00.flac"],
+)
+def test_a_typed_passport_refuses_an_unclean_relative_path(tmp_path: Path, rel: str) -> None:
+    with pytest.raises(ap.PassportError) as info:
+        ap.build_artifact_passport(
+            job_id="j",
+            project_id="p",
+            attempt_id="a",
+            artifact_kind="audio",
+            operation="audio.remove_noise",
+            output_rel_path=rel,
+            output_size_bytes=10,
+            output_sha256="a" * 64,
+            source_sha256="b" * 64,
+            verifier_status="PASS",
+            created_at_unix_s=1,
+            signing_key=TYPED_KEY,
+        )
+    assert info.value.reason == "artifact_identity"
+
+
+def test_a_typed_passport_refuses_a_non_pass_verdict(tmp_path: Path) -> None:
+    with pytest.raises(ap.PassportError) as info:
+        ap.build_artifact_passport(
+            job_id="j",
+            project_id="p",
+            attempt_id="a",
+            artifact_kind="audio",
+            operation="audio.remove_noise",
+            output_rel_path="jobs/j/attempts/1/x.flac",
+            output_size_bytes=10,
+            output_sha256="a" * 64,
+            source_sha256="b" * 64,
+            verifier_status="VIOLATED",
+            created_at_unix_s=1,
+            signing_key=TYPED_KEY,
+        )
+    assert info.value.reason == "verifier_not_pass"
+
+
+def test_a_typed_passport_refuses_a_short_or_missing_identity(tmp_path: Path) -> None:
+    with pytest.raises(ap.PassportError) as info:
+        ap.build_artifact_passport(
+            job_id="",
+            project_id="p",
+            attempt_id="a",
+            artifact_kind="audio",
+            operation="audio.remove_noise",
+            output_rel_path="jobs/j/attempts/1/x.flac",
+            output_size_bytes=10,
+            output_sha256="a" * 64,
+            source_sha256="b" * 64,
+            verifier_status="PASS",
+            created_at_unix_s=1,
+            signing_key=TYPED_KEY,
+        )
+    assert info.value.reason == "artifact_identity"
+
+
+def test_a_typed_passport_with_a_broken_seal_is_refused(tmp_path: Path) -> None:
+    target, passport = _typed(
+        tmp_path, "jobs/j/attempts/1/x.flac", b"fLaC" + b"\x01" * 16, "audio", "audio.remove_noise"
+    )
+    tampered = dict(passport)
+    tampered["operation"] = "audio.normalize_loudness"
+    ap.write_passport(target, tampered)
+    with pytest.raises(ap.PassportError) as info:
+        ap.verify_artifact_passport(target, tmp_path / "jobs/j/attempts/1/x.flac", TYPED_KEY)
+    assert info.value.reason == "seal_mismatch"
+
+
+def test_a_typed_passport_missing_a_field_is_malformed(tmp_path: Path) -> None:
+    target, passport = _typed(
+        tmp_path, "jobs/j/attempts/1/x.flac", b"fLaC" + b"\x01" * 16, "audio", "audio.remove_noise"
+    )
+    stripped = dict(passport)
+    del stripped["attempt_id"]
+    ap.write_passport(target, stripped)
+    with pytest.raises(ap.PassportError) as info:
+        ap.verify_artifact_passport(target, tmp_path / "jobs/j/attempts/1/x.flac", TYPED_KEY)
+    assert info.value.reason == "passport_malformed"
+
+
+def test_typed_passports_do_not_need_a_merkle_tree(tmp_path: Path) -> None:
+    """A v3 passport carries no shot tree and must not be treated as a partial one."""
+    target, passport = _typed(
+        tmp_path, "jobs/j/attempts/1/x.flac", b"fLaC" + b"\x01" * 16, "audio", "audio.remove_noise"
+    )
+    assert not any(name in passport for name in ap.SHOT_MERKLE_FIELDS)
+    ap.verify_artifact_passport(target, tmp_path / "jobs/j/attempts/1/x.flac", TYPED_KEY)
+
+
+def test_version_three_is_supported_and_older_versions_still_verify(tmp_path: Path) -> None:
+    assert 3 in ap.SUPPORTED_PASSPORT_VERSIONS
+    assert {1, 2} <= set(ap.SUPPORTED_PASSPORT_VERSIONS)

@@ -1,0 +1,85 @@
+{
+  "benchmarks": {
+    "container_decode_trim_encode_verify": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.099127,
+      "median": 0.099698,
+      "min": 0.097764,
+      "per_second": 10.03,
+      "seconds": [
+        0.097764,
+        0.09992,
+        0.099698
+      ],
+      "std": 0.000968
+    },
+    "full_vertical_slice": {
+      "execution_tier": "REAL_MEDIA_FILE",
+      "mean": 0.212801,
+      "median": 0.219124,
+      "min": 0.197885,
+      "per_second": 4.564,
+      "seconds": [
+        0.219124,
+        0.197885,
+        0.221393
+      ],
+      "std": 0.010588
+    },
+    "portrait_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.161524,
+      "median": 0.162863,
+      "min": 0.1571,
+      "per_second": 6.14,
+      "seconds": [
+        0.1571,
+        0.16461,
+        0.162863
+      ],
+      "std": 0.003209
+    },
+    "scene_10_operations": {
+      "execution_tier": "SYNTHETIC",
+      "mean": 0.209992,
+      "median": 0.204989,
+      "min": 0.20316,
+      "per_second": 4.878,
+      "seconds": [
+        0.221827,
+        0.204989,
+        0.20316
+      ],
+      "std": 0.008402
+    }
+  },
+  "fixture": {
+    "audio_sample_rate": 48000,
+    "audio_seconds": 1.0,
+    "frame_rate": "24/1",
+    "frames": 12,
+    "height": 64,
+    "width": 96
+  },
+  "generated_at": "2026-12-13T21:49:16.116105+00:00",
+  "git": {
+    "branch": "arena/parity-determinism-l4-20261212",
+    "dirty": false,
+    "head_sha": "a39c6f0cd4861e9d180634faa4862d984e541c38",
+    "short": "a39c6f0cd486"
+  },
+  "iteration_policy": "each timed trial executes each benchmark exactly once; the p95 is DERIVED as the maximum of the timed samples, not an estimated tail",
+  "iterations_per_trial": 1,
+  "platform": "Linux-6.1.158+-x86_64-with-glibc2.36",
+  "python": "3.11.2",
+  "schema": "nexus.benchmark.wave9.v2",
+  "source_revision": "a39c6f0cd4861e9d180634faa4862d984e541c38",
+  "superseded_by": "5eeb8f36c7435b850bc567ace9d01a3052efbc65",
+  "trials": 3,
+  "truth": {
+    "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
+    "l4": false,
+    "production": false
+  },
+  "warmups": 1
+}

@@ -62,7 +62,7 @@
   "onboarding.image_hint": "💡 *ヒント:* `/image <説明>`で画像を生成できます！\n\n試してみましょう: `/image 宇宙の猫 digital-art`\n\nスタイル: realistic, anime, digital-art, oil-painting, pixel-art, watercolor, cyberpunk, fantasy, 3d, sketch",
   "onboarding.go_chat": "💬 メッセージを送信してチャットを始めましょう！",
   "onboarding.explore_hint": "🗺️ **全コマンド:**\n\n🤖 `/ai` — Geminiとチャット\n🎨 `/image` — 画像生成\n🔊 `/tts` — テキスト読み上げ\n☁️ `/cloud` — ファイルをアップロード\n🔗 `/referral` — 友達を招待\n🎮 `/quiz` — ゲームで遊ぶ\n🌐 `/language` — 言語変更\n❓ `/help` — コマンド一覧",
-  "creative.invalid_command": "❌ 不明なスタジオコマンドです。/edit、/caption、/grade を使ってください。",
+  "creative.invalid_command": "❌ 不明なスタジオコマンドです。/edit、/caption、/grade、/audio を使ってください。",
   "creative.invalid_operation": "❌ /{command} ではこの操作はサポートされていません。選択肢: {operations}",
   "creative.not_replied": "❌ 動画（または音声）メッセージに返信してこのコマンドを送ってください。",
   "creative.limit_exceeded": "❌ メディアは最大 {max_seconds} 秒までです。",
@@ -81,5 +81,17 @@
   "creative.failed.ffmpeg_unavailable": "❌ このデプロイにはレンダーエンジンがインストールされていません。",
   "creative.failed.internal": "❌ 内部エラーが発生しました。詳細はチームが確認できます。",
   "creative.request_conflict": "♻️ このメッセージは別のメディアですでに登録済みです。新しいメディアは新しいメッセージで送ってください。",
-  "creative.failed.artifact_binding_failed": "❌ 公開された成果物をプロジェクトの正確なリビジョンに紐付けられなかったため、レンダリングを拒否しました。コマンドを再送してください。"
+  "creative.failed.artifact_binding_failed": "❌ 公開された成果物をプロジェクトの正確なリビジョンに紐付けられなかったため、レンダリングを拒否しました。コマンドを再送してください。",
+  "creative.failed.no_audio_stream": "❌ このメディアには読み取り可能な音声ストリームがありません。音声付きの動画か音声ファイルを送ってください。",
+  "creative.failed.no_tempo": "❌ 信頼できるテンポを測定できませんでした。明確なビートのあるトラックを送ってください。",
+  "creative.audio.queued": "🎧 /audio {operation} をキューに追加しました — ジョブ {job_id}",
+  "creative.audio.preview_normalize": "🔎 {profile}: {lufs} LUFS、{dbtp} dBTP、{lra} LU。実行するには /audio normalize {profile} confirm と返信してください",
+  "creative.audio.confirm_required": "⚠️ ノーマライズには明示的な確認が必要です: コマンドに `confirm` を追加してください。",
+  "creative.audio.denoise_status": "🧹 ノイズ除去を強さ {strength} で適用しました。",
+  "creative.audio.beats_result": "🥁 測定テンポ: {bpm} BPM、{count} 拍。beats.json を添付しました。",
+  "creative.audio.no_audio_stream": "❌ このファイルには読み取り可能な音声ストリームがありません。",
+  "creative.audio.no_tempo": "❌ 明確なテンポが見つかりませんでした。何も書き出していません。",
+  "creative.audio.invalid_args": "❌ 音声の引数が不正です。使い方: /audio beats | /audio normalize [profile] confirm | /audio denoise [0..1] [nospeech]",
+  "creative.audio.result_ready": "✅ /audio {operation} の準備ができました。",
+  "creative.audio.failed": "❌ /audio {operation} が失敗しました ({code})。"
 }
