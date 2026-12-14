@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-14T16:12:51Z",
+  "updated_at": "2026-12-14T19:31:41Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10083,7 +10083,7 @@
       "title_fa": "اتصال proof digest در verifier پاسپورت Stage2B و تخلیهٔ پنجرهٔ pending در reconciler",
       "zone": "pr-repair-campaign",
       "priority": "P0",
-      "status": "active",
+      "status": "completed_merged",
       "scope": "Apply report findings 7 and 8: (8) the revision-bound passport verifier must compare the signed verification_proof_digest against the digest the durable node recorded and refuse a missing/divergent one; (7) ProvenanceOutboxReconciler.reconcile_pending must mark an already-materialised row reconciled so the pending window drains.",
       "scope_fa": "اعمال یافته‌های ۷ و ۸ گزارش: (۸) verifier پاسپورت باید verification_proof_digest امضاشده را با digest ثبت‌شده روی گرهٔ پایدار مقایسه و نبود/اختلاف را رد کند؛ (۷) reconcile_pending باید ردیفِ already-materialised را reconciled کند تا پنجرهٔ pending تخلیه شود.",
       "prerequisites": [],
@@ -10105,12 +10105,14 @@
         "tests/unit/provenance/test_stage2b_bridges.py"
       ],
       "owner_hint": "arena agent (Trae sandbox)",
-      "agent_branch": "arena/stage2b-passport-reconcile-repair-20261214",
-      "claimed_at": "2026-12-14T09:21:26Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "",
-      "generation": 1
+      "note": "PR #22 merged to main as 8d81c125 (2026-12-14T17:31:37Z). Rebased onto b476319f (board conflict resolved: main's claims kept + this claim re-added), code carried with identical patch-id, wave9 rebound at b62b7492, CI run 49335276193 = 30/30 success on the PR head, main run 49348796668 = success (30 jobs). Lease released. Branch: arena/stage2b-passport-reconcile-repair-20261214.",
+      "generation": 1,
+      "delivered_pr": 22,
+      "merge_commit_sha": "8d81c1252f01632ecc7e79c33db7f49e1b64de6a"
     }
   ],
   "deferred_log": [
@@ -11326,6 +11328,18 @@
         "recorded_by": "openhands/nagar-truth-reconciliation-20261208",
         "recorded_at": "2026-12-08T06:31:45Z",
         "verification": "merge commit is an ancestor of local main 635d12cc and its message matches; live GitHub API unavailable (owner account suspended, 403)"
+      }
+    },
+    {
+      "kind": "pull_request",
+      "repository": "loopyy1x-sudo/nexus-ai-agent",
+      "number": 22,
+      "state": "merged_into_main",
+      "evidence": {
+        "source": "github_api",
+        "merge_commit_sha": "8d81c1252f01632ecc7e79c33db7f49e1b64de6a",
+        "recorded_by": "arena/stage2b-passport-reconcile-repair-20261214",
+        "recorded_at": "2026-12-14T19:30:26Z"
       }
     }
   ]
