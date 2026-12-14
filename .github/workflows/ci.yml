@@ -126,6 +126,12 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y ffmpeg
           ffmpeg -version | head -n 1
       - run: bash scripts/ci_install.sh ".[dev]"
+      # The operation-truth projection is generated from the live sources; an
+      # edit that invalidates it must red this REQUIRED job before it can merge
+      # (the same gate as `make truth-check`, run here so branch protection
+      # actually enforces it instead of relying on every agent remembering).
+      - name: truth gate (nagar --check)
+        run: python -m nexus_ai_agent.nagar --check
       # The dependency-vulnerability gate runs inside this REQUIRED job so a
       # blocking advisory genuinely cannot be merged: a failure here reds `test`,
       # which branch protection requires. The standalone `dependency-audit` job
