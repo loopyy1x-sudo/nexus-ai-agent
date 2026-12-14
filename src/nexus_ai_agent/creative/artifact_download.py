@@ -10,7 +10,10 @@ HTTP status that the route can return as-is:
   ``PASS``, sealed for a different file, or does not match the bytes on disk.
 
 Nothing is read or streamed until every check has passed. The passport check
-re-hashes the MP4 on disk, so a byte changed after the render is refused.
+re-hashes the artifact on disk, so a byte changed after the render is refused.
+Two passport dialects are accepted: the legacy version 1/2 storyboard passport
+(MP4 only) and the version 3 typed artifact passport, whose sealed
+``(artifact_kind, suffix, content type)`` pair must match the file on disk.
 
 Descriptor lifetime is leak-proof by construction: the authorization hands
 the verified descriptor to :class:`AuthorizedDownload`, which owns it through
@@ -29,17 +32,105 @@ import stat
 import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from nexus_ai_agent.creative.artifact_passport import (
+    ARTIFACT_SUFFIXES,
     PASSPORT_SUFFIX,
     PassportError,
     verify_artifact_passport,
 )
 from nexus_ai_agent.creative.materializer import MaterializationError, refuse_symlink_chain
 
-_ARTIFACT_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}\.mp4$")
+#: The closed set of downloadable artifact suffixes.  The *authority* is the
+#: sealed passport (kind, suffix, content type); this is the syntactic gate that
+#: keeps a request for anything else out before the filesystem is touched.  A
+#: legacy (version 1/2) passport still authorizes MP4 only — see
+#: :func:`authorize_artifact_download`.
+_ARTIFACT_PATH = re.compile(
+    r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}(?:" + "|".join(map(re.escape, ARTIFACT_SUFFIXES)) + r")$"
+)
 MAX_REL_PATH_CHARS = 256
+
+
+#: Measured artifact ``(kind, operation)`` → download name stem.  The name is
+#: derived from the *result*, never a constant: an audio job must not be served
+#: as ``storyboard.mp4``.
+ARTIFACT_STEMS: dict[tuple[str, str], str] = {
+    ("audio", "audio.normalize_loudness"): "normalized",
+    ("audio", "audio.remove_noise"): "denoised",
+    ("document", "audio.detect_beats"): "beats",
+    ("document", "delivery.export_otio"): "timeline",
+    ("document", "caption.transcribe"): "captions",
+    ("video", "timeline.trim"): "storyboard",
+}
+
+#: Verified artifact suffix → (content type, artifact kind).  The type follows the
+#: bytes that were actually authorized, so a ``.wav`` engine output is not labelled
+#: ``audio/flac`` and a contradiction between the result's kind and the file on disk
+#: fails closed instead of guessing.
+SUFFIX_MEDIA: dict[str, tuple[str, str]] = {
+    ".flac": ("audio/flac", "audio"),
+    ".wav": ("audio/wav", "audio"),
+    ".mp4": ("video/mp4", "video"),
+    ".json": ("application/json", "document"),
+    ".otio": ("application/vnd.otio+json", "document"),
+    ".srt": ("application/x-subrip", "document"),
+}
+
+#: The pre-``artifact_kind`` storyboard render: its queue-owned verification block
+#: records this job type, and its historical download name is preserved.
+LEGACY_STORYBOARD_JOB_TYPE = "storyboard_render"
+LEGACY_STORYBOARD_MEDIA = ("video/mp4", "storyboard.mp4")
+DEFAULT_ARTIFACT_MEDIA = ("application/octet-stream", "artifact.bin")
+
+
+def is_legacy_storyboard_render(result: Mapping[str, object]) -> bool:
+    """Whether *result* is a verified storyboard render that predates ``artifact_kind``."""
+    verification = result.get("artifact_verification")
+    if not isinstance(verification, Mapping):
+        return False
+    return (
+        verification.get("status") == "verified"
+        and verification.get("job_type") == LEGACY_STORYBOARD_JOB_TYPE
+    )
+
+
+def artifact_media_for(result: Mapping[str, object], rel_path: str) -> tuple[str, str]:
+    """The download's content type and file name for one measured result.
+
+    Both come from server-recorded facts only: the result's ``artifact_kind`` /
+    ``operation`` (written by the worker) and the authorized artifact path.  A
+    missing, unknown or self-contradictory pair yields ``application/octet-stream``
+    so an unrecognised contract is never presented as a playable file.  This is the
+    download contract's own rule, so it lives beside the gate rather than in the
+    HTTP layer.
+    """
+    kind = str(result.get("artifact_kind") or "")
+    operation = str(result.get("operation") or "")
+    suffix = PurePosixPath(rel_path).suffix.lower()
+    if kind and operation:
+        stem = ARTIFACT_STEMS.get((kind, operation))
+        media = SUFFIX_MEDIA.get(suffix)
+        if stem is not None and media is not None and media[1] == kind:
+            return (media[0], f"{stem}{suffix}")
+        return DEFAULT_ARTIFACT_MEDIA
+    if not kind and suffix == ".mp4" and is_legacy_storyboard_render(result):
+        return LEGACY_STORYBOARD_MEDIA
+    return DEFAULT_ARTIFACT_MEDIA
+
+
+def passport_path_for(artifact_path: Path) -> Path:
+    """The passport of ``artifact_path``: the artifact's stem plus the suffix.
+
+    ``storyboard.mp4`` -> ``storyboard.passport.json`` (the legacy layout, byte
+    for byte), ``normalized.flac`` -> ``normalized.passport.json``.  The old
+    implementation stripped a hard-coded ``.mp4``, so every non-MP4 artifact
+    looked for ``normalized..passport.json`` and could never be authorized.
+    """
+    suffix = artifact_path.suffix
+    stem = artifact_path.name[: -len(suffix)] if suffix else artifact_path.name
+    return artifact_path.parent / f"{stem}{PASSPORT_SUFFIX}"
 
 
 class DownloadRefused(Exception):
@@ -207,7 +298,7 @@ def authorize_artifact_download(
     if not stat.S_ISREG(st.st_mode):
         raise DownloadRefused(404, "artifact_not_found")
 
-    passport_path = resolved.parent / f"{resolved.name[: -len('.mp4')]}{PASSPORT_SUFFIX}"
+    passport_path = passport_path_for(resolved)
     if not passport_path.exists():
         raise DownloadRefused(409, "passport_missing")
 
@@ -234,6 +325,15 @@ def authorize_artifact_download(
             check = verify_artifact_passport(passport_path, resolved, signing_key, mp4_fd=mp4_fd)
         except PassportError as exc:
             raise DownloadRefused(409, f"passport_{exc.reason}") from exc
+        version = check.passport.get("passport_version")
+        if version == 3:
+            # The typed passport already proved its (kind, suffix, content type)
+            # pair; the artifact on disk must be the very suffix it sealed.
+            if resolved.suffix != check.passport.get("output_suffix"):
+                raise DownloadRefused(409, "passport_artifact_contract")
+        elif resolved.suffix != ".mp4":
+            # A legacy storyboard passport speaks for MP4 and nothing else.
+            raise DownloadRefused(409, "passport_artifact_contract")
         if check.passport.get("output_rel_path") != str(resolved.relative_to(root)):
             raise DownloadRefused(409, "passport_for_other_artifact")
         if int(check.passport["output_size_bytes"]) != opened.st_size:
@@ -257,7 +357,7 @@ STREAM_CHUNK_BYTES = 64 * 1024
 
 
 def artifact_rel_path_for_job(row: Mapping[str, object] | None, project_id: str) -> str:
-    """Return the MP4 path a job produced, for the authorized project only.
+    """Return the relative artifact path a job produced, for the authorized project only.
 
     A job that is missing, belongs to another project or has no artifact gets
     the same ``404`` so the response never reveals another project's job. A

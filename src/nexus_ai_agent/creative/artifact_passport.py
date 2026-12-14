@@ -52,10 +52,15 @@ from nexus_ai_agent.creative.materializer import (
     verify_shot_inclusion_proofs,
 )
 
-#: Version this module emits. Version 2 added the sealed per-shot Merkle tree.
+#: Version this module emits for storyboards. Version 2 added the sealed per-shot tree.
 PASSPORT_VERSION = 2
+#: Version 3 is the *typed artifact* passport: same seal and the same
+#: descriptor-level byte checks, but the artifact's declared kind, operation
+#: and content type are sealed too, so the download gate can authorize a closed
+#: media contract instead of assuming every artifact is an MP4 storyboard.
+ARTIFACT_PASSPORT_VERSION = 3
 #: Versions :func:`verify_artifact_passport` can still verify.
-SUPPORTED_PASSPORT_VERSIONS = (1, 2)
+SUPPORTED_PASSPORT_VERSIONS = (1, 2, 3)
 PASSPORT_SUFFIX = ".passport.json"
 #: Hard ceiling on a serialized passport document: a passport is a single JSON
 #: document that is read whole into memory before it is verified, so its size
@@ -89,6 +94,38 @@ PASSPORT_V1_FIELDS = (
 SHOT_MERKLE_FIELDS = ("shot_hashes", "shot_merkle_root", "shot_inclusion_proofs")
 REQUIRED_V1_FIELDS = frozenset(PASSPORT_V1_FIELDS)
 REQUIRED_FIELDS = REQUIRED_V1_FIELDS | frozenset(SHOT_MERKLE_FIELDS)
+#: The fields a version 3 typed-artifact passport always carries.
+ARTIFACT_V3_FIELDS = (
+    "passport_version",
+    "job_id",
+    "project_id",
+    "attempt_id",
+    "artifact_kind",
+    "operation",
+    "output_rel_path",
+    "output_suffix",
+    "content_type",
+    "output_size_bytes",
+    "output_sha256",
+    "source_sha256",
+    "verifier_status",
+    "created_at_unix_s",
+    "hmac_sha256",
+)
+REQUIRED_ARTIFACT_FIELDS = frozenset(ARTIFACT_V3_FIELDS)
+#: The closed media contract of a typed artifact passport: ``(artifact_kind,
+#: suffix) -> content type``. Only these pairs may be sealed, so a ``.flac`` can
+#: never be declared a video and a ``.mp4`` can never be declared audio. The
+#: operation is sealed as identity, not used to widen the contract, because the
+#: same kind/suffix pair is produced by many operations.
+ARTIFACT_MEDIA_CONTRACT: dict[tuple[str, str], str] = {
+    ("video", ".mp4"): "video/mp4",
+    ("audio", ".flac"): "audio/flac",
+    ("audio", ".wav"): "audio/wav",
+    ("document", ".json"): "application/json",
+}
+#: Suffixes a typed passport may declare (the contract's own keys).
+ARTIFACT_SUFFIXES = tuple(sorted({suffix for _kind, suffix in ARTIFACT_MEDIA_CONTRACT}))
 #: Typed violation codes produced by :func:`passport_shot_proof_violations`.
 SHOT_MERKLE_ROOT_MISMATCH = "shot_merkle_root_mismatch"
 SHOT_PROOF_COUNT_MISMATCH = "shot_inclusion_proof_count_mismatch"
@@ -200,6 +237,97 @@ def build_passport(
     )
     if violations:  # pragma: no cover - build-time invariant, cannot be reached
         raise PassportError(violations[0], "self-verification of the sealed shot tree failed")
+    fields["hmac_sha256"] = _seal(fields, key)
+    return fields
+
+
+def artifact_media_contract(artifact_kind: object, suffix: object) -> str:
+    """Return the sealed content type for a ``(kind, suffix)`` pair, or refuse.
+
+    The contract is closed: an unknown kind, an unknown suffix, or a pair the
+    table does not contain is a typed ``artifact_contract`` refusal. Nothing
+    here looks at client-supplied MIME — the content type is *derived* from the
+    kind and the artifact's own suffix.
+    """
+    if not isinstance(artifact_kind, str) or not isinstance(suffix, str):
+        raise PassportError("artifact_contract", "kind and suffix must be strings")
+    content_type = ARTIFACT_MEDIA_CONTRACT.get((artifact_kind, suffix))
+    if content_type is None:
+        raise PassportError("artifact_contract", f"unsupported pair {artifact_kind!r}/{suffix!r}")
+    return content_type
+
+
+def artifact_suffix_of(rel_path: str) -> str:
+    """The declared suffix of a sealed relative artifact path (``""`` if none)."""
+    name = rel_path.rsplit("/", 1)[-1]
+    dot = name.rfind(".")
+    return "" if dot <= 0 else name[dot:]
+
+
+def build_artifact_passport(
+    *,
+    job_id: str,
+    project_id: str,
+    attempt_id: str,
+    artifact_kind: str,
+    operation: str,
+    output_rel_path: str,
+    output_size_bytes: int,
+    output_sha256: str,
+    source_sha256: str,
+    verifier_status: str,
+    created_at_unix_s: float,
+    signing_key: object,
+) -> dict[str, Any]:
+    """Assemble and seal a version 3 typed-artifact passport.
+
+    The passport speaks for exactly the bytes named by ``output_rel_path`` and
+    digest, in the closed media contract of ``(artifact_kind, suffix)``. A
+    non-``PASS`` verdict, an unsupported kind/suffix pair, a non-relative or
+    traversal-shaped path, a non-positive size or a malformed digest is refused
+    here rather than sealed.
+    """
+    if verifier_status != "PASS":
+        raise PassportError("verifier_not_pass", f"status={verifier_status!r}")
+    for name, value in (
+        ("job_id", job_id),
+        ("project_id", project_id),
+        ("attempt_id", attempt_id),
+        ("operation", operation),
+        ("output_rel_path", output_rel_path),
+    ):
+        if not isinstance(value, str) or not value:
+            raise PassportError("artifact_identity", name)
+    if output_rel_path.startswith("/") or "\\" in output_rel_path or "\x00" in output_rel_path:
+        raise PassportError("artifact_identity", "output_rel_path must be a clean relative path")
+    if ".." in output_rel_path.split("/"):
+        raise PassportError("artifact_identity", "output_rel_path must not traverse")
+    suffix = artifact_suffix_of(output_rel_path)
+    content_type = artifact_media_contract(artifact_kind, suffix)
+    for name, value in (("output_sha256", output_sha256), ("source_sha256", source_sha256)):
+        if not isinstance(value, str) or not _HEX64.fullmatch(value):
+            raise PassportError("invalid_digest", name)
+    if isinstance(output_size_bytes, bool) or not isinstance(output_size_bytes, int):
+        raise PassportError("invalid_number", "output_size_bytes")
+    if output_size_bytes <= 0:
+        raise PassportError("invalid_number", "output_size_bytes must be positive")
+    key = _signing_key(signing_key)
+    fields: dict[str, Any] = {
+        "passport_version": int(ARTIFACT_PASSPORT_VERSION),
+        "job_id": job_id,
+        "project_id": project_id,
+        "attempt_id": attempt_id,
+        "artifact_kind": artifact_kind,
+        "operation": operation,
+        "output_rel_path": output_rel_path,
+        "output_suffix": suffix,
+        "content_type": content_type,
+        "output_size_bytes": int(output_size_bytes),
+        "output_sha256": output_sha256,
+        "source_sha256": source_sha256,
+        "verifier_status": verifier_status,
+        "created_at_unix_s": int(created_at_unix_s),
+    }
     fields["hmac_sha256"] = _seal(fields, key)
     return fields
 
@@ -331,7 +459,11 @@ def verify_artifact_passport(
         raise PassportError(
             "passport_version_unsupported", f"version {version} < required {min_version}"
         )
-    required = REQUIRED_FIELDS if version >= 2 else REQUIRED_V1_FIELDS
+    required = (
+        REQUIRED_ARTIFACT_FIELDS
+        if version >= 3
+        else (REQUIRED_FIELDS if version >= 2 else REQUIRED_V1_FIELDS)
+    )
     missing = sorted(name for name in required if name not in passport)
     if missing:
         raise PassportError("passport_malformed", f"missing {missing}")
@@ -340,11 +472,29 @@ def verify_artifact_passport(
         raise PassportError("seal_mismatch", "HMAC does not verify")
     if passport["verifier_status"] != "PASS":
         raise PassportError("verifier_not_pass", str(passport["verifier_status"]))
+    if version >= 3:
+        # The typed contract is checked from the *sealed* fields only: the
+        # declared kind/suffix/content type must be a supported pair, the
+        # declared suffix must be the one the sealed path actually has, and the
+        # sealed path must stay relative. A passport that lies about its own
+        # artifact is refused before any byte is read.
+        declared = artifact_media_contract(
+            passport.get("artifact_kind"), passport.get("output_suffix")
+        )
+        if declared != passport.get("content_type"):
+            raise PassportError("artifact_contract", "content type does not match the sealed pair")
+        rel = passport.get("output_rel_path")
+        if not isinstance(rel, str) or not rel:
+            raise PassportError("artifact_identity", "output_rel_path")
+        if rel.startswith("/") or "\\" in rel or "\x00" in rel or ".." in rel.split("/"):
+            raise PassportError("artifact_identity", "output_rel_path must be relative")
+        if artifact_suffix_of(rel) != passport.get("output_suffix"):
+            raise PassportError("artifact_contract", "suffix does not match the sealed path")
     # Per-shot Merkle provenance is checked before a single artifact byte is
     # re-read: a passport whose tree does not recompute is refused outright.
     # Version 2 must carry the tree; version 1 may omit it, but any Merkle field
     # it *does* carry is validated just as strictly - a partial tree is a defect.
-    if version >= 2 or any(name in passport for name in SHOT_MERKLE_FIELDS):
+    if version == 2 or any(name in passport for name in SHOT_MERKLE_FIELDS):
         proof_violations = passport_shot_proof_violations(passport)
         if proof_violations:
             raise PassportError(proof_violations[0], ", ".join(proof_violations))
@@ -406,9 +556,14 @@ def _lstat_regular(path: Path, label: str) -> os.stat_result:
 
 
 __all__ = [
+    "ARTIFACT_MEDIA_CONTRACT",
+    "ARTIFACT_PASSPORT_VERSION",
+    "ARTIFACT_SUFFIXES",
+    "ARTIFACT_V3_FIELDS",
     "PASSPORT_SUFFIX",
     "PASSPORT_V1_FIELDS",
     "PASSPORT_VERSION",
+    "REQUIRED_ARTIFACT_FIELDS",
     "REQUIRED_FIELDS",
     "REQUIRED_V1_FIELDS",
     "SHOT_MERKLE_FIELDS",
@@ -418,6 +573,9 @@ __all__ = [
     "SHOT_PROOF_INVALID",
     "PassportCheck",
     "PassportError",
+    "artifact_media_contract",
+    "artifact_suffix_of",
+    "build_artifact_passport",
     "build_passport",
     "passport_shot_proof_violations",
     "verify_artifact_passport",
