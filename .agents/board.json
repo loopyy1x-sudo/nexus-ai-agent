@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-14T12:19:45Z",
+  "updated_at": "2026-12-14T12:20:28Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10050,7 +10050,7 @@
       "title_fa": "ممیزی مستقل کمپین WAVE 5-8: آزادسازی پنج claim جامانده و اصلاح عدد کهنهٔ PR در ADR-0014",
       "zone": "docs-architecture",
       "priority": "P1",
-      "status": "active",
+      "status": "completed_released",
       "scope": "The WAVE 5-8 campaign merged five PRs into main (8970d3e9) but left their five board leases active past their 24 h TTL (merge != release), and ADR-0014 still states the authority holds 15 pull requests when it now holds 20. Free the frozen leases with their merge evidence and make the ADR count non-brittle.",
       "scope_fa": "کمپین WAVE 5-8 پنج PR را روی main ادغام کرد اما پنج lease را فعال (و منقضی) رها گذاشت و ADR-0014 هنوز می‌گوید مرجع ۱۵ PR دارد در حالی که ۲۰ دارد.",
       "prerequisites": [],
@@ -10069,12 +10069,13 @@
         "docs/architecture/adr/0014-repository-authority.md"
       ],
       "owner_hint": "",
-      "agent_branch": "arena/wave5-8-audit-repair-20261214",
-      "claimed_at": "2026-12-14T12:19:45Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 1,
-      "note": ""
+      "generation": 2,
+      "note": "Independent audit of the WAVE 5-8 campaign: the five merged/closed leases were freed and the stale '15 pull requests' count in ADR-0014 made non-brittle. Deliverable is in the branch's PR.",
+      "release_reason": "released by arena/wave5-8-audit-repair-20261214: board hygiene + ADR-0014 count fix delivered in PR (branch arena/wave5-8-audit-repair-20261214)"
     }
   ],
   "deferred_log": [
