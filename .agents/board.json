@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-14T19:31:41Z",
+  "updated_at": "2026-12-15T08:05:35Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10113,6 +10113,56 @@
       "generation": 1,
       "delivered_pr": 22,
       "merge_commit_sha": "8d81c1252f01632ecc7e79c33db7f49e1b64de6a"
+    },
+    {
+      "task": "task-wave10-merkle-root-promote-odd-20261215",
+      "title": "Wave 10 composition proof: promote an odd leaf instead of duplicating it, and type the empty-tree error",
+      "title_fa": "اثبات ترکیب Wave 10: برگ فرد به‌جای تکرار برگ آخر ارتقا می‌یابد و درخت خالی خطای نوع‌دار می‌دهد",
+      "zone": "pr-repair-campaign",
+      "priority": "P1",
+      "status": "active",
+      "scope": "creative/composition/verifier.py::_merkle_root pairs an odd level's last node with itself, so root(A,B,C) == root(A,B,C,C) for the integrity root and for the HMAC-keyed root, and an empty leaf list raises a bare IndexError. Replace the duplicate-last pairing with the RFC 6962 promote-odd row rule (identical to the largest-power-of-two split every other Merkle implementation in the tree uses), raise CompositionVerificationError on an empty tree, keep the duration_sum anchor byte-identical for the w10x campaign, record D-0052, and rebind the head-bound Wave 9 artifact chain to the new clean code head.",
+      "scope_fa": "تابع _merkle_root در verifier ترکیب، برگ آخرِ سطح فرد را با خودش جفت می‌کند؛ در نتیجه root(A,B,C) با root(A,B,C,C) برابر است (هم برای ریشهٔ یکپارچگی و هم برای ریشهٔ HMAC) و ورودی خالی IndexError خام می‌دهد. جفت‌سازی تکراری با قاعدهٔ ارتقای گرهٔ فرد (همان تقسیم در بزرگ‌ترین توان دو که سایر پیاده‌سازی‌های مرکل در مخزن دارند) جایگزین می‌شود، درخت خالی CompositionVerificationError می‌دهد، لنگر duration_sum دست‌نخورده می‌ماند، D-0052 ثبت می‌شود و زنجیرهٔ artifact مقیدبه‌HEAD موج ۹ روی سرِ کدِ تمیز دوباره بسته می‌شود.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "root(A,B,C) != root(A,B,C,C) for the integrity root and for the HMAC-keyed root; the duplicate-last ambiguity is gone.",
+        "root(A,B,C) equals the largest-power-of-two split H(H(A,B), C) under the existing node domain, and a single leaf is returned unchanged.",
+        "An empty leaf list raises CompositionVerificationError, never a bare IndexError.",
+        "The w10_duration_conservation_ignored anchor still matches once and the 30-mutant w10x campaign preflight passes.",
+        "The Wave 9 artifact chain terminates in a head-bound artifact generated on the clean tree at the new code head, and docs/README.md indexes it."
+      ],
+      "evidence_required": [
+        "exact pytest commands and observed results for tests/unit/test_w10x_wave10_composition_runtime.py and tests/unit/test_w10x_scientific_mutations.py",
+        "the before/after probe output showing root(ABC) == root(ABCC) before the fix and != after it",
+        "the Wave 9 benchmark command, its exit code and the committed artifact pair filenames",
+        "the referee check output for the code+tests file set and for the file set including the acknowledged docs paths"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/creative/composition/verifier.py",
+        "tests/unit/test_w10x_wave10_composition_runtime.py",
+        "docs/DECISION_LOG.md",
+        "docs/README.md",
+        "docs/audits/benchmarks/"
+      ],
+      "overlap_ack": {
+        "paths": [
+          "docs/DECISION_LOG.md",
+          "docs/README.md",
+          "docs/audits/benchmarks/"
+        ],
+        "owner": "g1-media-delivery-rebase-20261215",
+        "owner_pr": 25,
+        "owner_branch": "arena/g1-rebase-20261215",
+        "why": "g1 holds an active_in_review lease on PR #25 (claimed 2026-12-14T21:54:10Z, 24h TTL) that fences docs/DECISION_LOG.md, docs/README.md and docs/audits/benchmarks/. Every docs edit on this branch is strictly additive and cannot collide with g1's work on its own branch: D-0052 is appended at EOF (g1's D-0051 is not on main and its text is untouched), the Wave 9 rows are new rows beside the existing chain and the b62b7492 row label moves from Current to Superseded, and the new wave9_real_media_slice_<head> pair is a new file. The referee reports exit 1 for these three paths against the open-PR head board; that output is recorded verbatim in the PR.",
+        "why_fa": "اجارهٔ فعال g1 روی PR #25 سه مسیر مستندات را قرق کرده است. همهٔ تغییرات مستندات این شاخه افزایشی است و با کار g1 روی شاخهٔ خودش برخوردی ندارد: D-0052 در انتهای فایل افزوده می‌شود، ردیف‌های artifact تازه کنار زنجیرهٔ موجود می‌نشینند و برچسب ردیف b62b7492 از Current به Superseded تغییر می‌کند. خروجی ۱ داور برای این سه مسیر صادقانه در PR ثبت می‌شود."
+      },
+      "owner_hint": "arena agent (ba587028-nexus-ai-agent sandbox)",
+      "agent_branch": "arena/ba587028-nexus-ai-agent",
+      "claimed_at": "2026-12-15T08:05:35Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "note": "",
+      "generation": 1
     }
   ],
   "deferred_log": [
