@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-14T21:54:10Z",
+  "updated_at": "2026-12-15T12:08:04Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10168,7 +10168,21 @@
       "claimed_at": "2026-12-14T21:54:10Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "PR #25 open against main @ d3643058 (branch arena/g1-rebase-20261215). Coding stopped; 16 commits cherry-picked, 7 evidence/merge commits dropped, docs/DECISION_LOG.md collision resolved by keeping both entries and renumbering the branch's loudness entry D-0051; RED->GREEN evidence in docs/audits/G1_RED_GREEN_EVIDENCE_2026-12-15.md; OPERATION_TRUTH regenerated with the official command; fresh head-bound Wave 9 artifact; merge-gate added to main protection. Waiting on CI.",
+      "overlap_ack": {
+        "paths": [
+          "docs/DECISION_LOG.md",
+          "docs/README.md",
+          "docs/audits/benchmarks/"
+        ],
+        "other_task": "task-wave10-merkle-root-promote-odd-20261215",
+        "other_branch": "arena/ba587028-nexus-ai-agent",
+        "other_pr": 26,
+        "precedence": "g1-media-delivery-rebase-20261215 (claimed 2026-12-14T21:54:10Z) precedes task-wave10-merkle-root-promote-odd-20261215 (claimed 2026-12-15T08:05:35Z). The sibling's own overlap_ack names g1-media-delivery-rebase-20261215 as the lease owner (owner_pr 25, owner_branch arena/g1-rebase-20261215) and records that its docs edits are strictly additive.",
+        "resolution": "Both PRs refresh Wave 9 head-bound evidence and the docs/README.md index additively, so the overlap is a coordination fact, not a collision of intent. The shared file wave9_real_media_slice_b62b7492eaa0.{json,md} carries exactly one superseded_by, so whichever PR merges second must re-chain from the first one's tip instead of re-pointing b62b7492. This branch merges first (earlier lease); the sibling then extends the chain from 07254ab8.",
+        "referee": "python scripts/agent_board.py check --files <changed> --branch arena/g1-rebase-20261215 -> exit 0 for code and tests, exit 1 for the three docs paths under PR #26's live lease; the raw output is recorded in the PR body.",
+        "why_fa": "هر دو PR به‌صورت افزایشی شواهد Wave 9 و فهرست docs/README.md را به‌روز می‌کنند، پس این هم‌پوشانی یک واقعیت هماهنگی است نه برخورد قصد. فایل مشترک wave9_real_media_slice_b62b7492eaa0 فقط یک superseded_by می‌پذیرد؛ پس PRی که دوم ادغام می‌شود باید زنجیره را از نوک PR اول ادامه دهد. این شاخه (به‌خاطر اجارهٔ قدیمی‌تر) اول ادغام می‌شود."
+      },
+      "note": "PR #25 open against main @ d3643058 (branch arena/g1-rebase-20261215). CI repair after 4bc68742 reddened `test` and `python-parity` (3.10/3.11/3.12): root cause 1 was structlog.testing.capture_logs binding the GLOBAL processors, so a sibling suite's configure_logging(WARNING) made fresh image_gen.log calls inherit the WARNING filter and drop the INFO cache events (empty capture) -- fixed at 07254ab8 by binding image_gen.log to a private LogCapture (NOTSET, cache off), verified 14 passed under the exact WARNING plugin. Root cause 2 was 4bc68742 touching tests/ (outside EVIDENCE_ONLY_PATHS), which invalidated the then-current artifact 6330f08f whose superseded_by was null -- fixed at 07254ab8 by running the benchmark at the clean code head, binding wave9_real_media_slice_07254ab8e03a, setting 6330f08f.superseded_by=07254ab8 and indexing docs/README.md, committed evidence-only as 5adf8900 (10 passed). Coding unchanged from the review point; the 16 cherry-picks, D-0051 renumber, RED->GREEN evidence (docs/audits/G1_RED_GREEN_EVIDENCE_2026-12-15.md), official OPERATION_TRUTH regeneration and merge-gate request stand. Additive docs overlap with PR #26 recorded in overlap_ack; g1 holds the earlier lease so this branch merges first. Waiting on CI.",
       "generation": 1
     }
   ],
