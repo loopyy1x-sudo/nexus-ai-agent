@@ -18,7 +18,12 @@ import pytest
 
 from nexus_ai_agent.nagar.ibpc.approval_mac import StaticKeyRing
 from nexus_ai_agent.provenance import stage2b_closure as closure
-from nexus_ai_agent.provenance.graph import CreativeGraph, EntityIdentityTriple, node_identity
+from nexus_ai_agent.provenance.graph import (
+    CreativeGraph,
+    EntityIdentityTriple,
+    edge_identity,
+    node_identity,
+)
 from nexus_ai_agent.provenance.stage2b_closure import (
     INVALIDATED_BY_UPSTREAM,
     OUTBOX_EVENT_TYPES,
@@ -73,13 +78,21 @@ def key_ring() -> StaticKeyRing:
 
 
 def _append(store: DurableProvenanceOutboxStore, **overrides: Any) -> OutboxEvent:
+    # The default payload declares one input asset so that *every* graph test
+    # built on this fixture exercises real derivation topology (asset node +
+    # ARTIFACT_DERIVED_FROM edge), not just a bare artifact node.  Tests that
+    # need a different shape pass a whole ``payload={...}`` override.
     payload: dict[str, Any] = {
         "project_id": "p1",
         "job_id": "j1",
         "attempt_id": "a1",
         "attempt_epoch": 1,
         "event_type": "ARTIFACT_PUBLISHED",
-        "payload": {"artifact_id": "art1", "artifact_sha256": DIGEST},
+        "payload": {
+            "artifact_id": "art1",
+            "artifact_sha256": DIGEST,
+            "input_asset_version_ids": ["av1"],
+        },
         "caused_by_queue_txn": "txn-1",
     }
     payload.update(overrides)
@@ -148,7 +161,11 @@ def test_append_returns_a_read_only_payload(store: DurableProvenanceOutboxStore)
     assert isinstance(event.payload, MappingProxyType)
     with pytest.raises(TypeError):
         event.payload["artifact_id"] = "other"  # type: ignore[index]
-    assert event.to_dict()["payload"] == {"artifact_id": "art1", "artifact_sha256": DIGEST}
+    assert event.to_dict()["payload"] == {
+        "artifact_id": "art1",
+        "artifact_sha256": DIGEST,
+        "input_asset_version_ids": ["av1"],
+    }
     assert event.to_dict()["produced_edge_ids"] == []
     assert event.reconciled_at_ns is None
 
@@ -324,18 +341,30 @@ def test_a_duplicate_derivation_edge_is_not_counted_twice(
 
 def test_reconciliation_summary_reports_counts() -> None:
     summary = ReconciliationSummary(
-        batch_id="b", replayed=("k1",), skipped=("k2", "k3"), invalidated=("n1",)
+        batch_id="b",
+        replayed=("k1",),
+        skipped=("k2", "k3"),
+        invalidated=("n1",),
+        recovered=("k4",),
     )
     assert summary.replayed_count == 1
     assert summary.skipped_count == 2
+    assert summary.recovered_count == 1
     assert summary.to_dict() == {
         "batch_id": "b",
         "replayed": ["k1"],
         "skipped": ["k2", "k3"],
         "invalidated": ["n1"],
+        "recovered": ["k4"],
         "replayed_count": 1,
         "skipped_count": 2,
+        "recovered_count": 1,
     }
+    # A summary built without recovery information still round-trips (the
+    # field is additive with a default, never a required positional).
+    legacy = ReconciliationSummary(batch_id="b", replayed=(), skipped=("k2",), invalidated=())
+    assert legacy.recovered == ()
+    assert legacy.to_dict()["recovered_count"] == 0
 
 
 # --------------------------------------------------------------------------- #
@@ -364,10 +393,20 @@ def test_reconciler_replays_every_event_type_into_one_graph(
     assert summary.replayed == tuple(event.idempotency_key for event in events)
     assert summary.skipped == ()
     assert std_counts(store) == (5, 0)
+    assert summary.recovered == ()
     # ``JOB_QUEUED`` and ``ATTEMPT_STARTED`` share one identity (project, job,
-    # attempt, epoch) — one node, advanced twice, not two nodes.
+    # attempt, epoch) — one node, advanced twice, not two nodes.  The default
+    # fixture payload also declares input asset ``av1``, so the two ARTIFACT
+    # nodes are *exactly* the published artifact and that one asset — asserted
+    # by identity, not by kind count.
     kinds = sorted(node.kind for node in graph.nodes_for_project("p1"))
-    assert kinds == ["ARTIFACT", "EXECUTION", "REVISION", "VERIFICATION"]
+    assert kinds == ["ARTIFACT", "ARTIFACT", "EXECUTION", "REVISION", "VERIFICATION"]
+    artifact = graph.find("ARTIFACT", artifact_node_identity("p1", "j1", "art1"))
+    asset = graph.find("ARTIFACT", {"project_id": "p1", "asset_version_id": "av1"})
+    assert artifact is not None and asset is not None
+    assert {artifact.node_id, asset.node_id} == {
+        node.node_id for node in graph.nodes_for_project("p1") if node.kind == "ARTIFACT"
+    }
 
 
 def std_counts(store: DurableProvenanceOutboxStore) -> tuple[int, int]:
@@ -386,15 +425,39 @@ def test_reconciler_is_idempotent_after_a_crash(
     assert first.replayed_count == 1
     assert second.replayed == ()
     assert second.skipped_count == 0
-    assert len([node for node in graph.nodes_for_project("p1") if node.kind == "ARTIFACT"]) == 1
+    # Exactly two ARTIFACT-kind nodes — the published artifact and the one
+    # declared asset — each present once (identity-level, not kind-count-level).
+    artifact = graph.find("ARTIFACT", artifact_node_identity("p1", "j1", "art1"))
+    asset = graph.find("ARTIFACT", {"project_id": "p1", "asset_version_id": "av1"})
+    assert artifact is not None and asset is not None
+    artifact_nodes = [node for node in graph.nodes_for_project("p1") if node.kind == "ARTIFACT"]
+    assert {node.node_id for node in artifact_nodes} == {artifact.node_id, asset.node_id}
+    assert len(artifact_nodes) == 2, "a rerun must not duplicate the artifact or asset node"
 
 
 def test_reconciler_skips_an_event_that_is_already_materialised(
     store: DurableProvenanceOutboxStore, graph: CreativeGraph
 ) -> None:
+    """An already-materialised row reopened as pending is a drained crash window.
+
+    Meaning sharpened (lane A2): the scenario is unchanged — full
+    materialisation, then the row is re-opened as "not yet reconciled" — but
+    the *contract* is now precise.  The replay must (a) see the real topology
+    (the default fixture payload declares asset ``av1``, so there is an asset
+    node and a derivation edge to account for), (b) mark the row reconciled
+    against that complete topology with the real edge evidence, and (c)
+    classify the drain as ``recovered`` — a repaired crash window is never a
+    silent ``skipped`` (which would mean "clean from the start").
+    """
     event = _append(store)
     reconciler = ProvenanceOutboxReconciler(store, clock_ns=Clock())
     reconciler.reconcile_pending(graph)
+    # The first pass left complete topology behind: artifact + asset + edge.
+    artifact = graph.find("ARTIFACT", artifact_node_identity("p1", "j1", "art1"))
+    asset = graph.find("ARTIFACT", {"project_id": "p1", "asset_version_id": "av1"})
+    assert artifact is not None and asset is not None
+    edge = graph.get_edge(edge_identity("ARTIFACT_DERIVED_FROM", asset.node_id, artifact.node_id))
+    assert edge is not None, "the first pass must have written the derivation edge"
     # Re-open the same row as "not yet reconciled" (the crash window), then replay.
     with store.transaction() as connection:
         connection.execute(
@@ -403,14 +466,17 @@ def test_reconciler_skips_an_event_that_is_already_materialised(
         )
     summary = reconciler.reconcile_pending(graph)
     assert summary.replayed == ()
-    assert summary.skipped == (event.idempotency_key,)
-    # Regression (report finding 7): the row is materialised *and* must now be
-    # marked reconciled. A replay that only appends to ``skipped`` leaves the row
-    # pending forever and the window never drains — so the pending count must
-    # fall back to zero, and a third pass must skip nothing at all.
+    assert summary.skipped == (), "a drained crash window must not count as skipped"
+    assert summary.recovered == (event.idempotency_key,)
+    # The row is materialised *and* must now be marked reconciled against the
+    # complete edge set — a replay that only appends to ``skipped`` (or marks
+    # with ``edge_ids=()``) leaves the window draining with destroyed evidence.
     assert std_counts(store) == (1, 0)
+    reopened = store.all_events()[0]
+    assert tuple(sorted(reopened.produced_edge_ids)) == (edge.edge_id,)
     third = reconciler.reconcile_pending(graph)
     assert third.skipped_count == 0
+    assert third.recovered == ()
     assert std_counts(store) == (1, 0)
 
 

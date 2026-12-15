@@ -582,6 +582,7 @@ __all__ = [
     "PROVENANCE_OUTBOX_INDEX_SQL",
     "PROVENANCE_OUTBOX_TABLE_SQL",
     "OutboxEvent",
+    "OutboxHealth",
     "OutboxReconcileReport",
     "OutboxReconciler",
     "ProvenanceOutboxStore",
@@ -589,6 +590,153 @@ __all__ = [
     "insert_outbox_event_tx",
     "make_outbox_id",
     "open_stage2b_outbox",
+    "read_outbox_health",
     "reconcile_stage2b_outbox",
     "verify_spine_unification",
 ]
+
+
+# --------------------------------------------------------------------------- #
+# Read-only outbox health (lane A4)
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class OutboxHealth:
+    """Read-only health snapshot of the provenance outboxes.
+
+    Deliberately distinguishes *repaired* from *healthy-from-start*:
+    ``recovered_count`` counts rows a crash interrupted and a later replay
+    completed, while ``replayed_count`` counts rows replayed in that same
+    repair run.  A system that crashed and was repaired therefore reports
+    ``pending_count == 0`` with ``recovered_count > 0`` and reads as
+    :attr:`state` ``"repaired"`` — never as ``"healthy"``.
+    """
+
+    pending_count: int
+    failed_count: int
+    recovered_count: int
+    replayed_count: int
+    reconciled_count: int
+    oldest_pending_age_s: float | None
+    last_success_at: str | None
+
+    @property
+    def state(self) -> str:
+        """``degraded`` > ``repaired`` > ``healthy`` > ``empty``.
+
+        ``repaired`` deliberately outranks ``healthy`` so a repaired system
+        can never masquerade as one that was never broken.
+        """
+        if self.pending_count > 0 or self.failed_count > 0:
+            return "degraded"
+        if self.recovered_count > 0:
+            return "repaired"
+        if self.reconciled_count > 0 or self.last_success_at is not None:
+            return "healthy"
+        return "empty"
+
+
+def read_outbox_health(
+    queue_store: ProvenanceOutboxStore | None = None,
+    *,
+    stage2b_store: DurableProvenanceOutboxStore | None = None,
+    now: datetime | None = None,
+) -> OutboxHealth:
+    """Snapshot outbox health without writing anything.
+
+    Covers the queue-side ``provenance_outbox`` (``PENDING``/``APPLIED``/
+    ``FAILED_DEAD`` rows) and, when a Stage-2b store is supplied, the
+    Stage-2b outbox plus its ``reconciliation_audit`` (the only home of
+    ``recovered_count``/``replayed_count``).  Counts from both stores are
+    summed; ages and timestamps are taken as the most recent/oldest across
+    whichever stores are provided.  Read-only: only ``SELECT`` runs.
+    """
+    if queue_store is None and stage2b_store is None:
+        raise ValueError("read_outbox_health requires at least one store")
+    moment = now or datetime.now(timezone.utc)
+    pending_count = 0
+    failed_count = 0
+    reconciled_count = 0
+    recovered_count = 0
+    replayed_count = 0
+    oldest_age_s: float | None = None
+    last_success_dt: datetime | None = None
+    last_success_at: str | None = None
+
+    def _note_oldest(age_s: float | None) -> None:
+        nonlocal oldest_age_s
+        if age_s is None:
+            return
+        oldest_age_s = age_s if oldest_age_s is None else min(oldest_age_s, age_s)
+
+    def _note_success(iso_ts: str | None) -> None:
+        nonlocal last_success_dt, last_success_at
+        if not iso_ts:
+            return
+        parsed = datetime.fromisoformat(iso_ts)
+        if last_success_dt is None or parsed > last_success_dt:
+            last_success_dt = parsed
+            last_success_at = iso_ts
+
+    if queue_store is not None:
+        with queue_store._connection(write=False) as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN status = 'FAILED_DEAD' THEN 1 ELSE 0 END) AS failed,
+                    SUM(CASE WHEN status = 'APPLIED' THEN 1 ELSE 0 END) AS applied,
+                    MIN(CASE WHEN status = 'PENDING' THEN created_at END)
+                        AS oldest_pending,
+                    MAX(applied_at) AS last_success
+                FROM provenance_outbox
+                """
+            ).fetchone()
+        pending_count += int(row["pending"] or 0)
+        failed_count += int(row["failed"] or 0)
+        reconciled_count += int(row["applied"] or 0)
+        if row["oldest_pending"]:
+            oldest = datetime.fromisoformat(str(row["oldest_pending"]))
+            _note_oldest((moment - oldest).total_seconds())
+        _note_success(str(row["last_success"]) if row["last_success"] else None)
+
+    if stage2b_store is not None:
+        with stage2b_store.transaction() as connection:
+            audit = connection.execute(
+                """
+                SELECT COALESCE(SUM(recovered_count), 0) AS recovered,
+                       COALESCE(SUM(replayed_count), 0) AS replayed,
+                       MAX(finished_at_ns) AS last_finished
+                FROM provenance_outbox_reconciliation
+                """
+            ).fetchone()
+            pending_row = connection.execute(
+                """
+                SELECT COUNT(*) AS pending, MIN(created_at_ns) AS oldest_ns
+                FROM provenance_outbox WHERE reconciled_at_ns IS NULL
+                """
+            ).fetchone()
+            stage2b_reconciled = connection.execute(
+                "SELECT COUNT(*) AS n FROM provenance_outbox WHERE reconciled_at_ns IS NOT NULL"
+            ).fetchone()
+        recovered_count += int(audit["recovered"] or 0)
+        replayed_count += int(audit["replayed"] or 0)
+        reconciled_count += int(stage2b_reconciled["n"] or 0)
+        if audit["last_finished"] is not None:
+            success_iso = datetime.fromtimestamp(
+                int(audit["last_finished"]) / 1_000_000_000, tz=timezone.utc
+            ).isoformat()
+            _note_success(success_iso)
+        pending_count += int(pending_row["pending"] or 0)
+        if pending_row["oldest_ns"] is not None:
+            now_ns = int(moment.timestamp() * 1_000_000_000)
+            _note_oldest((now_ns - int(pending_row["oldest_ns"])) / 1_000_000_000)
+
+    return OutboxHealth(
+        pending_count=pending_count,
+        failed_count=failed_count,
+        recovered_count=recovered_count,
+        replayed_count=replayed_count,
+        reconciled_count=reconciled_count,
+        oldest_pending_age_s=oldest_age_s,
+        last_success_at=last_success_at,
+    )
