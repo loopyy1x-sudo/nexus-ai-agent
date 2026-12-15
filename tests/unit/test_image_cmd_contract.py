@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import hashlib
 import inspect
+import logging
 import textwrap
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -35,22 +36,33 @@ from nexus_ai_agent.features import image_gen
 
 @contextlib.contextmanager
 def _captured(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict[str, Any]]]:
-    """Capture ``image_gen`` events even when structlog was re-``configure``d.
+    """Capture ``image_gen``'s events independently of the *global* structlog state.
 
-    ``configure_logging`` caches a bound logger on first use; a later
-    ``structlog.configure`` (another test, an app bootstrap) replaces the processors
-    *list*, while ``structlog.testing.capture_logs`` patches the current list in
-    place - so an already-bound module logger keeps logging through the old list and
-    the capture comes back empty.  Rebinding the module logger to a fresh proxy
-    *inside* the capture binds it against the captured configuration; ``monkeypatch``
-    puts the original back.  Found by CI: ``test_cache_logs_carry_no_prompt_text``.
+    ``structlog.testing.capture_logs`` (and a plain ``structlog.get_logger`` rebind)
+    only patch the *global* configuration, so they are defeated by whatever any other
+    test left behind: a suite that re-``configure``s the processors swaps the list an
+    already-bound logger kept, and - the case CI actually hit - a suite that raised the
+    level (``configure_logging("WARNING")`` in ``test_knowledge_retrieval_pipeline``)
+    makes a fresh ``get_logger`` inherit the WARNING filter, which silently drops these
+    INFO events and hands back an empty capture.
+
+    Binding the module logger against a private ``LogCapture`` processor with no level
+    filter makes the capture a property of *this* test, not of the session it runs in.
+    ``monkeypatch`` puts the module's original logger back afterwards.
     """
 
-    with structlog.testing.capture_logs() as captured:
-        monkeypatch.setattr(
-            image_gen, "log", structlog.get_logger("nexus_ai_agent.features.image_gen")
-        )
-        yield captured
+    capture = structlog.testing.LogCapture()
+    monkeypatch.setattr(
+        image_gen,
+        "log",
+        structlog.wrap_logger(
+            structlog.stdlib.LoggerFactory()("nexus_ai_agent.features.image_gen"),
+            processors=[capture],
+            wrapper_class=structlog.make_filtering_bound_logger(logging.NOTSET),
+            cache_logger_on_first_use=False,
+        ),
+    )
+    yield capture.entries
 
 
 # A structurally valid PNG header: signature + IHDR + IEND (69 bytes).
