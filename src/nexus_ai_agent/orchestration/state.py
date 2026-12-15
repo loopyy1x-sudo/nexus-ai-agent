@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 
 class _NexusStateRequired(TypedDict):
@@ -8,11 +8,11 @@ class _NexusStateRequired(TypedDict):
     chat_id: int
     user_id: int
     correlation_id: str
-    messages: list[dict]  # {"role": "user"|"assistant", "content": str}
+    messages: list[dict[str, Any]]  # {"role": "user"|"assistant", "content": str}
     intent: Literal["chat", "task", "memory", "unknown"]
     active_persona: str
-    current_task: dict | None
-    tool_results: list[dict]
+    current_task: dict[str, Any] | None
+    tool_results: list[dict[str, Any]]
     memory_context: str
     response: str
     error: str | None
@@ -33,3 +33,12 @@ class NexusState(_NexusStateRequired, total=False):
     """
 
     memory_consent: bool
+
+    #: Set only when moderation did **not** run because there was no model to
+    #: moderate.  ``moderation_passed`` alone cannot express "nothing to
+    #: moderate" (an offline deployment has no user-generated content in the
+    #: response), so the reason travels separately and a consumer can tell the
+    #: three cases apart: moderated-and-passed (key absent, passed True),
+    #: moderated-and-refused (key absent, passed False), and
+    #: skipped-for-configuration (key present, passed True).
+    moderation_skipped_reason: str
