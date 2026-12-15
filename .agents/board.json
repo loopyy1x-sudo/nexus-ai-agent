@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-15T12:08:04Z",
+  "updated_at": "2026-12-15T15:34:11Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9227,7 +9227,7 @@
       "title_fa": "موج ۳.۵: دفاع در عمق رضایت و محدوده IBPC، ممیزی DENIED در SQLite و بستن حاکمیت برد",
       "zone": "nagar-ibpc-wave3-durability",
       "priority": "P0",
-      "status": "active_in_review",
+      "status": "done",
       "scope": "Post-PR #365 Wave 3.5 defense-in-depth closure on PR #366: align durable vs in-memory provider_id consent matching, fail-closed empty/mismatched tenant_id at both DurablePrivacyConsentStore and PrivacyPolicy layers with persisted SQLite DENIED audit rows, enforce auth-first (401 before 400) and shared _resolve_scoped_project_id() conflict rejection in Studio IBPC API, reconcile .agents/board.json provenance (PR #355-#365), close superseded PR #364, and expand AST campaign M37-M40 (40-mutant AST campaign). Reconciled 2026-11-27 by the PR backlog convergence: PR #366 is merged into main at b8dee44c5f430e65acb28e80356fd502f17cfefa (completion_records evidence), and the live successor is PR #367 (head a8a06eee) which closes the two authorization gaps left by #365.",
       "prerequisites": [
         "task-w3-ibpc-durability"
@@ -9253,7 +9253,8 @@
       "delivered_pr": 366,
       "note": "PR #366 merged at b8dee44c (2026-11-26T22:17:58Z); its arena/aac14be0 lease expired (ttl 24h) and was released. Successor work is PR #367 (wave3-r7/authorization-closure), still OPEN and awaiting Project Owner approval for the exact new HEAD; the task is NOT completed until #367 merges.",
       "successor_pr": 367,
-      "successor_branch": "wave3-r7/authorization-closure"
+      "successor_branch": "wave3-r7/authorization-closure",
+      "generation": 1
     },
     {
       "task": "pr-repair-247-phase3",
@@ -10236,6 +10237,49 @@
       "generation": 1,
       "pr": 26,
       "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/26"
+    },
+    {
+      "task": "task-282-slice-5-provenance-reconcile-failure-test",
+      "zone": "provenance-ledger",
+      "priority": "P2",
+      "status": "active",
+      "title": "Prove outbox rows stay pending when the durable graph write fails",
+      "title_fa": "اثبات باقی‌ماندن ردیف‌های outbox هنگام شکست نوشتن گراف پایدار",
+      "scope": "Crash-atomic replay for the Stage 2-B outbox: Reconciled(e) iff NodeComplete(e) and AssetsComplete(e) and EdgesComplete(e); M1..M10 deterministic crash matrix; read-only consistency inspector; outbox health.",
+      "acceptance_criteria": [
+        "a forced graph write failure leaves the outbox row PENDING with a recorded error",
+        "a later healthy retry applies exactly once and produces no duplicate nodes",
+        "the test uses the real queue sidecar and real CreativeGraph, not a mock",
+        "M1..M10 deterministic crash matrix green, and each red on pre-fix code (RED proof kept)",
+        "no event reconciles with incomplete topology; AST guard catches any regression to the old path",
+        "produced_edge_ids never shrinks across recovery and re-replay (explicit test)",
+        "verify_project_consistency is clean on a healthy graph and pinpoints manual damage",
+        "recovered is distinguished from skipped and visible in output",
+        "no file outside the mission's declared domain changes; zero new modules under src/",
+        "test count increases; no test deleted, skipped, xfailed or weakened",
+        "one PR, one CI run, all existing checks green; claim released or active_in_review at the end"
+      ],
+      "evidence_required": [
+        "raw RED output for M1..M10 against pre-fix stage2b_closure.py",
+        "pytest tests/unit/provenance tests/integration/test_provenance_production_reconciler.py tests/integration/test_outbox_crash_matrix.py tests/architecture output (count before/after)",
+        "AST guard test output including the deliberate revert-to-old-path red run",
+        "ruff check/format, mypy src, bandit High=0 outputs",
+        "board check --files exit 0 before each push; interference comm check output",
+        "CI run id with jobs opened and counted"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/provenance/",
+        "tests/architecture/test_provenance_boundary.py"
+      ],
+      "prerequisites": [
+        "wave3-provenance-production-reconciler"
+      ],
+      "ttl_hours": 24,
+      "generation": 1,
+      "claimed_at": "2026-12-15T07:23:02Z",
+      "agent_branch": "arena/213a8da6-nexus-ai-agent",
+      "gates_owner": false,
+      "note": ""
     }
   ],
   "deferred_log": [
@@ -11463,6 +11507,18 @@
         "merge_commit_sha": "8d81c1252f01632ecc7e79c33db7f49e1b64de6a",
         "recorded_by": "arena/stage2b-passport-reconcile-repair-20261214",
         "recorded_at": "2026-12-14T19:30:26Z"
+      }
+    },
+    {
+      "kind": "pull_request",
+      "repository": "bot523h/nexus-ai-agent",
+      "number": 367,
+      "state": "merged_into_main",
+      "evidence": {
+        "source": "github_api",
+        "merge_commit_sha": "cca9e2e566fc0802732bda9374caaba30f394eee",
+        "recorded_by": "arena/213a8da6-nexus-ai-agent",
+        "recorded_at": "2026-12-15T15:34:11Z"
       }
     }
   ]
