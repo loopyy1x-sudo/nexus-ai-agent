@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import hashlib
 import inspect
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,27 @@ import pytest
 import structlog
 
 from nexus_ai_agent.features import image_gen
+
+
+@contextlib.contextmanager
+def _captured(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict[str, Any]]]:
+    """Capture ``image_gen`` events even when structlog was re-``configure``d.
+
+    ``configure_logging`` caches a bound logger on first use; a later
+    ``structlog.configure`` (another test, an app bootstrap) replaces the processors
+    *list*, while ``structlog.testing.capture_logs`` patches the current list in
+    place - so an already-bound module logger keeps logging through the old list and
+    the capture comes back empty.  Rebinding the module logger to a fresh proxy
+    *inside* the capture binds it against the captured configuration; ``monkeypatch``
+    puts the original back.  Found by CI: ``test_cache_logs_carry_no_prompt_text``.
+    """
+
+    with structlog.testing.capture_logs() as captured:
+        monkeypatch.setattr(
+            image_gen, "log", structlog.get_logger("nexus_ai_agent.features.image_gen")
+        )
+        yield captured
+
 
 # A structurally valid PNG header: signature + IHDR + IEND (69 bytes).
 PNG_BYTES = (
@@ -99,7 +121,7 @@ def test_cache_logs_carry_no_prompt_text(
     if cached:
         assert asyncio.run(engine.generate(PROMPT, style="anime"))["success"] is True
         monkeypatch.setattr(image_gen, "_last_request", {})
-    with structlog.testing.capture_logs() as captured:
+    with _captured(monkeypatch) as captured:
         result = asyncio.run(engine.generate(PROMPT, style="anime"))
     assert result["success"] is True
     events = {entry["event"]: entry for entry in captured}
@@ -270,13 +292,15 @@ def test_a_non_200_response_is_an_error_and_writes_nothing(
 
 
 def test_a_timeout_is_reported_as_a_timeout(
-    engine: image_gen.ImageGenEngine, transport: _Transport
+    engine: image_gen.ImageGenEngine,
+    transport: _Transport,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def slow(request: httpx.Request) -> httpx.Response:
         raise httpx.TimeoutException("slow")
 
     transport(slow)
-    with structlog.testing.capture_logs() as captured:
+    with _captured(monkeypatch) as captured:
         result = asyncio.run(engine.generate(PROMPT))
 
     assert result["success"] is False

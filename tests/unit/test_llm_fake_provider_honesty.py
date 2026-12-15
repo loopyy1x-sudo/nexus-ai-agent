@@ -15,6 +15,8 @@ must not be weakened to make the fake-provider case nicer.
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,28 @@ from nexus_ai_agent.llm.litellm_provider import build_llm_provider
 
 #: The event name the audit named, kept verbatim: operators grep for it.
 EVENT = "no_providers_configured_for_routing_chain"
+
+#: The module whose logger the provider factory writes through.
+_LLM_LOG = "nexus_ai_agent.llm.litellm_provider"
+
+
+@contextlib.contextmanager
+def _captured(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict[str, Any]]]:
+    """Capture the factory's events even when structlog was re-``configure``d.
+
+    ``configure_logging`` caches a bound logger on first use; a later
+    ``structlog.configure`` replaces the processors *list* while
+    ``structlog.testing.capture_logs`` patches the current one in place, so an
+    already-bound module logger logs through the old list and the capture is empty.
+    Rebinding the module logger to a fresh proxy *inside* the capture binds it
+    against the captured configuration; ``monkeypatch`` restores the original.
+    """
+
+    import nexus_ai_agent.llm.litellm_provider as module
+
+    with structlog.testing.capture_logs() as captured:
+        monkeypatch.setattr(module, "log", structlog.get_logger(_LLM_LOG))
+        yield captured
 
 
 def _unconfigured_settings() -> Settings:
@@ -42,8 +66,10 @@ def _unconfigured_settings() -> Settings:
     )
 
 
-def test_a_deployment_with_no_provider_logs_at_warning() -> None:
-    with structlog.testing.capture_logs() as captured:
+def test_a_deployment_with_no_provider_logs_at_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _captured(monkeypatch) as captured:
         provider, label = build_llm_provider(_unconfigured_settings())
 
     assert isinstance(provider, FakeLLMProvider)
@@ -63,9 +89,11 @@ def test_a_deployment_with_no_provider_logs_at_warning() -> None:
     assert "OPENROUTER_API_KEY" in rendered
 
 
-def test_the_warning_does_not_fire_when_a_provider_is_configured() -> None:
+def test_the_warning_does_not_fire_when_a_provider_is_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     configured = _unconfigured_settings().model_copy(update={"groq_api_key": "gsk-test"})
-    with structlog.testing.capture_logs() as captured:
+    with _captured(monkeypatch) as captured:
         provider, _label = build_llm_provider(configured)
 
     assert not isinstance(provider, FakeLLMProvider)
@@ -83,18 +111,22 @@ def test_the_warning_does_not_fire_when_a_provider_is_configured() -> None:
         ("OPENROUTER_API_KEY", "openrouter_api_key"),
     ],
 )
-def test_one_configured_key_is_enough_to_drop_the_warning(key_name: str, field: str) -> None:
+def test_one_configured_key_is_enough_to_drop_the_warning(
+    key_name: str, field: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The warning is about having NO key, not about having an incomplete set."""
     settings = _unconfigured_settings().model_copy(update={field: f"{key_name.lower()}-test"})
-    with structlog.testing.capture_logs() as captured:
+    with _captured(monkeypatch) as captured:
         provider, _label = build_llm_provider(settings)
     assert not isinstance(provider, FakeLLMProvider)
     assert not [entry for entry in captured if entry["event"] == EVENT]
 
 
-def test_a_local_ollama_model_alone_also_drops_the_warning() -> None:
+def test_a_local_ollama_model_alone_also_drops_the_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     settings = _unconfigured_settings().model_copy(update={"ollama_model": "llama3.2"})
-    with structlog.testing.capture_logs() as captured:
+    with _captured(monkeypatch) as captured:
         provider, _label = build_llm_provider(settings)
     assert not isinstance(provider, FakeLLMProvider)
     assert not [entry for entry in captured if entry["event"] == EVENT]
@@ -152,7 +184,7 @@ def test_the_factory_reports_a_missing_litellm_installation(
         raise ImportError("no litellm")
 
     monkeypatch.setattr(module, "LiteLLMRoutingProvider", explode)
-    with structlog.testing.capture_logs() as captured:
+    with _captured(monkeypatch) as captured:
         provider, _label = build_llm_provider(_unconfigured_settings())
 
     assert isinstance(provider, FakeLLMProvider)
