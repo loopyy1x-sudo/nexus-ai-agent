@@ -80,5 +80,7 @@
     "l4": false,
     "production": false
   },
-  "warmups": 1
+  "warmups": 1,
+  "superseded_by": "9c2a9f089e8edeb157ae439d827af68a6cbc177f",
+  "superseded_reason": "The provenance outbox crash-atomicity restoration (lanes A1-A4) changed src/ after b62b7492; the benchmark was re-run on the resulting code head 9c2a9f08 with the same N=3 test-job toolchain."
 }
