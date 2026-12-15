@@ -452,7 +452,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "M39",
         STAGE2B,
         '        if existing is not None and existing.payload.get("outbox_key") == event.idempotency_key:',
-        "        if False:  # MUTANT: an already-materialised event is replayed\n            return existing.node_id, (), False",
+        '        if existing is not None and existing.payload.get("outbox_key") == event.idempotency_key:  # MUTANT: an already-materialised event is replayed\n            return existing.node_id, (), False',
         (
             f"{S}test_reconciler_skips_an_event_that_is_already_materialised",
             f"{S}test_one_event_may_carry_two_assets_and_replays_exactly_once",
@@ -462,8 +462,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "M40",
         STAGE2B,
-        "            return existing.node_id, (), True",
-        "            pass  # MUTANT: invalidation re-asserts the node below",
+        '        elif existing is not None and event.event_type == "ARTIFACT_INVALIDATED":',
+        "        elif False:  # MUTANT: invalidation re-asserts the node below",
         (
             f"{S}test_causal_invalidation_marks_the_reachable_downstream_set",
             f"{S}test_reconciler_skips_an_event_that_is_already_materialised",

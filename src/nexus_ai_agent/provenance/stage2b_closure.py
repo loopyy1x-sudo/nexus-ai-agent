@@ -847,10 +847,7 @@ class ProvenanceOutboxReconciler:
         node_payload = {**payload, "outbox_key": event.idempotency_key}
         node_identity_value = node_identity(kind, identity)
         existing = durable_graph.get_node(node_identity_value)
-        same_outbox_key = (
-            existing is not None and existing.payload.get("outbox_key") == event.idempotency_key
-        )
-        if existing is not None and same_outbox_key:
+        if existing is not None and existing.payload.get("outbox_key") == event.idempotency_key:
             # Earlier (possibly interrupted) batch's node: complete it in place.
             node_id = existing.node_id
         elif existing is not None and event.event_type == "ARTIFACT_INVALIDATED":
