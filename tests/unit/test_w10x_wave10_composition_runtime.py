@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import hmac
 import math
 from fractions import Fraction
 
@@ -654,3 +656,67 @@ def test_compiler_rejects_empty_edge_parts_and_non_string_order() -> None:
     plan = make_plan()
     with pytest.raises(CompositionCompileError):
         dataclasses.replace(plan, order=(1,))  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- merkle root
+
+
+def _node_digest(left: bytes, right: bytes) -> bytes:
+    """The verifier's node law, spelled out so the test pins the domain too."""
+    return hashlib.sha256(b"nexus.composition.proof.node.v1\0" + left + right).digest()
+
+
+def _keyed_node_digest(key: bytes, left: bytes, right: bytes) -> bytes:
+    return hmac.new(
+        key, b"nexus.composition.proof.node.v1\0" + left + right, hashlib.sha256
+    ).digest()
+
+
+def _leaf(label: bytes) -> bytes:
+    return hashlib.sha256(label).digest()
+
+
+def test_merkle_root_promotes_an_odd_leaf_instead_of_duplicating_it() -> None:
+    """root(A, B, C) must not equal root(A, B, C, C), keyed or unkeyed.
+
+    The previous construction paired an odd row's last node with a copy of
+    itself, so three leaves and four leaves ending in a repeated leaf shared one
+    root.  Promote-odd (RFC 6962 MTH) lifts the lone node unchanged and equals
+    the largest-power-of-two split H(H(A, B), C).
+    """
+    a, b, c = _leaf(b"a"), _leaf(b"b"), _leaf(b"c")
+    root = CompositionVerifier._merkle_root
+    three = root([a, b, c])
+    assert three != root([a, b, c, c])
+    assert three == _node_digest(_node_digest(a, b), c).hex()
+    assert root([a, b]) == _node_digest(a, b).hex()
+    # A different order is a different tree, so the pairing is position-bound.
+    assert root([a, c, b]) != three
+    # Five leaves: row 1 is [H(a,b), H(c,a), b] with the fifth leaf promoted,
+    # row 2 is [H(H(a,b), H(c,a)), b], and the root is H(that pair) — identical
+    # to the RFC 6962 split at the largest power of two (k = 4).
+    root5 = root([a, b, c, a, b])
+    expected5 = _node_digest(_node_digest(_node_digest(a, b), _node_digest(c, a)), b)
+    assert root5 == expected5.hex()
+    assert root5 != root([a, b, c, a, b, c])
+
+
+def test_merkle_root_single_leaf_and_keyed_odd_promotion() -> None:
+    """One leaf is its own root; the key changes node digests, not the shape."""
+    a, b, c = _leaf(b"a"), _leaf(b"b"), _leaf(b"c")
+    root = CompositionVerifier._merkle_root
+    assert root([a]) == a.hex()
+    assert root([a], b"k") == a.hex()
+    key = b"wave10-secret"
+    keyed_three = root([a, b, c], key)
+    assert keyed_three != root([a, b, c, c], key)
+    assert keyed_three == _keyed_node_digest(key, _keyed_node_digest(key, a, b), c).hex()
+    assert keyed_three != root([a, b, c])
+
+
+def test_merkle_root_rejects_an_empty_tree_with_a_typed_error() -> None:
+    root = CompositionVerifier._merkle_root
+    with pytest.raises(CompositionVerificationError):
+        root([])
+    with pytest.raises(CompositionVerificationError):
+        root([], b"k")

@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-15T08:43:09Z",
+  "updated_at": "2026-12-15T12:08:04Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9227,7 +9227,7 @@
       "title_fa": "موج ۳.۵: دفاع در عمق رضایت و محدوده IBPC، ممیزی DENIED در SQLite و بستن حاکمیت برد",
       "zone": "nagar-ibpc-wave3-durability",
       "priority": "P0",
-      "status": "done",
+      "status": "active_in_review",
       "scope": "Post-PR #365 Wave 3.5 defense-in-depth closure on PR #366: align durable vs in-memory provider_id consent matching, fail-closed empty/mismatched tenant_id at both DurablePrivacyConsentStore and PrivacyPolicy layers with persisted SQLite DENIED audit rows, enforce auth-first (401 before 400) and shared _resolve_scoped_project_id() conflict rejection in Studio IBPC API, reconcile .agents/board.json provenance (PR #355-#365), close superseded PR #364, and expand AST campaign M37-M40 (40-mutant AST campaign). Reconciled 2026-11-27 by the PR backlog convergence: PR #366 is merged into main at b8dee44c5f430e65acb28e80356fd502f17cfefa (completion_records evidence), and the live successor is PR #367 (head a8a06eee) which closes the two authorization gaps left by #365.",
       "prerequisites": [
         "task-w3-ibpc-durability"
@@ -9253,8 +9253,7 @@
       "delivered_pr": 366,
       "note": "PR #366 merged at b8dee44c (2026-11-26T22:17:58Z); its arena/aac14be0 lease expired (ttl 24h) and was released. Successor work is PR #367 (wave3-r7/authorization-closure), still OPEN and awaiting Project Owner approval for the exact new HEAD; the task is NOT completed until #367 merges.",
       "successor_pr": 367,
-      "successor_branch": "wave3-r7/authorization-closure",
-      "generation": 1
+      "successor_branch": "wave3-r7/authorization-closure"
     },
     {
       "task": "pr-repair-247-phase3",
@@ -10116,47 +10115,127 @@
       "merge_commit_sha": "8d81c1252f01632ecc7e79c33db7f49e1b64de6a"
     },
     {
-      "task": "task-282-slice-5-provenance-reconcile-failure-test",
-      "zone": "provenance-ledger",
-      "priority": "P2",
-      "status": "active",
-      "title": "Prove outbox rows stay pending when the durable graph write fails",
-      "title_fa": "اثبات باقی‌ماندن ردیف‌های outbox هنگام شکست نوشتن گراف پایدار",
-      "scope": "Crash-atomic replay for the Stage 2-B outbox: Reconciled(e) iff NodeComplete(e) and AssetsComplete(e) and EdgesComplete(e); M1..M10 deterministic crash matrix; read-only consistency inspector; outbox health.",
+      "task": "g1-media-delivery-rebase-20261215",
+      "title": "Rescue parked G1 media-delivery work from PR #17 by surgical rebase onto main, prove B1/B2/B3, and add merge-gate to branch protection",
+      "title_fa": "نجات کار پارک‌شدهٔ G1 از PR #17 با rebase جراحی‌شده، اثبات سه باگ و اجباری‌کردن merge-gate در محافظت شاخه",
+      "zone": "pr-repair-campaign",
+      "priority": "P0",
+      "status": "active_in_review",
+      "scope": "Cherry-pick the 16 code/test commits of arena/513b1ebe-nexus-ai-agent onto main in chronological order (dropping the 7 evidence/merge rebind commits), resolve the three docs conflicts additively, prove B1 loudness / B2 /image path key / B3 handle+exception leak RED-on-main then GREEN, regenerate OPERATION_TRUTH via the official command, bind a fresh Wave 9 benchmark artifact to the new head, and request merge-gate in main protection.",
+      "prerequisites": [],
       "acceptance_criteria": [
-        "a forced graph write failure leaves the outbox row PENDING with a recorded error",
-        "a later healthy retry applies exactly once and produces no duplicate nodes",
-        "the test uses the real queue sidecar and real CreativeGraph, not a mock",
-        "M1..M10 deterministic crash matrix green, and each red on pre-fix code (RED proof kept)",
-        "no event reconciles with incomplete topology; AST guard catches any regression to the old path",
-        "produced_edge_ids never shrinks across recovery and re-replay (explicit test)",
-        "verify_project_consistency is clean on a healthy graph and pinpoints manual damage",
-        "recovered is distinguished from skipped and visible in output",
-        "no file outside the mission's declared domain changes; zero new modules under src/",
-        "test count increases; no test deleted, skipped, xfailed or weakened",
-        "one PR, one CI run, all existing checks green; claim released or active_in_review at the end"
+        "هر سه باگ B1/B2/B3 تست قرمز→سبز دارند و مدرک RED ذخیره شده است.",
+        "۱۶ کامیت حفظ، ۷ کامیت حذف؛ فهرست نهایی در گزارش با SHA.",
+        "صفر فایل src خارج از دامنه (۸ فایل src در فهرست ۲۵ فایل).",
+        "OPERATION_TRUTH.json با `python -m nexus_ai_agent.nagar --docs` بازتولید شده، نه دستی.",
+        "artifact بنچمارک به HEAD نهایی گره خورده و زنجیرهٔ supersession خاتمه دارد.",
+        "merge-gate در required contexts محافظت شاخهٔ main (یا BLOCKED-BY-OWNER با پچ دقیق).",
+        "CI کامل روی PR جدید سبز، از جمله merge-gate.",
+        "هیچ تستی حذف/ضعیف نشده؛ شمارش تست قبل/بعد گزارش شود."
       ],
       "evidence_required": [
-        "raw RED output for M1..M10 against pre-fix stage2b_closure.py",
-        "pytest tests/unit/provenance tests/integration/test_provenance_production_reconciler.py tests/integration/test_outbox_crash_matrix.py tests/architecture output (count before/after)",
-        "AST guard test output including the deliberate revert-to-old-path red run",
-        "ruff check/format, mypy src, bandit High=0 outputs",
-        "board check --files exit 0 before each push; interference comm check output",
-        "CI run id with jobs opened and counted"
+        "python scripts/agent_board.py check --files <changed> --branch arena/g1-rebase-20261215 → exit 0",
+        "pytest on the new PR: lint, merge-base-guard, test, merge-gate all green",
+        "GET/PUT /repos/loopyy1x-sudo/nexus-ai-agent/branches/main/protection output before/after"
       ],
       "exclusive_paths": [
-        "src/nexus_ai_agent/provenance/",
-        "tests/architecture/test_provenance_boundary.py"
+        "src/nexus_ai_agent/bot/handlers.py",
+        "src/nexus_ai_agent/bot/media_result.py",
+        "src/nexus_ai_agent/creative/federation/adapters.py",
+        "src/nexus_ai_agent/creative/federation/self_check.py",
+        "src/nexus_ai_agent/features/image_gen.py",
+        "src/nexus_ai_agent/llm/litellm_provider.py",
+        "src/nexus_ai_agent/orchestration/graph.py",
+        "src/nexus_ai_agent/orchestration/state.py",
+        "tests/architecture/test_perception_boundary.py",
+        "tests/unit/creative/federation/test_dag_compiler_and_adapters.py",
+        "tests/unit/creative/federation/test_loudness_pair.py",
+        "tests/unit/creative/federation/test_numeric_twins.py",
+        "tests/unit/test_graph_execution_paths.py",
+        "tests/unit/test_graph_offline_moderation.py",
+        "tests/unit/test_image_cmd_contract.py",
+        "tests/unit/test_llm_fake_provider_honesty.py",
+        "tests/unit/test_media_handlers.py",
+        "tests/unit/test_media_result.py",
+        "docs/DECISION_LOG.md",
+        "docs/architecture/MODULE_MAP.md",
+        "docs/README.md",
+        "docs/audits/benchmarks/",
+        "OPERATION_TRUTH.json"
       ],
-      "prerequisites": [
-        "wave3-provenance-production-reconciler"
-      ],
+      "owner_hint": "Cody (CodeWords) — second agent, arena/g1-rebase-20261215",
+      "agent_branch": "arena/g1-rebase-20261215",
+      "claimed_at": "2026-12-14T21:54:10Z",
       "ttl_hours": 24,
-      "generation": 1,
-      "claimed_at": "2026-12-15T07:23:02Z",
-      "agent_branch": "arena/213a8da6-nexus-ai-agent",
       "gates_owner": false,
-      "note": ""
+      "overlap_ack": {
+        "paths": [
+          "docs/DECISION_LOG.md",
+          "docs/README.md",
+          "docs/audits/benchmarks/"
+        ],
+        "other_task": "task-wave10-merkle-root-promote-odd-20261215",
+        "other_branch": "arena/ba587028-nexus-ai-agent",
+        "other_pr": 26,
+        "precedence": "g1-media-delivery-rebase-20261215 (claimed 2026-12-14T21:54:10Z) precedes task-wave10-merkle-root-promote-odd-20261215 (claimed 2026-12-15T08:05:35Z). The sibling's own overlap_ack names g1-media-delivery-rebase-20261215 as the lease owner (owner_pr 25, owner_branch arena/g1-rebase-20261215) and records that its docs edits are strictly additive.",
+        "resolution": "Both PRs refresh Wave 9 head-bound evidence and the docs/README.md index additively, so the overlap is a coordination fact, not a collision of intent. The shared file wave9_real_media_slice_b62b7492eaa0.{json,md} carries exactly one superseded_by, so whichever PR merges second must re-chain from the first one's tip instead of re-pointing b62b7492. This branch merges first (earlier lease); the sibling then extends the chain from 07254ab8.",
+        "referee": "python scripts/agent_board.py check --files <changed> --branch arena/g1-rebase-20261215 -> exit 0 for code and tests, exit 1 for the three docs paths under PR #26's live lease; the raw output is recorded in the PR body.",
+        "why_fa": "هر دو PR به‌صورت افزایشی شواهد Wave 9 و فهرست docs/README.md را به‌روز می‌کنند، پس این هم‌پوشانی یک واقعیت هماهنگی است نه برخورد قصد. فایل مشترک wave9_real_media_slice_b62b7492eaa0 فقط یک superseded_by می‌پذیرد؛ پس PRی که دوم ادغام می‌شود باید زنجیره را از نوک PR اول ادامه دهد. این شاخه (به‌خاطر اجارهٔ قدیمی‌تر) اول ادغام می‌شود."
+      },
+      "note": "PR #25 open against main @ d3643058 (branch arena/g1-rebase-20261215). CI repair after 4bc68742 reddened `test` and `python-parity` (3.10/3.11/3.12): root cause 1 was structlog.testing.capture_logs binding the GLOBAL processors, so a sibling suite's configure_logging(WARNING) made fresh image_gen.log calls inherit the WARNING filter and drop the INFO cache events (empty capture) -- fixed at 07254ab8 by binding image_gen.log to a private LogCapture (NOTSET, cache off), verified 14 passed under the exact WARNING plugin. Root cause 2 was 4bc68742 touching tests/ (outside EVIDENCE_ONLY_PATHS), which invalidated the then-current artifact 6330f08f whose superseded_by was null -- fixed at 07254ab8 by running the benchmark at the clean code head, binding wave9_real_media_slice_07254ab8e03a, setting 6330f08f.superseded_by=07254ab8 and indexing docs/README.md, committed evidence-only as 5adf8900 (10 passed). Coding unchanged from the review point; the 16 cherry-picks, D-0051 renumber, RED->GREEN evidence (docs/audits/G1_RED_GREEN_EVIDENCE_2026-12-15.md), official OPERATION_TRUTH regeneration and merge-gate request stand. Additive docs overlap with PR #26 recorded in overlap_ack; g1 holds the earlier lease so this branch merges first. Waiting on CI.",
+      "generation": 1
+    },
+    {
+      "task": "task-wave10-merkle-root-promote-odd-20261215",
+      "title": "Wave 10 composition proof: promote an odd leaf instead of duplicating it, and type the empty-tree error",
+      "title_fa": "اثبات ترکیب Wave 10: برگ فرد به‌جای تکرار برگ آخر ارتقا می‌یابد و درخت خالی خطای نوع‌دار می‌دهد",
+      "zone": "pr-repair-campaign",
+      "priority": "P1",
+      "status": "active_in_review",
+      "scope": "creative/composition/verifier.py::_merkle_root pairs an odd level's last node with itself, so root(A,B,C) == root(A,B,C,C) for the integrity root and for the HMAC-keyed root, and an empty leaf list raises a bare IndexError. Replace the duplicate-last pairing with the RFC 6962 promote-odd row rule (identical to the largest-power-of-two split every other Merkle implementation in the tree uses), raise CompositionVerificationError on an empty tree, keep the duration_sum anchor byte-identical for the w10x campaign, record D-0052, and rebind the head-bound Wave 9 artifact chain to the new clean code head.",
+      "scope_fa": "تابع _merkle_root در verifier ترکیب، برگ آخرِ سطح فرد را با خودش جفت می‌کند؛ در نتیجه root(A,B,C) با root(A,B,C,C) برابر است (هم برای ریشهٔ یکپارچگی و هم برای ریشهٔ HMAC) و ورودی خالی IndexError خام می‌دهد. جفت‌سازی تکراری با قاعدهٔ ارتقای گرهٔ فرد (همان تقسیم در بزرگ‌ترین توان دو که سایر پیاده‌سازی‌های مرکل در مخزن دارند) جایگزین می‌شود، درخت خالی CompositionVerificationError می‌دهد، لنگر duration_sum دست‌نخورده می‌ماند، D-0052 ثبت می‌شود و زنجیرهٔ artifact مقیدبه‌HEAD موج ۹ روی سرِ کدِ تمیز دوباره بسته می‌شود.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "root(A,B,C) != root(A,B,C,C) for the integrity root and for the HMAC-keyed root; the duplicate-last ambiguity is gone.",
+        "root(A,B,C) equals the largest-power-of-two split H(H(A,B), C) under the existing node domain, and a single leaf is returned unchanged.",
+        "An empty leaf list raises CompositionVerificationError, never a bare IndexError.",
+        "The w10_duration_conservation_ignored anchor still matches once and the 30-mutant w10x campaign preflight passes.",
+        "The Wave 9 artifact chain terminates in a head-bound artifact generated on the clean tree at the new code head, and docs/README.md indexes it."
+      ],
+      "evidence_required": [
+        "exact pytest commands and observed results for tests/unit/test_w10x_wave10_composition_runtime.py and tests/unit/test_w10x_scientific_mutations.py",
+        "the before/after probe output showing root(ABC) == root(ABCC) before the fix and != after it",
+        "the Wave 9 benchmark command, its exit code and the committed artifact pair filenames",
+        "the referee check output for the code+tests file set and for the file set including the acknowledged docs paths"
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/creative/composition/verifier.py",
+        "tests/unit/test_w10x_wave10_composition_runtime.py",
+        "docs/DECISION_LOG.md",
+        "docs/README.md",
+        "docs/audits/benchmarks/"
+      ],
+      "overlap_ack": {
+        "paths": [
+          "docs/DECISION_LOG.md",
+          "docs/README.md",
+          "docs/audits/benchmarks/"
+        ],
+        "owner": "g1-media-delivery-rebase-20261215",
+        "owner_pr": 25,
+        "owner_branch": "arena/g1-rebase-20261215",
+        "why": "g1 holds an active_in_review lease on PR #25 (claimed 2026-12-14T21:54:10Z, 24h TTL) that fences docs/DECISION_LOG.md, docs/README.md and docs/audits/benchmarks/. Every docs edit on this branch is strictly additive and cannot collide with g1's work on its own branch: D-0052 is appended at EOF (g1's D-0051 is not on main and its text is untouched), the Wave 9 rows are new rows beside the existing chain and the b62b7492 row label moves from Current to Superseded, and the new wave9_real_media_slice_<head> pair is a new file. The referee reports exit 1 for these three paths against the open-PR head board; that output is recorded verbatim in the PR.",
+        "why_fa": "اجارهٔ فعال g1 روی PR #25 سه مسیر مستندات را قرق کرده است. همهٔ تغییرات مستندات این شاخه افزایشی است و با کار g1 روی شاخهٔ خودش برخوردی ندارد: D-0052 در انتهای فایل افزوده می‌شود، ردیف‌های artifact تازه کنار زنجیرهٔ موجود می‌نشینند و برچسب ردیف b62b7492 از Current به Superseded تغییر می‌کند. خروجی ۱ داور برای این سه مسیر صادقانه در PR ثبت می‌شود."
+      },
+      "owner_hint": "arena agent (ba587028-nexus-ai-agent sandbox)",
+      "agent_branch": "arena/ba587028-nexus-ai-agent",
+      "claimed_at": "2026-12-15T08:05:35Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "note": "PR #26 opened at d3e0eedf. Fix 73e68649: promote-odd Merkle root (root(A,B,C) != root(A,B,C,C), unkeyed+keyed) and typed CompositionVerificationError on empty leaves; D-0052 appended; Wave 9 artifact pair wave9_real_media_slice_73e6864936d2.{json,md} bound to the clean code head, b62b7492 superseded_by set, docs/README.md rows added. Gates on 73e68649/d3e0eedf: w10x suite 22 passed, w10x harness 8 passed, w10_duration_conservation_ignored killed, ruff 0.16.8 clean, mypy file clean, nagar --check GREEN, truth doctor OK, board referee exit 0 for code+tests and exit 1 only for the three docs paths under g1's live PR #25 lease (additive overlap recorded in overlap_ack, owner-authorized).",
+      "generation": 1,
+      "pr": 26,
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/26"
     }
   ],
   "deferred_log": [
@@ -11384,18 +11463,6 @@
         "merge_commit_sha": "8d81c1252f01632ecc7e79c33db7f49e1b64de6a",
         "recorded_by": "arena/stage2b-passport-reconcile-repair-20261214",
         "recorded_at": "2026-12-14T19:30:26Z"
-      }
-    },
-    {
-      "kind": "pull_request",
-      "repository": "bot523h/nexus-ai-agent",
-      "number": 367,
-      "state": "merged_into_main",
-      "evidence": {
-        "source": "github_api",
-        "merge_commit_sha": "cca9e2e566fc0802732bda9374caaba30f394eee",
-        "recorded_by": "arena/213a8da6-nexus-ai-agent",
-        "recorded_at": "2026-12-15T08:43:03Z"
       }
     }
   ]

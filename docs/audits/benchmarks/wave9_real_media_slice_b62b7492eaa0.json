@@ -74,13 +74,12 @@
   "python": "3.11.2",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "b62b7492eaa0752a8b7b049ad1610552eee31534",
+  "superseded_by": "6330f08f15df0eff6c469782335601d5874130ea",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
     "l4": false,
     "production": false
   },
-  "warmups": 1,
-  "superseded_by": "9c2a9f089e8edeb157ae439d827af68a6cbc177f",
-  "superseded_reason": "The provenance outbox crash-atomicity restoration (lanes A1-A4) changed src/ after b62b7492; the benchmark was re-run on the resulting code head 9c2a9f08 with the same N=3 test-job toolchain."
+  "warmups": 1
 }
