@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-15T07:23:02Z",
+  "updated_at": "2026-12-15T08:43:09Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9227,7 +9227,7 @@
       "title_fa": "موج ۳.۵: دفاع در عمق رضایت و محدوده IBPC، ممیزی DENIED در SQLite و بستن حاکمیت برد",
       "zone": "nagar-ibpc-wave3-durability",
       "priority": "P0",
-      "status": "active_in_review",
+      "status": "done",
       "scope": "Post-PR #365 Wave 3.5 defense-in-depth closure on PR #366: align durable vs in-memory provider_id consent matching, fail-closed empty/mismatched tenant_id at both DurablePrivacyConsentStore and PrivacyPolicy layers with persisted SQLite DENIED audit rows, enforce auth-first (401 before 400) and shared _resolve_scoped_project_id() conflict rejection in Studio IBPC API, reconcile .agents/board.json provenance (PR #355-#365), close superseded PR #364, and expand AST campaign M37-M40 (40-mutant AST campaign). Reconciled 2026-11-27 by the PR backlog convergence: PR #366 is merged into main at b8dee44c5f430e65acb28e80356fd502f17cfefa (completion_records evidence), and the live successor is PR #367 (head a8a06eee) which closes the two authorization gaps left by #365.",
       "prerequisites": [
         "task-w3-ibpc-durability"
@@ -9253,7 +9253,8 @@
       "delivered_pr": 366,
       "note": "PR #366 merged at b8dee44c (2026-11-26T22:17:58Z); its arena/aac14be0 lease expired (ttl 24h) and was released. Successor work is PR #367 (wave3-r7/authorization-closure), still OPEN and awaiting Project Owner approval for the exact new HEAD; the task is NOT completed until #367 merges.",
       "successor_pr": 367,
-      "successor_branch": "wave3-r7/authorization-closure"
+      "successor_branch": "wave3-r7/authorization-closure",
+      "generation": 1
     },
     {
       "task": "pr-repair-247-phase3",
@@ -11383,6 +11384,18 @@
         "merge_commit_sha": "8d81c1252f01632ecc7e79c33db7f49e1b64de6a",
         "recorded_by": "arena/stage2b-passport-reconcile-repair-20261214",
         "recorded_at": "2026-12-14T19:30:26Z"
+      }
+    },
+    {
+      "kind": "pull_request",
+      "repository": "bot523h/nexus-ai-agent",
+      "number": 367,
+      "state": "merged_into_main",
+      "evidence": {
+        "source": "github_api",
+        "merge_commit_sha": "cca9e2e566fc0802732bda9374caaba30f394eee",
+        "recorded_by": "arena/213a8da6-nexus-ai-agent",
+        "recorded_at": "2026-12-15T08:43:03Z"
       }
     }
   ]
