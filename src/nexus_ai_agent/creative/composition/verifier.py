@@ -231,12 +231,30 @@ class CompositionVerifier:
 
     @staticmethod
     def _merkle_root(leaves: list[bytes], secret_key: bytes | None = None) -> str:
+        """Domain-separated Merkle root over already-hashed leaves.
+
+        An odd row **promotes** its last node unchanged to the next row; it never
+        pairs that node with a copy of itself.  The two constructions differ the
+        moment a level has an odd length: duplicating the last node made
+        ``root(A, B, C)`` identical to ``root(A, B, C, C)``, so a proof over a
+        three-node plan and a proof over a four-node plan repeating its last leaf
+        shared one root (for the integrity digest and for the HMAC-keyed digest
+        alike).  Promotion is the RFC 6962 MTH rule and equals the
+        largest-power-of-two split every other Merkle implementation in this tree
+        uses; a balanced row is byte-identical to the previous construction.  A
+        single leaf is the root, and an empty tree is refused with a typed error
+        rather than an ``IndexError`` from ``level[0]``.
+        """
+        if not leaves:
+            raise CompositionVerificationError("merkle tree requires at least one leaf")
         level = list(leaves)
         while len(level) > 1:
             next_level: list[bytes] = []
             for index in range(0, len(level), 2):
-                left = level[index]
-                right = level[index + 1] if index + 1 < len(level) else left
-                next_level.append(_proof_digest(_NODE_DOMAIN, left + right, secret_key))
+                if index + 1 < len(level):
+                    combined = level[index] + level[index + 1]
+                    next_level.append(_proof_digest(_NODE_DOMAIN, combined, secret_key))
+                else:
+                    next_level.append(level[index])
             level = next_level
         return level[0].hex()
