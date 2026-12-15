@@ -662,10 +662,8 @@ def read_outbox_health(
     last_success_dt: datetime | None = None
     last_success_at: str | None = None
 
-    def _note_oldest(age_s: float | None) -> None:
+    def _note_oldest(age_s: float) -> None:
         nonlocal oldest_age_s
-        if age_s is None:
-            return
         oldest_age_s = age_s if oldest_age_s is None else min(oldest_age_s, age_s)
 
     def _note_success(iso_ts: str | None) -> None:

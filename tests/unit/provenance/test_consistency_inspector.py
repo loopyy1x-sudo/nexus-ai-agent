@@ -11,6 +11,7 @@ caught.  The final test proves the inspector itself never writes.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -200,3 +201,150 @@ def test_expected_edge_naming_matches_the_graph_authority(
         assert graph.get_edge(expected) is not None
     report = verify_project_consistency(store, graph, PROJECT_ID)
     assert report.ok
+
+
+def test_pending_rows_are_counted_but_not_audited(
+    healthy: tuple[DurableProvenanceOutboxStore, CreativeGraph, str],
+) -> None:
+    """A row that was never marked is counted, never judged (line 150 skip)."""
+    store, graph, key = healthy
+    pending = store.append(
+        project_id=PROJECT_ID,
+        job_id=JOB_ID,
+        attempt_id="a2",
+        attempt_epoch=2,
+        event_type="ARTIFACT_PUBLISHED",
+        payload={
+            "artifact_id": "art2",
+            "artifact_sha256": "e" * 64,
+            "input_asset_version_ids": ["av9"],
+        },
+        caused_by_queue_txn="txn-2",
+    )
+    assert pending.reconciled_at_ns is None, "the row must still be pending"
+    report = verify_project_consistency(store, graph, PROJECT_ID)
+    assert report.ok, report.to_dict()
+    assert report.rows_checked == 2
+    assert report.reconciled_rows == 1
+    assert {finding.row_key for finding in report.findings} == set()
+
+
+def test_damage_matrix_names_every_inconsistency_class(
+    healthy: tuple[DurableProvenanceOutboxStore, CreativeGraph, str],
+) -> None:
+    """One report pinpoints empty evidence, a vanished node, a wrong node kind,
+    a declared-but-absent asset and a pending row — each with its own code."""
+    store, graph, key_artifact = healthy
+
+    # A second reconciled event (execution node) and a third artifact event.
+    job_event = store.append(
+        project_id=PROJECT_ID,
+        job_id=JOB_ID,
+        attempt_id="a1",
+        attempt_epoch=1,
+        event_type="JOB_QUEUED",
+        payload={"job_id": JOB_ID},
+        caused_by_queue_txn="txn-2",
+    )
+    artifact_two = store.append(
+        project_id=PROJECT_ID,
+        job_id=JOB_ID,
+        attempt_id="a1",
+        attempt_epoch=1,
+        event_type="ARTIFACT_PUBLISHED",
+        payload={
+            "artifact_id": "art2",
+            "artifact_sha256": "e" * 64,
+            "input_asset_version_ids": ["av5"],
+        },
+        caused_by_queue_txn="txn-3",
+    )
+    artifact_three = store.append(
+        project_id=PROJECT_ID,
+        job_id=JOB_ID,
+        attempt_id="a1",
+        attempt_epoch=1,
+        event_type="ARTIFACT_PUBLISHED",
+        payload={
+            "artifact_id": "art3",
+            "artifact_sha256": "f" * 64,
+            "input_asset_version_ids": ["av6"],
+        },
+        caused_by_queue_txn="txn-4",
+    )
+    reconciler = ProvenanceOutboxReconciler(store, clock_ns=Clock())
+    summary = reconciler.reconcile_pending(graph)
+    assert summary.replayed_count == 3
+
+    # A row that stays pending while the audit runs.
+    pending = store.append(
+        project_id=PROJECT_ID,
+        job_id=JOB_ID,
+        attempt_id="a9",
+        attempt_epoch=9,
+        event_type="ARTIFACT_PUBLISHED",
+        payload={"artifact_id": "art9", "artifact_sha256": "9" * 64},
+        caused_by_queue_txn="txn-9",
+    )
+
+    execution_node = graph.find(
+        "EXECUTION",
+        {
+            "project_id": PROJECT_ID,
+            "job_id": JOB_ID,
+            "attempt_id": "a1",
+            "attempt_epoch": 1,
+        },
+    )
+    assert execution_node is not None
+
+    with store.transaction() as connection:
+        # (1) evidence wiped to empty -> missing_node_evidence + continue
+        connection.execute(
+            "UPDATE provenance_outbox SET produced_node_id = '' WHERE idempotency_key = ?",
+            (key_artifact,),
+        )
+        # (2) evidence naming a node that never existed -> missing_node + continue
+        connection.execute(
+            "UPDATE provenance_outbox SET produced_node_id = 'ghost-node'"
+            " WHERE idempotency_key = ?",
+            (job_event.idempotency_key,),
+        )
+        # (3) artifact event pointing at an execution node -> wrong_node_kind
+        connection.execute(
+            "UPDATE provenance_outbox SET produced_node_id = ? WHERE idempotency_key = ?",
+            (execution_node.node_id, artifact_two.idempotency_key),
+        )
+        # (4) declared asset that has no node -> missing_asset_node + continue
+        row = connection.execute(
+            "SELECT payload_json FROM provenance_outbox WHERE idempotency_key = ?",
+            (artifact_three.idempotency_key,),
+        ).fetchone()
+        payload = json.loads(row["payload_json"])
+        payload["input_asset_version_ids"] = ["av6", "ghost-asset"]
+        connection.execute(
+            "UPDATE provenance_outbox SET payload_json = ? WHERE idempotency_key = ?",
+            (
+                json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                artifact_three.idempotency_key,
+            ),
+        )
+
+    report = verify_project_consistency(store, graph, PROJECT_ID)
+    assert not report.ok
+    counts = report.counts
+    assert counts.get("missing_node_evidence") == 1, report.to_dict()
+    assert counts.get("missing_node") == 1, report.to_dict()
+    assert counts.get("wrong_node_kind") == 1, report.to_dict()
+    assert counts.get("missing_asset_node") == 1, report.to_dict()
+    # The pending row is counted, never judged.
+    assert report.rows_checked == 5
+    assert report.reconciled_rows == 4
+    assert pending.idempotency_key not in {f.row_key for f in report.findings}
+    # Every finding names a reconciled row.
+    assert {f.row_key for f in report.findings} <= {
+        key_artifact,
+        job_event.idempotency_key,
+        artifact_two.idempotency_key,
+        artifact_three.idempotency_key,
+    }

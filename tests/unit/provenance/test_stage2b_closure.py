@@ -1295,3 +1295,164 @@ def test_invalidated_status_constant_is_the_declared_one() -> None:
         assert hasattr(closure, name), name
     assert hashlib.sha256(b"").hexdigest()  # canonical helper stays stdlib-backed
     assert node_identity("ARTIFACT", {"project_id": "p1"}).startswith("ARTIFACT:")
+
+
+# --------------------------------------------------------------------------- #
+# A1 coverage: every defensive branch the fix introduced must stay exercised
+# --------------------------------------------------------------------------- #
+def test_schema_recovery_migration_adds_recovered_count(tmp_path: Path) -> None:
+    """A legacy reconciliation table (no ``recovered_count``) is upgraded in place."""
+    legacy = tmp_path / "legacy.db"
+    connection = sqlite3.connect(legacy)
+    connection.execute(closure._SCHEMA_OUTBOX)
+    connection.execute(
+        """
+        CREATE TABLE provenance_outbox_reconciliation (
+            batch_id TEXT PRIMARY KEY,
+            started_at_ns INTEGER NOT NULL CHECK (started_at_ns > 0),
+            finished_at_ns INTEGER,
+            replayed_count INTEGER NOT NULL DEFAULT 0 CHECK (replayed_count >= 0),
+            skipped_count INTEGER NOT NULL DEFAULT 0 CHECK (skipped_count >= 0),
+            invalidated_node_ids TEXT NOT NULL DEFAULT '[]'
+        )
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    DurableProvenanceOutboxStore(legacy, clock_ns=Clock())
+    check = sqlite3.connect(legacy)
+    columns = [
+        row[1] for row in check.execute("PRAGMA table_info(provenance_outbox_reconciliation)")
+    ]
+    check.close()
+    assert "recovered_count" in columns, columns
+    # No column was dropped by the migration (backward compatible).
+    assert {"batch_id", "replayed_count", "skipped_count", "invalidated_node_ids"} <= set(columns)
+
+
+def test_mark_reconciled_refuses_an_unknown_row(store: DurableProvenanceOutboxStore) -> None:
+    with store.transaction() as connection:
+        with pytest.raises(OutboxError, match="no outbox row"):
+            store.mark_reconciled(
+                connection,
+                key="no-such-key",
+                node_id="node-x",
+                edge_ids=(),
+                reconciled_at_ns=1,
+            )
+
+
+def test_mark_reconciled_refuses_to_contradict_the_recorded_node(
+    store: DurableProvenanceOutboxStore, graph: CreativeGraph
+) -> None:
+    event = _append(store)
+    summary = ProvenanceOutboxReconciler(store, clock_ns=Clock()).reconcile_pending(graph)
+    assert summary.replayed == (event.idempotency_key,)
+    with store.transaction() as connection:
+        with pytest.raises(closure.ReconciliationEvidenceConflict):
+            store.mark_reconciled(
+                connection,
+                key=event.idempotency_key,
+                node_id="a-completely-different-node",
+                edge_ids=(),
+                reconciled_at_ns=2,
+            )
+
+
+def test_record_batch_rejects_a_negative_recovered_count(
+    store: DurableProvenanceOutboxStore,
+) -> None:
+    with store.transaction() as connection:
+        with pytest.raises(OutboxError, match="recovered must be >= 0"):
+            store.record_batch(
+                connection,
+                batch_id="batch-x",
+                started_at_ns=_NS,
+                finished_at_ns=_NS + 1,
+                replayed=0,
+                skipped=0,
+                invalidated=(),
+                recovered=-1,
+            )
+
+
+def test_incomplete_topology_never_marks_reconciled(
+    store: DurableProvenanceOutboxStore,
+    graph: CreativeGraph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A replay that cannot prove completeness must leave the row PENDING (A1.2)."""
+    event = _append(store)
+    reconciler = ProvenanceOutboxReconciler(store, clock_ns=Clock())
+    monkeypatch.setattr(reconciler, "_replay", lambda _graph, _event: ("unproven-node", (), False))
+    with pytest.raises(closure.ReplayIncompleteError):
+        reconciler.reconcile_pending(graph)
+    assert store.pending_count() == 1, "an incomplete replay must not be marked"
+    with store.transaction() as connection:
+        audit_rows = connection.execute(
+            "SELECT COUNT(*) FROM provenance_outbox_reconciliation"
+        ).fetchone()[0]
+    assert audit_rows == 0, "no batch may be recorded for a refused replay"
+    # The event is still fully replayable once a complete replay is possible.
+    monkeypatch.undo()
+    summary = ProvenanceOutboxReconciler(store, clock_ns=Clock()).reconcile_pending(graph)
+    assert summary.replayed == (event.idempotency_key,)
+
+
+def _lying_get_node(monkeypatch: pytest.MonkeyPatch, blind_to: str) -> None:
+    """Make ``get_node`` report ``blind_to`` as absent while writes still land."""
+    from nexus_ai_agent.provenance.graph import CreativeGraph as _CG
+
+    real = _CG.get_node
+
+    def lying(self, node_id: str):  # noqa: ANN001 - mirrors the real signature
+        if node_id == blind_to:
+            return None
+        return real(self, node_id)
+
+    monkeypatch.setattr(_CG, "get_node", lying)
+
+
+def test_replay_post_condition_catches_a_missing_main_node(
+    store: DurableProvenanceOutboxStore,
+    graph: CreativeGraph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event = _append(store)
+    reconciler = ProvenanceOutboxReconciler(store, clock_ns=Clock())
+    kind, identity, _payload = reconciler._event_node(event)
+    main_id = node_identity(kind, identity)
+    _lying_get_node(monkeypatch, main_id)
+    _node_id, edge_ids, complete = reconciler._replay(graph, event)
+    assert complete is False, "a main node that cannot be read back is incomplete"
+    assert edge_ids, "evidence gathered before the failed read-back is retained"
+
+
+def test_replay_post_condition_catches_a_missing_asset_node(
+    store: DurableProvenanceOutboxStore,
+    graph: CreativeGraph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event = _append(store)
+    reconciler = ProvenanceOutboxReconciler(store, clock_ns=Clock())
+    asset_kind, asset_identity = reconciler._asset_node(event.project_id, "av1")
+    _lying_get_node(monkeypatch, node_identity(asset_kind, asset_identity))
+    _node_id, edge_ids, complete = reconciler._replay(graph, event)
+    assert complete is False, "an asset node that cannot be read back is incomplete"
+    assert edge_ids, "derivation evidence is retained even when incomplete"
+
+
+def test_replay_post_condition_catches_a_missing_derivation_edge(
+    store: DurableProvenanceOutboxStore,
+    graph: CreativeGraph,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nexus_ai_agent.provenance.graph import CreativeGraph as _CG
+
+    event = _append(store)
+    reconciler = ProvenanceOutboxReconciler(store, clock_ns=Clock())
+    monkeypatch.setattr(_CG, "get_edge", lambda self, edge_id: None)
+    _node_id, edge_ids, complete = reconciler._replay(graph, event)
+    assert complete is False, "an edge that cannot be read back is incomplete"
+    assert edge_ids, "the replay still reports the edges it wrote"

@@ -285,6 +285,8 @@ def test_outbox_store_validation_memory_and_error_paths(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         mem_store.list_pending(limit=0)
     with pytest.raises(ValueError):
+        mem_store.requeue_dead_letters(limit=0)
+    with pytest.raises(ValueError):
         mem_store.enqueue(
             event_type="",
             job_id="j",

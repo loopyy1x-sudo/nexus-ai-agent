@@ -203,3 +203,15 @@ def test_empty_store_reads_as_empty(tmp_path: Path) -> None:
 def test_at_least_one_store_is_required(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         read_outbox_health(now=NOW)
+
+
+def test_stage2b_pending_rows_feed_oldest_pending_age(tmp_path: Path) -> None:
+    """A never-reconciled Stage-2b row is pending: counted, aged, degraded."""
+    store, _graph = _stage2b_pair(tmp_path)
+    _append_one_asset_event(store)  # stays PENDING — no reconcile run
+    health = read_outbox_health(stage2b_store=store, now=NOW)
+    assert health.pending_count == 1
+    assert health.reconciled_count == 0
+    assert health.oldest_pending_age_s is not None
+    assert health.oldest_pending_age_s > 0
+    assert health.state == "degraded"
