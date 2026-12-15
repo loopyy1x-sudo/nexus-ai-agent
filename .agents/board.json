@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-15T08:05:35Z",
+  "updated_at": "2026-12-15T08:10:35Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10120,7 +10120,7 @@
       "title_fa": "اثبات ترکیب Wave 10: برگ فرد به‌جای تکرار برگ آخر ارتقا می‌یابد و درخت خالی خطای نوع‌دار می‌دهد",
       "zone": "pr-repair-campaign",
       "priority": "P1",
-      "status": "active",
+      "status": "active_in_review",
       "scope": "creative/composition/verifier.py::_merkle_root pairs an odd level's last node with itself, so root(A,B,C) == root(A,B,C,C) for the integrity root and for the HMAC-keyed root, and an empty leaf list raises a bare IndexError. Replace the duplicate-last pairing with the RFC 6962 promote-odd row rule (identical to the largest-power-of-two split every other Merkle implementation in the tree uses), raise CompositionVerificationError on an empty tree, keep the duration_sum anchor byte-identical for the w10x campaign, record D-0052, and rebind the head-bound Wave 9 artifact chain to the new clean code head.",
       "scope_fa": "تابع _merkle_root در verifier ترکیب، برگ آخرِ سطح فرد را با خودش جفت می‌کند؛ در نتیجه root(A,B,C) با root(A,B,C,C) برابر است (هم برای ریشهٔ یکپارچگی و هم برای ریشهٔ HMAC) و ورودی خالی IndexError خام می‌دهد. جفت‌سازی تکراری با قاعدهٔ ارتقای گرهٔ فرد (همان تقسیم در بزرگ‌ترین توان دو که سایر پیاده‌سازی‌های مرکل در مخزن دارند) جایگزین می‌شود، درخت خالی CompositionVerificationError می‌دهد، لنگر duration_sum دست‌نخورده می‌ماند، D-0052 ثبت می‌شود و زنجیرهٔ artifact مقیدبه‌HEAD موج ۹ روی سرِ کدِ تمیز دوباره بسته می‌شود.",
       "prerequisites": [],
@@ -10161,8 +10161,10 @@
       "claimed_at": "2026-12-15T08:05:35Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "",
-      "generation": 1
+      "note": "PR #26 opened at d3e0eedf. Fix 73e68649: promote-odd Merkle root (root(A,B,C) != root(A,B,C,C), unkeyed+keyed) and typed CompositionVerificationError on empty leaves; D-0052 appended; Wave 9 artifact pair wave9_real_media_slice_73e6864936d2.{json,md} bound to the clean code head, b62b7492 superseded_by set, docs/README.md rows added. Gates on 73e68649/d3e0eedf: w10x suite 22 passed, w10x harness 8 passed, w10_duration_conservation_ignored killed, ruff 0.16.8 clean, mypy file clean, nagar --check GREEN, truth doctor OK, board referee exit 0 for code+tests and exit 1 only for the three docs paths under g1's live PR #25 lease (additive overlap recorded in overlap_ack, owner-authorized).",
+      "generation": 1,
+      "pr": 26,
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/26"
     }
   ],
   "deferred_log": [
