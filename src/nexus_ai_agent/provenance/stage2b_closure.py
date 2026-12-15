@@ -68,6 +68,7 @@ from nexus_ai_agent.provenance.graph import (
     GraphNode,
     canonical_graph_digest,
     canonical_graph_json,
+    edge_identity,
     node_identity,
 )
 
@@ -143,11 +144,36 @@ CREATE TABLE IF NOT EXISTS provenance_outbox_reconciliation (
     finished_at_ns INTEGER,
     replayed_count INTEGER NOT NULL DEFAULT 0 CHECK (replayed_count >= 0),
     skipped_count INTEGER NOT NULL DEFAULT 0 CHECK (skipped_count >= 0),
+    recovered_count INTEGER NOT NULL DEFAULT 0 CHECK (recovered_count >= 0),
     invalidated_node_ids TEXT NOT NULL DEFAULT '[]'
 )
 """
 
 _SCHEMA_STATEMENTS: tuple[str, ...] = (_SCHEMA_OUTBOX, _SCHEMA_RECONCILIATION)
+
+#: Backward-compatible column migration (A1.4): databases created before the
+#: recovery lane have no ``recovered_count``.  The store owns its schema inside
+#: its own transaction boundary (the same pattern as the CREATE statements), so
+#: the column is added idempotently here — no Alembic revision is involved for
+#: this sidecar store, and no existing column is ever dropped.
+_RECOVERY_MIGRATION: tuple[tuple[str, str], ...] = (
+    (
+        "provenance_outbox_reconciliation",
+        "recovered_count INTEGER NOT NULL DEFAULT 0 CHECK (recovered_count >= 0)",
+    ),
+)
+
+
+def _apply_schema(connection: sqlite3.Connection) -> None:
+    """Create the store's tables if absent and migrate columns forward."""
+    for statement in _SCHEMA_STATEMENTS:
+        connection.execute(statement)
+    for table, declaration in _RECOVERY_MIGRATION:
+        columns = {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
+        column = declaration.split(" ", 1)[0]
+        if column not in columns:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN {declaration}")
+
 
 _SHA256_HEX = 64
 
@@ -166,6 +192,24 @@ class PassportRevisionLinkError(Stage2BError):
 
 class UnificationError(Stage2BError):
     """The spine projection and the durable graph are not in bijection."""
+
+
+class ReplayIncompleteError(Stage2BError):
+    """A replay could not prove node+assets+edges completeness (A1.2).
+
+    The outbox row stays ``PENDING``: a row is marked reconciled only after the
+    topology it asserts has been re-read back from the durable graph.
+    """
+
+
+class ReconciliationEvidenceConflict(Stage2BError):
+    """``mark_reconciled`` refused to overwrite contradictory evidence (A1.3).
+
+    Previously produced evidence is sacred: new edge evidence is *unioned* with
+    what the row already records, and a row whose ``produced_node_id`` differs
+    from the node being recorded fails closed instead of silently mixing two
+    nodes' evidence.
+    """
 
 
 # --------------------------------------------------------------------------- #
@@ -288,8 +332,7 @@ class DurableProvenanceOutboxStore:
         self.clock_ns = clock_ns
         self._closed = False
         with self.transaction() as connection:
-            for statement in _SCHEMA_STATEMENTS:
-                connection.execute(statement)
+            _apply_schema(connection)
 
     # -- plumbing -------------------------------------------------------- #
     def close(self) -> None:
@@ -320,8 +363,7 @@ class DurableProvenanceOutboxStore:
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
-            for statement in _SCHEMA_STATEMENTS:
-                connection.execute(statement)
+            _apply_schema(connection)
             yield connection
             connection.commit()
         except BaseException:
@@ -340,8 +382,7 @@ class DurableProvenanceOutboxStore:
         """
         if self._closed:
             raise OutboxError("the provenance outbox is closed")
-        for statement in _SCHEMA_STATEMENTS:
-            connection.execute(statement)
+        _apply_schema(connection)
         yield connection
 
     # -- writes ---------------------------------------------------------- #
@@ -522,10 +563,32 @@ class DurableProvenanceOutboxStore:
         edge_ids: Sequence[str],
         reconciled_at_ns: int,
     ) -> None:
+        """Record reconciliation evidence without ever destroying prior evidence.
+
+        A1.3: ``produced_edge_ids`` is a *union* — the row keeps every edge it
+        has ever produced and gains the new ones.  A row that already names a
+        different ``produced_node_id`` is a contradiction and fails closed with
+        a typed error rather than silently mixing two nodes' evidence.
+        """
+        row = connection.execute(
+            "SELECT produced_node_id, produced_edge_ids FROM provenance_outbox"
+            " WHERE idempotency_key = ?",
+            (key,),
+        ).fetchone()
+        if row is None:
+            raise OutboxError(f"mark_reconciled: no outbox row for {key!r}")
+        existing_node = row[0]
+        if existing_node is not None and str(existing_node) != node_id:
+            raise ReconciliationEvidenceConflict(
+                f"outbox row {key!r} already records produced_node_id="
+                f"{existing_node!r}; refusing to overwrite with {node_id!r}"
+            )
+        existing_edges: set[str] = set(json.loads(row[1])) if row[1] else set()
+        merged = sorted(existing_edges | {str(edge_id) for edge_id in edge_ids})
         connection.execute(
             "UPDATE provenance_outbox SET reconciled_at_ns = ?, produced_node_id = ?,"
             " produced_edge_ids = ? WHERE idempotency_key = ?",
-            (reconciled_at_ns, node_id, json.dumps(sorted(edge_ids)), key),
+            (reconciled_at_ns, node_id, json.dumps(merged), key),
         )
 
     def record_batch(
@@ -538,14 +601,26 @@ class DurableProvenanceOutboxStore:
         replayed: int,
         skipped: int,
         invalidated: Sequence[str],
+        recovered: int = 0,
     ) -> None:
+        """Persist one batch's counts, keeping ``recovered`` distinct (A1.4).
+
+        ``recovered`` counts rows whose half-written topology this batch
+        repaired; it is never folded into ``replayed`` (fresh materialisation)
+        or ``skipped`` (clean no-op).  Callers that do not track recovery
+        report the default ``0``.
+        """
+        if recovered < 0:
+            raise OutboxError("recovered must be >= 0")
         connection.execute(
             "INSERT INTO provenance_outbox_reconciliation (batch_id, started_at_ns,"
-            " finished_at_ns, replayed_count, skipped_count, invalidated_node_ids)"
-            " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(batch_id) DO UPDATE SET"
+            " finished_at_ns, replayed_count, skipped_count, recovered_count,"
+            " invalidated_node_ids)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(batch_id) DO UPDATE SET"
             " finished_at_ns = excluded.finished_at_ns,"
             " replayed_count = excluded.replayed_count,"
             " skipped_count = excluded.skipped_count,"
+            " recovered_count = excluded.recovered_count,"
             " invalidated_node_ids = excluded.invalidated_node_ids",
             (
                 batch_id,
@@ -553,6 +628,7 @@ class DurableProvenanceOutboxStore:
                 finished_at_ns,
                 replayed,
                 skipped,
+                recovered,
                 json.dumps(sorted(invalidated)),
             ),
         )
@@ -569,6 +645,13 @@ class ReconciliationSummary:
     replayed: tuple[str, ...]
     skipped: tuple[str, ...]
     invalidated: tuple[str, ...]
+    #: Rows this batch *repaired*: their node pre-existed with this event's own
+    #: ``outbox_key`` (an interrupted earlier batch) and the missing assets/
+    #: edges were completed before the row was marked reconciled.  Never
+    #: folded into ``replayed`` (nothing new was materialised from scratch)
+    #: or ``skipped`` (the row was not already reconciled when the batch
+    #: started) — the distinction is what makes "repaired" observable.
+    recovered: tuple[str, ...] = ()
 
     @property
     def replayed_count(self) -> int:
@@ -578,14 +661,20 @@ class ReconciliationSummary:
     def skipped_count(self) -> int:
         return len(self.skipped)
 
+    @property
+    def recovered_count(self) -> int:
+        return len(self.recovered)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "batch_id": self.batch_id,
             "replayed": list(self.replayed),
             "skipped": list(self.skipped),
             "invalidated": list(self.invalidated),
+            "recovered": list(self.recovered),
             "replayed_count": self.replayed_count,
             "skipped_count": self.skipped_count,
+            "recovered_count": self.recovered_count,
         }
 
 
@@ -657,19 +746,28 @@ class ProvenanceOutboxReconciler:
             }
         )[:32]
         replayed: list[str] = []
+        recovered: list[str] = []
         skipped: list[str] = []
         invalidated: list[str] = []
         for event in batch:
             if event.reconciled_at_ns is not None:
                 skipped.append(event.idempotency_key)
                 continue
-            node_id, edge_ids, created = self._replay(durable_graph, event)
-            if not created:
-                # The node already exists: an earlier, interrupted batch wrote it
-                # but crashed before ``mark_reconciled``. Record this row as
-                # reconciled against that node so it stops re-appearing in every
-                # batch (the pending window never drains otherwise). It is still
-                # *skipped* — nothing new was materialised.
+            # Classification probe (read-only, before anything is written): a
+            # node that already carries THIS event's outbox_key was materialised
+            # by an interrupted earlier batch — draining that row repairs it and
+            # must be visible as *recovered*, not as a silent skip (A1.4).
+            kind, identity, _payload = self._event_node(event)
+            pre_existing = durable_graph.get_node(node_identity(kind, identity))
+            pre_same_key = (
+                pre_existing is not None
+                and pre_existing.payload.get("outbox_key") == event.idempotency_key
+            )
+            node_id, edge_ids, complete = self._replay(durable_graph, event)
+            if complete:
+                # A1.2: the row is marked reconciled only behind a replay that
+                # proved node + assets + edges completeness by re-reading the
+                # durable graph.
                 finished = self.clock_ns()
                 with self._store.transaction() as connection:
                     self._store.mark_reconciled(
@@ -679,23 +777,22 @@ class ProvenanceOutboxReconciler:
                         edge_ids=edge_ids,
                         reconciled_at_ns=finished,
                     )
-                skipped.append(event.idempotency_key)
-                continue
-            finished = self.clock_ns()
-            with self._store.transaction() as connection:
-                self._store.mark_reconciled(
-                    connection,
-                    key=event.idempotency_key,
-                    node_id=node_id,
-                    edge_ids=edge_ids,
-                    reconciled_at_ns=finished,
-                )
-            replayed.append(event.idempotency_key)
-            if event.event_type == "ARTIFACT_INVALIDATED":
-                invalidated.extend(
-                    self._invalidate_downstream(
-                        durable_graph, node_id, reason=INVALIDATED_BY_UPSTREAM
-                    )
+                if pre_same_key:
+                    recovered.append(event.idempotency_key)
+                else:
+                    replayed.append(event.idempotency_key)
+                    if event.event_type == "ARTIFACT_INVALIDATED":
+                        invalidated.extend(
+                            self._invalidate_downstream(
+                                durable_graph, node_id, reason=INVALIDATED_BY_UPSTREAM
+                            )
+                        )
+            else:
+                # A fail-closed refusal, not a best-effort mark: the row stays
+                # PENDING so the next pass sees it again and can finish the job.
+                raise ReplayIncompleteError(
+                    f"replay of {event.idempotency_key!r} could not prove topology"
+                    " completeness; refusing to mark it reconciled (row stays pending)"
                 )
         finished = self.clock_ns()
         with self._store.transaction() as connection:
@@ -707,61 +804,96 @@ class ProvenanceOutboxReconciler:
                 replayed=len(replayed),
                 skipped=len(skipped),
                 invalidated=invalidated,
+                recovered=len(recovered),
             )
         return ReconciliationSummary(
             batch_id=batch_id,
             replayed=tuple(replayed),
             skipped=tuple(skipped),
             invalidated=tuple(sorted(set(invalidated))),
+            recovered=tuple(recovered),
         )
 
     # -- replay ---------------------------------------------------------- #
     def _replay(
         self, durable_graph: CreativeGraph, event: OutboxEvent
     ) -> tuple[str, tuple[str, ...], bool]:
-        """Write one event's node/edges; return ``(node_id, edge_ids, created)``."""
+        """Write (or complete) one event's node/asset/edge topology.
+
+        Returns ``(node_id, edge_ids, complete)``:
+
+        * ``edge_ids`` is the *real*, full set of ``ARTIFACT_DERIVED_FROM``
+          edge ids this event's payload declares — never ``()`` for an event
+          that declares input assets, even when the node already existed.
+        * ``complete`` is ``True`` only after the node, every declared asset
+          node and every declared derivation edge have been re-read back from
+          the durable graph.  ``reconcile_pending`` refuses to mark a row
+          reconciled unless it is ``True`` (A1.2).
+
+        Identity policy (explicit, A1.1): a pre-existing node whose payload
+        ``outbox_key`` differs from ``event.idempotency_key`` is **not** this
+        event's materialisation.  This replay does not pretend otherwise — it
+        falls through to the normal write path: a repeated publish re-asserts
+        through ``put_node`` (the graph's own revision rules apply), and an
+        ``ARTIFACT_INVALIDATED`` keeps its documented status-transition
+        branch.  Recovery checks (assets, edges) run against whichever node
+        this event ends up writing, so the completeness contract holds on
+        every path.  A node that *does* carry this event's ``outbox_key`` was
+        written by an interrupted earlier batch: the early return is gone —
+        the replay continues and completes the missing assets and edges
+        idempotently instead of declaring victory with an empty edge set.
+        """
         kind, identity, payload = self._event_node(event)
         node_payload = {**payload, "outbox_key": event.idempotency_key}
         node_identity_value = node_identity(kind, identity)
         existing = durable_graph.get_node(node_identity_value)
         if existing is not None and existing.payload.get("outbox_key") == event.idempotency_key:
-            # Already materialised by an earlier (possibly interrupted) batch.
-            return existing.node_id, (), False
-        if existing is not None and event.event_type == "ARTIFACT_INVALIDATED":
+            # Earlier (possibly interrupted) batch's node: complete it in place.
+            node_id = existing.node_id
+        elif existing is not None and event.event_type == "ARTIFACT_INVALIDATED":
             # Invalidation is a *status* transition, not a re-assertion: the node's
             # epistemic status must not be downgraded just to record that its
             # upstream changed.
-            return existing.node_id, (), True
-        result = durable_graph.put_node(
-            kind=kind,
-            identity=identity,
-            payload=node_payload,
-            entity_triple=EntityIdentityTriple(
-                logical_entity_id=_logical_entity_id(event, kind, identity),
-                revision_id=_revision_id(event, kind, identity),
-                content_digest=_content_digest(event, payload),
-            ),
-            epistemic_status=(
-                EpistemicStatus.MEASURED_EVIDENCE
-                if event.event_type in ("ARTIFACT_PUBLISHED", "VERIFICATION_RECORDED")
-                else EpistemicStatus.HYPOTHESIS
-            ),
-            # MEASURED_EVIDENCE is refused by the graph without an evidence
-            # digest; the outbox row's own JCS payload digest *is* the evidence
-            # this replay is asserting, so it is bound rather than invented.
-            evidence_digest=(
-                "sha256:" + event.payload_digest
-                if event.event_type in ("ARTIFACT_PUBLISHED", "VERIFICATION_RECORDED")
-                else None
-            ),
-            source="provenance_outbox",
-            source_seq=event.seq_no,
-        )
-        node = result.node
-        assert node is not None  # a successful put always returns its node
-        edge_ids: list[str] = []
+            node_id = existing.node_id
+        else:
+            result = durable_graph.put_node(
+                kind=kind,
+                identity=identity,
+                payload=node_payload,
+                entity_triple=EntityIdentityTriple(
+                    logical_entity_id=_logical_entity_id(event, kind, identity),
+                    revision_id=_revision_id(event, kind, identity),
+                    content_digest=_content_digest(event, payload),
+                ),
+                epistemic_status=(
+                    EpistemicStatus.MEASURED_EVIDENCE
+                    if event.event_type in ("ARTIFACT_PUBLISHED", "VERIFICATION_RECORDED")
+                    else EpistemicStatus.HYPOTHESIS
+                ),
+                # MEASURED_EVIDENCE is refused by the graph without an evidence
+                # digest; the outbox row's own JCS payload digest *is* the evidence
+                # this replay is asserting, so it is bound rather than invented.
+                evidence_digest=(
+                    "sha256:" + event.payload_digest
+                    if event.event_type in ("ARTIFACT_PUBLISHED", "VERIFICATION_RECORDED")
+                    else None
+                ),
+                source="provenance_outbox",
+                source_seq=event.seq_no,
+            )
+            node = result.node
+            assert node is not None  # a successful put always returns its node
+            node_id = node.node_id
+
+        # Phase 2 — every declared asset node, idempotently (missing ones are
+        # created; existing ones are left exactly as they are).
+        asset_node_ids: dict[str, str] = {}
         for asset_version_id in _asset_version_ids(payload):
             asset_kind, asset_identity = self._asset_node(event.project_id, asset_version_id)
+            asset_existing = durable_graph.get_node(node_identity(asset_kind, asset_identity))
+            if asset_existing is not None:
+                asset_node_ids[asset_version_id] = asset_existing.node_id
+                continue
             asset_result = durable_graph.put_node(
                 kind=asset_kind,
                 identity=asset_identity,
@@ -779,19 +911,42 @@ class ProvenanceOutboxReconciler:
                 source_seq=event.seq_no,
             )
             assert asset_result.node is not None
-            edge = durable_graph.put_edge(
+            asset_node_ids[asset_version_id] = asset_result.node.node_id
+
+        # Phase 3 — every declared derivation edge, idempotently.  The returned
+        # ids are the real edge ids read back from the graph (created or
+        # pre-existing), never a hardcoded empty tuple.
+        edge_ids: list[str] = []
+        for _asset_version_id, asset_node_id in asset_node_ids.items():
+            expected_edge_id = edge_identity("ARTIFACT_DERIVED_FROM", asset_node_id, node_id)
+            stored_edge = durable_graph.get_edge(expected_edge_id)
+            if stored_edge is not None:
+                edge_ids.append(stored_edge.edge_id)
+                continue
+            edge_result = durable_graph.put_edge(
                 "ARTIFACT_DERIVED_FROM",
-                asset_result.node.node_id,
-                node.node_id,
+                asset_node_id,
+                node_id,
                 {"project_id": event.project_id},
                 source="provenance_outbox",
                 source_seq=event.seq_no,
             )
             # ``put_edge`` either raises or returns the stored edge; an unchanged
             # write still returns it, so the derivation is always recorded once.
-            assert edge.edge is not None  # a successful put always returns its edge
-            edge_ids.append(edge.edge.edge_id)
-        return node.node_id, tuple(edge_ids), True
+            assert edge_result.edge is not None
+            edge_ids.append(edge_result.edge.edge_id)
+
+        # Post-condition proof: ``complete`` is earned by re-reading, never by
+        # assuming the writes above landed.
+        if durable_graph.get_node(node_id) is None:
+            return node_id, tuple(edge_ids), False
+        for _asset_version_id, asset_node_id in asset_node_ids.items():
+            if durable_graph.get_node(asset_node_id) is None:
+                return node_id, tuple(edge_ids), False
+            expected_edge_id = edge_identity("ARTIFACT_DERIVED_FROM", asset_node_id, node_id)
+            if durable_graph.get_edge(expected_edge_id) is None:
+                return node_id, tuple(edge_ids), False
+        return node_id, tuple(edge_ids), True
 
     # -- causal invalidation --------------------------------------------- #
     @staticmethod
@@ -1440,4 +1595,13 @@ PASSPORT_AUDIT_FIELDS: tuple[str, ...] = (
 )
 
 #: Re-exported so callers can build the durable edge without importing the graph.
-__all__.extend(["Stage2BError", "OutboxError", "UnificationError", "PASSPORT_AUDIT_FIELDS"])
+__all__.extend(
+    [
+        "Stage2BError",
+        "OutboxError",
+        "UnificationError",
+        "ReplayIncompleteError",
+        "ReconciliationEvidenceConflict",
+        "PASSPORT_AUDIT_FIELDS",
+    ]
+)
