@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-16T07:32:41Z",
+  "updated_at": "2026-12-16T12:11:41Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1567,6 +1567,19 @@
       "title": "NAGAR eight-engine productionization",
       "title_fa": "تولیدی‌سازی هشت موتور نگار",
       "owner_hint": ""
+    },
+    {
+      "id": "federation-diagnostic-runtime",
+      "description": "Bounded, cancellation-safe execution and workspace lifecycle for the synthetic federation diagnostic API.",
+      "paths": [
+        "src/nexus_ai_agent/api/studio_federation.py",
+        "src/nexus_ai_agent/api/app.py",
+        "src/nexus_ai_agent/config/settings.py",
+        "src/nexus_ai_agent/creative/federation/self_check.py",
+        "tests/unit/api/test_studio_federation_inline_offload.py",
+        "tests/unit/api/test_studio_federation_execution_lifecycle.py",
+        "tests/unit/api/test_studio_federation_validation_branches.py"
+      ]
     }
   ],
   "claims": [
@@ -10127,7 +10140,7 @@
       "title_fa": "نجات کار پارک‌شدهٔ G1 از PR #17 با rebase جراحی‌شده، اثبات سه باگ و اجباری‌کردن merge-gate در محافظت شاخه",
       "zone": "pr-repair-campaign",
       "priority": "P0",
-      "status": "active_in_review",
+      "status": "expired",
       "scope": "Cherry-pick the 16 code/test commits of arena/513b1ebe-nexus-ai-agent onto main in chronological order (dropping the 7 evidence/merge rebind commits), resolve the three docs conflicts additively, prove B1 loudness / B2 /image path key / B3 handle+exception leak RED-on-main then GREEN, regenerate OPERATION_TRUTH via the official command, bind a fresh Wave 9 benchmark artifact to the new head, and request merge-gate in main protection.",
       "prerequisites": [],
       "acceptance_criteria": [
@@ -10190,7 +10203,8 @@
         "why_fa": "هر دو PR به‌صورت افزایشی شواهد Wave 9 و فهرست docs/README.md را به‌روز می‌کنند، پس این هم‌پوشانی یک واقعیت هماهنگی است نه برخورد قصد. فایل مشترک wave9_real_media_slice_b62b7492eaa0 فقط یک superseded_by می‌پذیرد؛ پس PRی که دوم ادغام می‌شود باید زنجیره را از نوک PR اول ادامه دهد. این شاخه (به‌خاطر اجارهٔ قدیمی‌تر) اول ادغام می‌شود."
       },
       "note": "PR #25 open against main @ d3643058 (branch arena/g1-rebase-20261215). CI repair after 4bc68742 reddened `test` and `python-parity` (3.10/3.11/3.12): root cause 1 was structlog.testing.capture_logs binding the GLOBAL processors, so a sibling suite's configure_logging(WARNING) made fresh image_gen.log calls inherit the WARNING filter and drop the INFO cache events (empty capture) -- fixed at 07254ab8 by binding image_gen.log to a private LogCapture (NOTSET, cache off), verified 14 passed under the exact WARNING plugin. Root cause 2 was 4bc68742 touching tests/ (outside EVIDENCE_ONLY_PATHS), which invalidated the then-current artifact 6330f08f whose superseded_by was null -- fixed at 07254ab8 by running the benchmark at the clean code head, binding wave9_real_media_slice_07254ab8e03a, setting 6330f08f.superseded_by=07254ab8 and indexing docs/README.md, committed evidence-only as 5adf8900 (10 passed). Coding unchanged from the review point; the 16 cherry-picks, D-0051 renumber, RED->GREEN evidence (docs/audits/G1_RED_GREEN_EVIDENCE_2026-12-15.md), official OPERATION_TRUTH regeneration and merge-gate request stand. Additive docs overlap with PR #26 recorded in overlap_ack; g1 holds the earlier lease so this branch merges first. Waiting on CI.",
-      "generation": 1
+      "generation": 1,
+      "release_reason": "auto-released by gc at 2026-12-16T12:09:19Z (stale active_in_review lease)"
     },
     {
       "task": "task-wave10-merkle-root-promote-odd-20261215",
@@ -10198,7 +10212,7 @@
       "title_fa": "اثبات ترکیب Wave 10: برگ فرد به‌جای تکرار برگ آخر ارتقا می‌یابد و درخت خالی خطای نوع‌دار می‌دهد",
       "zone": "pr-repair-campaign",
       "priority": "P1",
-      "status": "active_in_review",
+      "status": "expired",
       "scope": "creative/composition/verifier.py::_merkle_root pairs an odd level's last node with itself, so root(A,B,C) == root(A,B,C,C) for the integrity root and for the HMAC-keyed root, and an empty leaf list raises a bare IndexError. Replace the duplicate-last pairing with the RFC 6962 promote-odd row rule (identical to the largest-power-of-two split every other Merkle implementation in the tree uses), raise CompositionVerificationError on an empty tree, keep the duration_sum anchor byte-identical for the w10x campaign, record D-0052, and rebind the head-bound Wave 9 artifact chain to the new clean code head.",
       "scope_fa": "تابع _merkle_root در verifier ترکیب، برگ آخرِ سطح فرد را با خودش جفت می‌کند؛ در نتیجه root(A,B,C) با root(A,B,C,C) برابر است (هم برای ریشهٔ یکپارچگی و هم برای ریشهٔ HMAC) و ورودی خالی IndexError خام می‌دهد. جفت‌سازی تکراری با قاعدهٔ ارتقای گرهٔ فرد (همان تقسیم در بزرگ‌ترین توان دو که سایر پیاده‌سازی‌های مرکل در مخزن دارند) جایگزین می‌شود، درخت خالی CompositionVerificationError می‌دهد، لنگر duration_sum دست‌نخورده می‌ماند، D-0052 ثبت می‌شود و زنجیرهٔ artifact مقیدبه‌HEAD موج ۹ روی سرِ کدِ تمیز دوباره بسته می‌شود.",
       "prerequisites": [],
@@ -10242,7 +10256,8 @@
       "note": "PR #26 opened at d3e0eedf. Fix 73e68649: promote-odd Merkle root (root(A,B,C) != root(A,B,C,C), unkeyed+keyed) and typed CompositionVerificationError on empty leaves; D-0052 appended; Wave 9 artifact pair wave9_real_media_slice_73e6864936d2.{json,md} bound to the clean code head, b62b7492 superseded_by set, docs/README.md rows added. Gates on 73e68649/d3e0eedf: w10x suite 22 passed, w10x harness 8 passed, w10_duration_conservation_ignored killed, ruff 0.16.8 clean, mypy file clean, nagar --check GREEN, truth doctor OK, board referee exit 0 for code+tests and exit 1 only for the three docs paths under g1's live PR #25 lease (additive overlap recorded in overlap_ack, owner-authorized).",
       "generation": 1,
       "pr": 26,
-      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/26"
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/26",
+      "release_reason": "auto-released by gc at 2026-12-16T12:09:19Z (stale active_in_review lease)"
     },
     {
       "task": "task-282-slice-5-provenance-reconcile-failure-test",
@@ -10321,6 +10336,48 @@
       "generation": 1,
       "pr": 29,
       "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/29"
+    },
+    {
+      "task": "task-pr30-federation-diagnostic-lifecycle-20261216",
+      "title": "Repair the Studio federation diagnostic executor lifecycle and bound its runtime",
+      "zone": "federation-diagnostic-runtime",
+      "priority": "P1",
+      "status": "active",
+      "scope": "Keep POST /execute-golden-pipeline as the compatible synthetic diagnostic. Replace unsafe default-executor offload with a dedicated fail-fast bounded supervisor, worker-owned workspace cleanup, exception-safe keyring/pipeline/result lifecycle, and app-lifespan shutdown. Route GET /status through the same bounded executor. Add explicit bounded configuration, truthful logging, and deterministic tests. Do not add a production queue, tenant authority, signing authority, or publication model; do not edit docs/README.md or change the self-check cryptographic semantics.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "Existing successful diagnostic response fields and HTTP 200 remain compatible; synthetic diagnostic output is not represented as a durable user artifact.",
+        "Dedicated execution concurrency is explicitly configurable within validated bounds; overload is fail-fast with a stable 503 response and no unbounded wait queue.",
+        "The execution worker creates, initializes, uses, finalizes, and cleans its workspace; cancellation of the HTTP task cannot delete the workspace before the worker exits.",
+        "Workspace/keyring/pipeline/verification/finalization/cleanup failures cannot produce a successful response or silently disappear; internal paths and secrets do not enter public errors.",
+        "GET /status no longer runs the self-check synchronously on the event loop and consumes the same bounded capacity.",
+        "Application shutdown closes admission, waits up to the configured grace period, reports workers still running, and never claims Python threads were forcibly terminated.",
+        "Deterministic event/barrier tests cover cancellation, capacity, failure boundaries, normal execution, status responsiveness, shutdown races, and compatibility; no hidden threads or workspace leaks remain after test teardown."
+      ],
+      "evidence_required": [
+        "Exact GitHub main/PR/head SHAs and board claim generation/branch/path record.",
+        "Exact pytest commands and outcomes for all federation lifecycle, validation, status, and app-lifespan regressions.",
+        "Ruff check + format, mypy target, relevant architecture tests, board referee exit 0, and make truth-check at the tested SHA.",
+        "A deterministic cancellation transcript showing worker-active + workspace-exists before release, then worker-finished + workspace-removed after release.",
+        "A deterministic saturation/shutdown transcript showing configured capacity, fail-fast response, admission release only after worker completion, and rejection after shutdown begins.",
+        "Final local/remote SHA and push verification; no claim of full CI success without completed checks on the exact pushed SHA."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/api/studio_federation.py",
+        "src/nexus_ai_agent/api/app.py",
+        "src/nexus_ai_agent/config/settings.py",
+        "src/nexus_ai_agent/creative/federation/self_check.py",
+        "tests/unit/api/test_studio_federation_inline_offload.py",
+        "tests/unit/api/test_studio_federation_execution_lifecycle.py",
+        "tests/unit/api/test_studio_federation_validation_branches.py"
+      ],
+      "agent_branch": "arena/c361e00c-nexus-ai-agent",
+      "claimed_at": "2026-12-16T12:11:41Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "owner_hint": "arena/c361e00c-nexus-ai-agent",
+      "note": ""
     }
   ],
   "deferred_log": [
