@@ -1572,13 +1572,18 @@
       "id": "federation-diagnostic-runtime",
       "description": "Bounded, cancellation-safe execution and workspace lifecycle for the synthetic federation diagnostic API.",
       "paths": [
+        "docs/README.md",
+        "docs/audits/forensic/2026-12-16-pr29-federation-baseline.md",
+        "docs/audits/forensic/PROGRESS.md",
         "src/nexus_ai_agent/api/studio_federation.py",
         "src/nexus_ai_agent/api/app.py",
         "src/nexus_ai_agent/config/settings.py",
         "src/nexus_ai_agent/creative/federation/self_check.py",
         "tests/unit/api/test_studio_federation_inline_offload.py",
         "tests/unit/api/test_studio_federation_execution_lifecycle.py",
-        "tests/unit/api/test_studio_federation_validation_branches.py"
+        "tests/unit/api/test_studio_federation_validation_branches.py",
+        "docs/audits/benchmarks",
+        "tests/unit/test_api_app_lifespan.py"
       ]
     }
   ],
@@ -10375,7 +10380,8 @@
         "tests/unit/api/test_studio_federation_inline_offload.py",
         "tests/unit/api/test_studio_federation_execution_lifecycle.py",
         "tests/unit/api/test_studio_federation_validation_branches.py",
-        "docs/audits/benchmarks"
+        "docs/audits/benchmarks",
+        "tests/unit/test_api_app_lifespan.py"
       ],
       "agent_branch": "arena/c361e00c-nexus-ai-agent",
       "claimed_at": "2026-12-16T12:11:41Z",
