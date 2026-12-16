@@ -112,13 +112,20 @@ returned **9 passed, 1 failed**. The single failure is
 `wave9_real_media_slice_07254ab8e03a.json` never reaches head-bound evidence at PR #30's head.
 The checked chain is `07254ab8e03a → 237390ecded4 → e44fb40c6fce → 75eee324cd9c →
 7671b9874171`; `7671b9874171` is an ancestor of current main but not of PR #30's head.
-The failure is correct provenance enforcement; no test or artifact was weakened. This
-continuation changes source files, so it must produce a genuine clean-tree Wave 9 run at the
-final code SHA and append that run after the existing terminal revision before rebinding the
-terminal artifact. Do not report R6 closed until that run and the exact-head architecture test
-pass.
+The failure is correct provenance enforcement; no test or artifact was weakened. The
+continuation then ran the canonical generator on the clean code commit
+`4d3d7194489194bd43ad7c27f29dacd49185e7c5` with
+`PATH="$PWD/.venv/bin:$PATH" PYTHONPATH=src python scripts/benchmark_wave9_real_media_slice.py --require-clean`.
+It wrote `wave9_real_media_slice_4d3d71944891.{json,md}` with `git.dirty=false`, 3 trials, two
+`REAL_MEDIA_FILE` rows (decode/trim/encode/verify median 0.131388 s; full vertical slice median
+0.305843 s) and two `SYNTHETIC` rows (portrait median 0.205501 s; scene median 0.315686 s).
+This is single-host diagnostic benchmark evidence, explicitly not production or L4 evidence. The
+prior terminal `7671b9874171` artifact now points to `4d3d7194489194bd43ad7c27f29dacd49185e7c5`,
+and the new pair is indexed in `docs/README.md`.
 
-The exact reproduction command used a detached worktree at the PR head, then removed that
-worktree after capture; the current branch was not switched. The exact failing assertion named
-`wave9_real_media_slice_07254ab8e03a.json` and reported that the supersession chain did not reach
-live evidence. Full CI and the repository-wide quality gates remain separate evidence classes.
+Validation on the continuation code head plus evidence-only working changes:
+`PYTHONPATH=src .venv/bin/python -m pytest -q tests/architecture/test_wave9_benchmark_evidence.py`
+→ **10 passed**. This independently reproduces the old PR #30 failure and demonstrates a valid
+current continuation chain without weakening the guard. The exact old-head reproduction used a
+detached worktree and removed it after capture; the current branch was never switched. Full CI and
+the repository-wide quality gates remain separate evidence classes.
