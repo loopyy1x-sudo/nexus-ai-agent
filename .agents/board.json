@@ -10331,7 +10331,7 @@
       "title_fa": "بازبینی ادعاهای عملیات و هشت موتور نگار بر اساس main فعلی",
       "zone": "nagar-truth-revalidation",
       "priority": "P1",
-      "status": "active",
+      "status": "active_in_review",
       "scope": "Refresh the stale eight-engine truth snapshots against current main without changing runtime behavior. Reconcile only operation-ID sets actually present in canonical OPERATION_TRUTH.json, distinguish catalog/runtime/surface/static suite evidence, and report per-engine registry, API/queue/worker/verifier path, real-compute test evidence and production certification separately. Preserve prior snapshots as historical evidence; do not touch docs/README.md or the active federation forensic report.",
       "scope_fa": "بازبینی اسناد حقیقت هشت موتور بر اساس وضعیت فعلی، بدون تغییر رفتار runtime؛ تفکیک شواهد کاتالوگ، رجیستری، سطح کاربر، تست ایستا، اجرای واقعی و گواهی تولید؛ حفظ snapshotهای تاریخی و عدم تغییر گزارش فورنزیک فعال.",
       "acceptance_criteria": [
@@ -10360,7 +10360,9 @@
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 1,
-      "note": "Documentation plan: keep one authoritative current-main revalidation in EIGHT_ENGINE_TRUTH_MATRIX.md §11; EIGHT_ENGINE_BASELINE.md remains the pinned historical baseline with an explicit warning and cross-reference."
+      "note": "PR #33 opened against main @ 54786348c3cf0eadd7638708ceb32ee0b96041e0. Local focused slice, docs integrity, Ruff, scoped strict Mypy and nagar truth check passed at source/test SHA 40006748a197482c6eb67d3ffd45f3034d89d077; full make test/parity/type limitations are documented in PR. Awaiting CI on final PR head.",
+      "pr": 33,
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/33"
     }
   ],
   "deferred_log": [
