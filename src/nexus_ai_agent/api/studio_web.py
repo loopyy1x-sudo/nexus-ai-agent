@@ -211,6 +211,18 @@ CAPABILITIES: tuple[dict[str, str], ...] = (
         "evidence": "src/nexus_ai_agent/storage/resource_packs/delivery.py",
     },
     {
+        "id": "federation_run",
+        "status": "VERIFIED_WITH_LIMITATIONS",
+        "reason": "POST /api/studio/v2/federation/jobs admits one "
+        "NAGAR-GOLDEN-MEDIA-PIPELINE-V1 run into the canonical queue and answers 202 with a "
+        "job id; GET /api/studio/v2/federation/jobs/{job_id} reads the durable row back and "
+        "reports artifact facts only when the queue's own verification block passed. "
+        "Limitations: the passport is signed with the deterministic self-check keyring (integrity "
+        "evidence, not a production trust anchor); the verified artifact stays in the "
+        "queue-owned workspace and has no download route, so it is not an Asset Library entry.",
+        "evidence": "tests/integration/test_federation_media_job_queue.py",
+    },
+    {
         "id": "artifact_download",
         "status": "VERIFIED",
         "reason": "GET /api/studio/projects/{project_id}/jobs/{job_id}/artifact streams the "
@@ -303,12 +315,15 @@ PUBLIC_SHELL_PATHS: tuple[str, ...] = (
 
 def install_studio_web(app: FastAPI) -> None:
     """Mount the session routes, overview route, static app and API cache policy."""
+    from nexus_ai_agent.api.studio_federation_queue import router as federation_jobs_router
     from nexus_ai_agent.api.studio_workbench_api import router as workbench_router
 
     app.include_router(studio_session.router)
     app.include_router(api_router)
     app.include_router(workbench_router)
     app.include_router(studio_federation.router)
+    # The canonical submission surface for the same pipeline: enqueue + read.
+    app.include_router(federation_jobs_router)
     app.include_router(studio_l4_certification_api.router)
     app.include_router(web_router)
 
