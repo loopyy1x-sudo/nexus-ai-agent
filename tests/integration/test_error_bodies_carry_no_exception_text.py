@@ -59,8 +59,11 @@ def _settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(app, raise_server_exceptions=False)
+def client() -> Iterator[TestClient]:
+    # The lifespan owns the diagnostic executor; without entering the context
+    # manager no executor exists and every federation route answers 503.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        yield client
 
 
 def _auth() -> dict[str, str]:
