@@ -1584,7 +1584,10 @@
         "tests/unit/api/test_studio_federation_validation_branches.py",
         "docs/audits/benchmarks",
         "tests/unit/test_api_app_lifespan.py",
-        "tests/unit/test_nagar_federation_surface.py"
+        "tests/unit/test_nagar_federation_surface.py",
+        "docs/DECISION_LOG.md",
+        "docs/architecture/ENGINE_FEDERATION.md",
+        "docs/architecture/MODULE_MAP.md"
       ]
     }
   ],
@@ -10360,7 +10363,8 @@
         "Truthfully classify tenant/auth, approval/keyring and artifact durability boundaries; no new tenant/signing/queue/publisher authority is introduced.",
         "Add deterministic event/barrier tests for lifecycle failures, repeated/racing cancellation, worker cleanup, concurrency, rejection, status responsiveness, shutdown and compatibility.",
         "Independently reproduce and explain the Wave 9 provenance/check failure; preserve the valid chain and regenerate evidence only via the canonical benchmark with genuine measurements if required.",
-        "Run exact relevant tests, full repository quality rails where feasible, architecture/truth gates, and ownership referees; report exact commands/SHA/results and leave all PRs open."
+        "Run exact relevant tests, full repository quality rails where feasible, architecture/truth gates, and ownership referees; report exact commands/SHA/results and leave all PRs open.",
+        "Record the bounded-runtime decision and update federation reachability/boundary documentation in the same change; indexed documents and test-to-law references remain valid."
       ],
       "evidence_required": [
         "Exact upstream current main, PR #30 base/head, continuation branch/head, and claimed generation/paths.",
@@ -10383,7 +10387,10 @@
         "tests/unit/api/test_studio_federation_validation_branches.py",
         "docs/audits/benchmarks",
         "tests/unit/test_api_app_lifespan.py",
-        "tests/unit/test_nagar_federation_surface.py"
+        "tests/unit/test_nagar_federation_surface.py",
+        "docs/DECISION_LOG.md",
+        "docs/architecture/ENGINE_FEDERATION.md",
+        "docs/architecture/MODULE_MAP.md"
       ],
       "agent_branch": "arena/c361e00c-nexus-ai-agent",
       "claimed_at": "2026-12-16T12:11:41Z",
