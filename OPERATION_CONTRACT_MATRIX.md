@@ -7,7 +7,7 @@ nine-stage pipeline for every operation of the universe (catalogue ∪ runtime).
 Statuses: `MISSING` / `PARTIAL` (design-only or wired-unproven) / `PRESENT`
 (static fact) / `PROVEN` (backed by executable evidence).
 
-Universe: **114** operations — catalogue 70, runtime 94, overlap 50, missing 20, runtime-only 44, surface-reachable 15.
+Universe: **122** operations — catalogue 70, runtime 102, overlap 50, missing 20, runtime-only 52, surface-reachable 15.
 
 | operation | id | flag | product | contract | registry | capability | | surface | command | execution | artifact | proof | L | UX modes | pack | | locality | registrar |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -50,6 +50,14 @@ Universe: **114** operations — catalogue 70, runtime 94, overlap 50, missing 2
 | delivery.export_otio | T70 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | delivery.make_proxy_480p | T68 | OPERATIONAL | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PRESENT | PROVEN | PROVEN | PROVEN | L3 | all three | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
 | delivery.render_master_4k | T69 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | manual | LOCAL PACK | LOCAL_ONLY | nexus.color.delivery |
+| federation.aethel_execute | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
+| federation.atlas_execute | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
+| federation.chronos_execute | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
+| federation.morpheus_execute | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
+| federation.omega_execute | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
+| federation.prometheus_execute | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
+| federation.titan_execute | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
+| federation.veritas_execute | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | MISSING | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | media.pause | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | media.play | NOT_AVAILABLE | RUNTIME_ONLY | MISSING | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | moment+manual | BUILT-IN | LOCAL_ONLY | nexus_ai_agent.creative.studio.capabilities.build_wave1_registry() |
 | motion.add_glow | T35 | REGISTERED | PRESENT | PRESENT | PRESENT | PRESENT | MISSING | MISSING | MISSING | MISSING | PROVEN | L1 | all three | LOCAL PACK | LOCAL_ONLY | nexus.motion.graphics |

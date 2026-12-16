@@ -497,7 +497,9 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
       file: the signed report *is* the artifact);
     * ``creative.federation.golden_media_execute`` — the parameterised golden
       media run, whose delivered manifest, mastered audio and caption track are
-      re-measured from disk inside the run's own workspace.
+      re-measured from disk inside the run's own workspace;
+    * ``creative.federation.engine_execute`` — one flagship engine execution,
+      whose declared artifact and engine report are re-checked (PR #29).
 
     A lying, stale, truncated or zero-byte artifact can never complete a
     job. The registry stays additive: ``tests/architecture/
@@ -509,6 +511,7 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
         federation_golden_media_execute_verifier,
     )
     from nexus_ai_agent.creative.federation.worker_adapter import (
+        federation_engine_execute_verifier,
         federation_golden_pipeline_verifier,
     )
     from nexus_ai_agent.creative.storyboard_jobs import storyboard_render_verifier
@@ -525,6 +528,7 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
         "story": story_verifier,
         "pdf_extract": pdf_extract_verifier,
         "creative.federation.golden_pipeline": federation_golden_pipeline_verifier,
+        "creative.federation.engine_execute": federation_engine_execute_verifier,
         "creative.federation.golden_media_execute": federation_golden_media_execute_verifier,
     }
 

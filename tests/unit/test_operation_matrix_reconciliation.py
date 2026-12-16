@@ -37,6 +37,7 @@ from nexus_ai_agent.creative.packs.runtime import (
     composition_issues,
     stale_capabilities,
 )
+from nexus_ai_agent.creative.production_runtime import build_production_registry
 from nexus_ai_agent.creative.render_jobs import SURFACE_TO_CANONICAL
 from nexus_ai_agent.creative.studio.bus import CommandBus
 from nexus_ai_agent.creative.studio.capabilities import (
@@ -61,7 +62,11 @@ REPO_ROOT = Path(__file__).parents[2]
 
 def test_reconciliation_numbers_invariant() -> None:
     """Assert the exact mathematical reconciliation between the layers."""
-    reg = build_runtime_registry()
+    # The production registry is the runtime's own answer: it is the pack
+    # engine plus the composition-root bindings (perception gate + the
+    # eight ``federation.<engine>_execute`` capabilities the substrate
+    # may not import — R31).
+    reg = build_production_registry()
     runtime_ops = set(reg.list_operations())
 
     matrix_file = REPO_ROOT / "OPERATION_MATRIX.json"
@@ -75,8 +80,10 @@ def test_reconciliation_numbers_invariant() -> None:
     # + 6 engine verifications (audio.omega + cinema.{veritas,chronos,atlas,morpheus,hyperion})
     # = 88, + 3 perception operations (harvested from PR #247) = 91,
     # + 3 NOW-wave colour operations (color_now_wave, registered on the
-    # nexus.color.delivery pack because the catalogue assigns them there) = 94.
-    assert len(runtime_ops) == 94, f"Expected 94 registered operations, got {len(runtime_ops)}"
+    # nexus.color.delivery pack because the catalogue assigns them there) = 94,
+    # + 8 flagship engine executions (federation.<engine>_execute, eight-engine
+    # reachability) = 102.
+    assert len(runtime_ops) == 102, f"Expected 102 registered operations, got {len(runtime_ops)}"
     engine_ops = {op for op in runtime_ops if op.endswith("_verify_media")}
     assert len(engine_ops) == 6, sorted(engine_ops)
 
@@ -97,7 +104,7 @@ def test_reconciliation_numbers_invariant() -> None:
 
 def test_three_layers_are_strictly_decoupled() -> None:
     """Prove Product Catalog != Runtime Registry != Executable Surface."""
-    reg = build_runtime_registry()
+    reg = build_production_registry()
     runtime_ops = set(reg.list_operations())
 
     matrix_data = json.loads((REPO_ROOT / "OPERATION_MATRIX.json").read_text(encoding="utf-8"))
@@ -111,7 +118,7 @@ def test_three_layers_are_strictly_decoupled() -> None:
     # 1. Catalog != Registry
     assert catalog_ops != runtime_ops
     assert len(catalog_ops) == 70
-    assert len(runtime_ops) == 94
+    assert len(runtime_ops) == 102
 
     # 2. Registry != Executable Surface
     assert runtime_ops != surface_ops
@@ -126,7 +133,7 @@ def test_three_layers_are_strictly_decoupled() -> None:
 
 def test_no_fake_implementations_for_20_gaps() -> None:
     """Verify that none of the 20 missing operations has been fake-registered or stubbed."""
-    reg = build_runtime_registry()
+    reg = build_production_registry()
     runtime_ops = set(reg.list_operations())
 
     reconciliation_data = json.loads(

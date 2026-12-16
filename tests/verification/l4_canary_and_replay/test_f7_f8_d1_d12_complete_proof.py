@@ -389,10 +389,10 @@ def test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants() -> None:
     )
     assert nondet_rep.verdict == DeterministicReplayVerdict.NON_DETERMINISTIC_DRIFT
 
-    # D8: 94/94 production operations have strict extra="forbid" Pydantic v2 input models
+    # D8: all 102 production operations have strict extra="forbid" Pydantic v2 input models
     prod_reg = build_production_registry()
     op_ids = prod_reg.list_operations()
-    assert len(op_ids) == 94
+    assert len(op_ids) == 102
     for op_id in op_ids:
         spec = prod_reg.get_spec(op_id)
         assert spec.input_model.model_config.get("extra") == "forbid", op_id

@@ -285,6 +285,14 @@ def build_runtime_registry(
     from nexus_ai_agent.creative.studio.engine_capabilities import register_engine_operations
 
     register_engine_operations(registry)
+
+    # NOTE: the flagship fleet's ``federation.<engine>_execute``
+    # capabilities are deliberately NOT registered here.  The pack
+    # substrate may only import packs/studio/temporal (R31 — enforced by
+    # ``tests/architecture/test_pack_manifest_is_data_only.py``), and
+    # ``creative.federation`` is L4.  ``creative/production_runtime.py``
+    # binds them beside the perception gate, exactly as R31 prescribes
+    # for anything the engine itself may not reach.
     return registry
 
 

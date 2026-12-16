@@ -33,6 +33,7 @@ def default_job_handlers() -> dict[str, JobHandler]:
         federation_golden_media_execute_job,
     )
     from nexus_ai_agent.creative.federation.worker_adapter import (
+        federation_engine_execute_job,
         federation_golden_pipeline_job,
     )
     from nexus_ai_agent.creative.render_jobs import creative_render_job
@@ -54,6 +55,10 @@ def default_job_handlers() -> dict[str, JobHandler]:
         # federation import inside the handler body, so a minimal-dependency
         # drain process still imports this module cheaply.
         "creative.federation.golden_pipeline": federation_golden_pipeline_job,
+        # Eight-engine reachability: one flagship engine execution per row,
+        # through the canonical chain (bus factory → CommandBus → registered
+        # OperationSpec → fleet adapter). Same heavy-import rule as above.
+        "creative.federation.engine_execute": federation_engine_execute_job,
         # NAGAR-8E follow-up: the *parameterised* golden media run. This is the
         # producer the Studio HTTP surface submits to, so the heavy pipeline
         # executes on the queue instead of inside a request.

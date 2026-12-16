@@ -43,6 +43,7 @@ from nexus_ai_agent.creative.packs.runtime import (
     installed_version,
     stale_capabilities,
 )
+from nexus_ai_agent.creative.production_runtime import build_production_registry
 from nexus_ai_agent.creative.studio.capabilities import build_wave1_registry
 
 PACKS_DIR = Path(__file__).parents[2] / "src" / "nexus_ai_agent" / "creative" / "packs"
@@ -113,24 +114,44 @@ def test_runtime_knows_every_declared_capability() -> None:
 
 
 def test_runtime_operations_are_the_wave1_catalog_plus_every_manifest_capability() -> None:
-    """Three axes, and nothing else: Wave-1 core, pack manifests, engine capabilities.
+    """Four axes, and nothing else: Wave-1 core, pack manifests, engine
+    capabilities, flagship engine executions.
 
     Wave 6 added a third axis — the six NAGAR creative engines each expose one
-    read-only ``verify_media`` capability. They are *not* pack capabilities (no
-    manifest declares them) and they are not Wave-1 core, so they are enumerated
-    here explicitly: the invariant stays exact, and a seventh unpinned operation
-    still turns this test red.
+    read-only ``verify_media`` capability. Eight-engine reachability added a
+    fourth: the flagship fleet's ``federation.<engine>_execute`` operations.
+    None of these are pack capabilities (no manifest declares them) and none
+    are Wave-1 core, so they are enumerated here explicitly: the invariant
+    stays exact, and an unpinned operation still turns this test red.
+
+    The first three axes live in the pack engine itself; the fourth is
+    bound by the composition root, because the substrate may not import
+    L4 ``creative.federation`` (R31).  Both worlds are pinned below so
+    neither can drift.
     """
+    from nexus_ai_agent.creative.federation.engine_operations import (
+        ENGINE_EXECUTE_OPERATION,
+    )
     from nexus_ai_agent.creative.studio.capabilities import ENGINE_PORT_ATTRIBUTES
     from nexus_ai_agent.creative.studio.engine_capabilities import verify_operation_id
 
     engine_operations = {verify_operation_id(engine) for engine in ENGINE_PORT_ATTRIBUTES}
+    federation_operations = set(ENGINE_EXECUTE_OPERATION.values())
     registry = build_runtime_registry()
     declared = [cap for path in MANIFEST_PATHS for cap in load_manifest(path).capabilities]
-    assert set(registry.list_operations()) == set(WAVE1) | set(declared) | engine_operations
+    engine_axis = set(WAVE1) | set(declared) | engine_operations
+    assert set(registry.list_operations()) == engine_axis
     assert not (engine_operations & (set(WAVE1) | set(declared)))
     assert len(registry.list_operations()) == len(WAVE1) + len(set(declared)) + len(
         engine_operations
+    )
+
+    # The fourth axis: composition-root binding, and nothing else added.
+    production = build_production_registry()
+    assert set(production.list_operations()) == engine_axis | federation_operations
+    assert not (federation_operations & (set(WAVE1) | set(declared) | engine_operations))
+    assert len(production.list_operations()) == len(registry.list_operations()) + len(
+        federation_operations
     )
 
 

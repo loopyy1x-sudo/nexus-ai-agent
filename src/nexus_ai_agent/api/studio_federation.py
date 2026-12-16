@@ -177,6 +177,73 @@ async def execute_golden_pipeline(
     }
 
 
+@router.post("/execute-engine", dependencies=[Depends(require_studio_caller)])
+async def execute_engine(
+    payload: Mapping[str, object] = Body(default_factory=dict),
+) -> dict[str, object]:
+    """Enqueue one flagship engine execution on the canonical job queue.
+
+    This is the producer half of the eight-engine reachability path: the
+    row it writes is drained by ``worker.default_job_handlers`` into
+    ``federation_engine_execute_job``, which dispatches the registered
+    ``federation.<engine>_execute`` operation through the one bus, the
+    one queue and the one worker every other queued capability uses.
+
+    The server owns the workspace: a caller naming a directory the engine
+    writes into would be a path-traversal surface, so ``workspace_root``
+    in the body is refused and the minted root is returned instead.  The
+    payload is validated against the typed contract *at the edge* — a
+    malformed submission is a 400, never a job that is born failed.
+    """
+    import uuid
+
+    from nexus_ai_agent.api.app import get_creative_registry
+    from nexus_ai_agent.creative.federation.engine_contracts import (
+        EngineExecuteInput,
+        UnknownEngineError,
+    )
+    from nexus_ai_agent.creative.federation.engine_operations import (
+        ENGINE_EXECUTE_OPERATION,
+    )
+    from nexus_ai_agent.creative.federation.worker_adapter import (
+        FEDERATION_ENGINE_EXECUTE_JOB_TYPE,
+    )
+
+    body = dict(payload)
+    if body.get("workspace_root") is not None:
+        raise HTTPException(status_code=400, detail="server_owned_workspace")
+    body.setdefault("idempotency_key", uuid.uuid4().hex)
+    try:
+        typed = EngineExecuteInput.model_validate(body)
+        typed.resolved_engine()
+    except (UnknownEngineError, ValueError, TypeError) as error:
+        log_api_failure("INVALID_ENGINE_PAYLOAD", error)
+        raise HTTPException(status_code=400, detail="invalid_engine_payload") from error
+
+    workspace = Path(tempfile.mkdtemp(prefix="nef-engine-exec-"))
+    try:
+        job_id = await get_creative_registry().queue.enqueue(
+            job_type=FEDERATION_ENGINE_EXECUTE_JOB_TYPE,
+            idempotency_key=typed.idempotency_key,
+            payload={**typed.model_dump(mode="json"), "workspace_root": str(workspace)},
+        )
+    except (ValueError, TypeError) as error:
+        log_api_failure("INVALID_ENGINE_PAYLOAD", error)
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise HTTPException(status_code=400, detail="invalid_engine_payload") from error
+    except Exception as error:  # noqa: BLE001 - queue internals must not leak
+        log_api_failure("ENGINE_ENQUEUE_FAILED", error)
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise HTTPException(status_code=500, detail=safe_detail("ENGINE_ENQUEUE_FAILED")) from error
+    return {
+        "job_id": job_id,
+        "idempotency_key": typed.idempotency_key,
+        "engine": typed.engine,
+        "operation": ENGINE_EXECUTE_OPERATION[typed.engine],
+        "workspace_root": str(workspace),
+    }
+
+
 def install_federation_routes(app: FastAPI) -> None:
     """Mount the federation routes on an application."""
     app.include_router(router)
@@ -185,6 +252,7 @@ def install_federation_routes(app: FastAPI) -> None:
 __all__ = [
     "SUPPORTED_PIPELINES",
     "GoldenPipelineRequestBody",
+    "execute_engine",
     "execute_golden_pipeline",
     "federation_status",
     "install_federation_routes",
