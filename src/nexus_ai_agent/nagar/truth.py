@@ -109,7 +109,7 @@ LADDER: dict[str, str] = {
         "(docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec"
     ),
     "L1": (
-        "code: registered in build_runtime_registry() and domain-ready "
+        "code: registered in build_production_registry() and domain-ready "
         '(typed input model with extra="forbid", a named non-lambda handler, '
         "deterministic=True)"
     ),
@@ -565,7 +565,7 @@ def build_nodes(
 
         source_map: dict[str, Any] = {
             "defined_in": f"{sources.CATALOG_PATH}:{row.line_number}" if row else None,
-            "registered_in": "build_runtime_registry()" if registered else None,
+            "registered_in": "build_production_registry()" if registered else None,
             "surface_probe": (
                 surface.worker_closed_set.source
                 if operation_id in worker_ops
@@ -786,7 +786,9 @@ def build_projection(
                 },
                 {
                     "source": "runtime_registry",
-                    "path": "nexus_ai_agent.creative.packs.runtime.build_runtime_registry()",
+                    "path": (
+                        "nexus_ai_agent.creative.production_runtime.build_production_registry()"
+                    ),
                 },
                 {
                     "source": "executable_surface",

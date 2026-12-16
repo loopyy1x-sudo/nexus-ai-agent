@@ -1,0 +1,229 @@
+# NAGAR-8E Wave 1 — Eight-Engine Truth & Reachability Matrix
+
+**Status:** current · **Date:** 2026-12-15 · **Base commit:** `7a3aea58f2a7891a5f5b37555562836598b0ee1d` (branch `arena/b66f3795-nexus-ai-agent`, on top of `origin/main` = `bb4a329a70726daa25a298f34f79bb7fb87e8e5c`) · **Predecessor:** [`EIGHT_ENGINE_BASELINE.md`](EIGHT_ENGINE_BASELINE.md)
+
+This is Wave 1 of the NAGAR-8E mission. It assigns every (engine, operation) pair a
+**W0–W6 connection ladder** (the mission's wave ladder — no level beyond W0…W6 is invented)
+and an **honest state** drawn only from evidence. State vocabulary, per mission rule A4:
+
+| State | Meaning |
+|---|---|
+| `DECLARED` | a typed contract exists (`EngineManifest` with `__post_init__` validation) but nothing executes it in production |
+| `IMPLEMENTED` | real compute code exists (`_run` with non-trivial logic) and the test suite executes it |
+| `REACHABLE` | `IMPLEMENTED` **and** a named production entrypoint (API route, CLI flag, worker handler) can invoke it |
+| `EXECUTED` | `REACHABLE` **and** a recorded artifact proof exists for it on this hardware |
+| `UNCONFIGURED` | required hardware/model/key absent on this host ⇒ "تأییدنشده روی این سخت‌افزار" — never pass |
+
+Rule A4 in one line: a state is computed from evidence only; absence of GPU/model/key is
+`UNCONFIGURED`, never `EXECUTED`. The truth ladder itself stays `L0…L4` exactly as
+`OPERATION_TRUTH.json` defines it (see §4); this document adds no ladder level.
+
+---
+
+## 1. The eight flagship engines (identity, from `build_engine_fleet()`)
+
+Command: `.venv/bin/python` importing `build_engine_fleet`, printing each `EngineManifest`
+(2026-12-15, commit `7a3aea58`). Output abbreviated to the identity columns:
+
+| # | engine_id | family | operation | determinism | manifest | `_run` lines |
+|---|---|---|---|---|---|---|
+| 1 | `nagar.aethel.director.v1` | DIRECTOR_PLANNING | `nef.direct.shot_plan` | BIT_EXACT | `adapters.py:461` | 105 |
+| 2 | `nagar.titan.compiler.v1` | DIRECTOR_PLANNING | `nef.direct.pass_compile` | BIT_EXACT | `adapters.py:598` | 70 |
+| 3 | `nagar.atlas.environment.v1` | PHYSICAL_VISUAL | `nef.visual.environment_render` | NUMERICAL_BOUNDED | `adapters.py:740` | 66 |
+| 4 | `nagar.morpheus.identity.v1` | PHYSICAL_VISUAL | `nef.visual.identity_lock` | NUMERICAL_BOUNDED | `adapters.py:932` | 117 |
+| 5 | `nagar.chronos.continuity.v1` | TEMPORAL_CONTINUITY | `nef.temporal.continuity_check` | NUMERICAL_BOUNDED | `adapters.py:1219` | 90 |
+| 6 | `nagar.omega.acoustics.v1` | AUDIO_ACOUSTICS | `nef.audio.master` | NUMERICAL_BOUNDED | `adapters.py:1539` | 96 |
+| 7 | `nagar.veritas.court.v1` | VERIFICATION_TRUST | `nef.verify.physics_audit` | NUMERICAL_BOUNDED | `adapters.py:1699` | 78 |
+| 8 | `nagar.prometheus.governance.v1` | VERIFICATION_TRUST | `nef.verify.governance_seal` | BIT_EXACT | `adapters.py:1834` | 66 |
+
+All eight: `abi_version = "nef-abi-1"` (`contracts.py:39`), `requires_gpu = False`,
+`requires_network_egress = False`, `supports_preview = supports_master = True`.
+`build_engine_fleet():2240` returns these 8 **plus 7 operational packs**
+(`nagar.pack.{edit,caption,delivery,motion,scene,portrait,slideshow}.v1`) = 15 adapters.
+`EngineManifest.__post_init__` (`contracts.py:1063–1097`) validates every field —
+the typed contract is real, not decorative.
+
+## 2. Production reachability matrix (engine × surface)
+
+Every cell is a grep/execution result at `7a3aea58`, not an estimate.
+
+| Surface | Evidence | AETHEL | TITAN | ATLAS | MORPHEUS | CHRONOS | OMEGA | VERITAS | PROMETHEUS |
+|---|---|---|---|---|---|---|---|---|---|
+| **V1 golden pipeline** (nodes `master_audio:932`, `continuity:942`; tier-3 `:1252–1254`) | `golden_pipelines.py` | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| **V2 cinematic pipeline** (nodes `aethel:1412` … `prometheus:1480`) | `golden_pipelines.py:1412–1490` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **API** `POST /api/studio/v2/federation/execute-golden-pipeline` | `studio_federation.py:36` `SUPPORTED_PIPELINES=(V1,)` | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| **CLI** `python -m nexus_ai_agent.nagar --federation` → `run_federation_self_check()` (V1) | `nagar/__main__.py:29`, `self_check.py:92` | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| **Queue** handler `creative.federation.golden_pipeline` | `in_process_job_queue.py:521` — **no producer enqueues it** (grep over `bot/ api/ product/` ⇒ only the API route names the pipeline) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **Bot** | `bot/handlers.py`, `bot/creative_surface.py` ⇒ 0 federation references; bot lane enqueues `creative_render` → packs registry, not federation | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **Web UI** | `web/static/index.html`, `web/studio_surface/index.html` ⇒ 0 federation references | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **CommandBus / capability registry** | `build_runtime_registry()` ⇒ 94 operations, **0 `nef.*`** | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **Marketplace bridge** `GET …/federation/verify` | `federation_bridge.py:90` preflight only, no execution | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+
+Row totals: V1/API/CLI reach **4 of 8** (CHRONOS, OMEGA, VERITAS, PROMETHEUS);
+V2 reaches all 8 **but from tests and the benchmark script only** — its non-test callers are
+`federation/__init__.py` (re-export) and `golden_pipelines.py` (definition). No production
+surface names V2 (`grep -rln run_cinematic_production_pipeline_v2 src tests scripts --include="*.py"`
+⇒ `__init__.py`, `golden_pipelines.py`, 3 test files, `scripts/benchmark_nef_federation.py`).
+
+## 3. W0–W6 connection ladder, per (engine, operation)
+
+Legend: `✓` done with evidence · `✗` not done · `◐` partial (what is missing is named).
+
+| (engine, operation) | W0 baseline | W1 matrix | W2 typed contract | W3 real implementation | W4 canonical wiring | W5 honest UI | W6 adversarial + real-compute |
+|---|---|---|---|---|---|---|---|
+| AETHEL · `nef.direct.shot_plan` | ✓ | ✓ | ◐ manifest ✓, registry ✗ | ✓ `_run`:105 + e2e laws | ✗ no production surface (V2 test-only) | ✗ | ◐ e2e artifact ✓, mutation campaign ✗ |
+| TITAN · `nef.direct.pass_compile` | ✓ | ✓ | ◐ manifest ✓, registry ✗ | ✓ `_run`:70 + e2e DAG | ✗ no production surface | ✗ | ◐ e2e ✓, mutation ✗ |
+| ATLAS · `nef.visual.environment_render` | ✓ | ✓ | ◐ manifest ✓, registry ✗ | ✓ `_run`:66 + e2e PNG 24×12 | ✗ no production surface | ✗ | ◐ e2e ✓, mutation ✗ |
+| MORPHEUS · `nef.visual.identity_lock` | ✓ | ✓ | ◐ manifest ✓, registry ✗ | ✓ `_run`:117 + e2e certificate | ✗ no production surface | ✗ | ◐ e2e ✓, mutation ✗ |
+| CHRONOS · `nef.temporal.continuity_check` | ✓ | ✓ | ◐ manifest ✓, registry ✗ | ✓ `_run`:90 (CIEDE2000, rolling-shutter) | ◐ V1 node + tier-3 ✓; queue producer ✗; CommandBus ✗ | ✗ | ◐ e2e ✓, mutation ✗ |
+| OMEGA · `nef.audio.master` | ✓ | ✓ | ◐ manifest ✓, registry ✗ | ✓ `_run`:96 (BS.1770-4) | ◐ V1 node ✓; queue producer ✗; CommandBus ✗ | ✗ | ◐ e2e ✓, mutation ✗ |
+| VERITAS · `nef.verify.physics_audit` | ✓ | ✓ | ◐ manifest ✓, registry ✗ | ✓ `_run`:78 (GUM covariance) | ◐ V1 tier-3 ✓; queue producer ✗; CommandBus ✗ | ✗ | ◐ e2e ✓, mutation ✗ |
+| PROMETHEUS · `nef.verify.governance_seal` | ✓ | ✓ | ◐ manifest ✓, registry ✗ | ✓ `_run`:66 (RFC 6962 Merkle) | ◐ V1 tier-3 ✓; queue producer ✗; CommandBus ✗ | ✗ | ◐ e2e ✓, mutation ✗ |
+
+**Aggregate honest state:** all 8 are `IMPLEMENTED`; 4 are additionally `REACHABLE`
+(V1/API/CLI); none is `EXECUTED` in production on this host (V1 runs only inside
+self-check/tests, which is `IMPLEMENTED`-grade execution, not a production job);
+no engine is `UNCONFIGURED` — every `_run` executes on this CPU-only host inside the
+e2e suite (§6). GPU-claim columns (ATLAS `vram_mb=1024`, MORPHEUS `vram_mb=2048`
+in their resource profiles) are profile *declarations*; `requires_gpu=False` and the
+e2e passes without a GPU, so no cell turns `UNCONFIGURED` — but any future
+GPU-accelerated path would be `UNCONFIGURED` on this hardware (no CUDA device:
+`torch … cuda=False`).
+
+Wave-level reading:
+
+- **W0 ✓ / W1 ✓** for all 8 (this document plus its predecessor).
+- **W2 ◐** — `EngineManifest` typed contracts exist and validate; the **registry half is
+  missing**: `build_runtime_registry()` exposes 94 operations and **0 `nef.*`**, so the
+  flagship operations carry no `OperationSpec`, no `InputModel`, no permission level in the
+  canonical registry (gap G-02).
+- **W3 ✓** for all 8 — every `_run` contains real compute (line counts in §1; the e2e
+  asserts per-engine artifacts, §6).
+- **W4 ◐/✗** — only the V1 four are wired into a production entrypoint; the queue handler
+  exists with **no producer** (gap G-03); the CommandBus knows none of the eight (gap G-02);
+  the bot and the web UI name none of them (gaps G-07, G-08).
+- **W5 ✗** for all 8 — no UI surface mentions federation (0 grep hits in either HTML shell).
+- **W6 ◐** — real-compute proof exists for all 8 via the V2 e2e; the adversarial half
+  (mutation campaign in an isolated worktree, kill-rate 100 %) is **not yet run** in this
+  mission (gap G-12: existing mutation scripts run against the main checkout).
+
+## 4. Truth-ladder status (canonical `L0…L4`, from `OPERATION_TRUTH.json`)
+
+The ladder is quoted verbatim from the file (`truth['ladder']`):
+
+- **L0** design: contract exists — catalogue row or registered `OperationSpec`.
+- **L1** code: registered in `build_runtime_registry()`, typed input (`extra="forbid"`),
+  named non-lambda handler, `determinism=True`.
+- **L2** reachable: a live user-facing entrypoint names the operation.
+- **L3** operational: L2 and executable proof (test dispatch or recorded proof).
+- **L4** production-like: L3 plus recorded artifact proof *and* production-like
+  measurement — **"no repository source defines or measures production-like today, so this
+  engine never emits L4"** (file's own text).
+
+Applying it to the two operation families:
+
+| Family | Count | Ladder position | Evidence |
+|---|---|---|---|
+| `nef.*` flagship operations | 8 | **below L0 in this system** — 0 occurrences of `nef.` anywhere in `OPERATION_TRUTH.json` (`text.count("nef.")` ⇒ `0`); not in `docs/NAGAR_70_OPERATIONS_TDD.md` either | they exist only as `EngineManifest.supported_operations` |
+| `*_verify_media` capability operations | 6 | **L1** — `registry: PRESENT`, `surface/command/execution: MISSING` for all six | `audio.omega_verify_media`, `cinema.{atlas,chronos,hyperion,morpheus,veritas}_verify_media`, each `maturity.level = 1` |
+| runtime registry operations | 94 | L0–L3 as recorded; all 94 present in `OPERATION_TRUTH.json` (`absent ⇒ 0`) | `build_runtime_registry()` |
+
+Note the asymmetry the matrix must not hide: the **capability layer knows six engines**
+(`ENGINE_CAPABILITIES = omega, veritas, chronos, atlas, morpheus, hyperion`) while the
+**fleet ships eight flagships plus seven packs**. Consequences:
+
+- `aethel`, `titan`, `prometheus` have **no** `*_verify_media` capability (gap G-04);
+- `hyperion` has a capability but **no fleet adapter** — `grep -c hyperion adapters.py` ⇒ `0`,
+  so its handler can only answer with the honest "engine not composed" refusal;
+- the capability set is therefore *not* a view of the fleet, and this matrix treats
+  `ENGINE_CAPABILITIES` as a separate, incomplete layer.
+
+## 5. Queue & wiring state (the "one queue" rule)
+
+- Handler: `creative.federation.golden_pipeline` is registered in
+  `src/nexus_ai_agent/adapters/in_process_job_queue.py:521`.
+- Producer: **none**. `grep -rn "golden_pipeline" bot/ api/ product/` returns only the API
+  route (`api/studio_federation.py:114`) which executes V1 **synchronously**, not through
+  the queue. The bot lane enqueues `creative_render` (`bot/creative_surface.py:71`),
+  consumed by `creative/render_jobs.py` against the **packs** registry — a different lane.
+- So the queue path is a road with a handler and no traffic (gap G-03). Wave 4 must add
+  producers onto **this** queue; mission rule A2 forbids building a second one.
+
+## 6. Real-compute execution proof on this hardware (W6 half)
+
+Command: `.venv/bin/python -m pytest tests/unit/creative/federation/ tests/architecture/test_nef_federation_conformance.py tests/integration/test_nef_golden_pipelines_e2e.py -q -p no:cacheprovider`
+at `7a3aea58` ⇒ **`282 passed in 10.26s`** (raw tail: three dot-runs to 100 %, then the
+summary line). The e2e case
+`test_cinematic_pipeline_v2_runs_the_eight_engine_sequence`
+(`tests/integration/test_nef_golden_pipelines_e2e.py:155`) executes **all eight** engines
+and asserts per-engine artifacts: shot-plan laws `line_of_action_180 = PASS`,
+`camera_separation_30 = PASS`; ATLAS PNG decodes to 24×12; MORPHEUS certificate carries
+`landmark_count = 4`; PROMETHEUS governance report carries a 64-hex `merkle_root` equal to
+the report's root. Media decoding is first-party pure Python
+(`decode_rgb_png` `contracts.py:807`, `decode_pcm_wav` `contracts.py:957`) — the missing
+system `ffmpeg`/`ffprobe` does not touch this path.
+
+Hardware truth (from Wave 0, unchanged): 2 CPU / 3 GB, `torch 2.15.0+cu132 cuda=False`,
+`which ffmpeg` ⇒ `None`, `which ffprobe` ⇒ `None`. Nothing in §6 needs them; anything that
+would is `UNCONFIGURED`, never pass.
+
+## 7. Gap register carry-over (Wave 0 → what Wave 1 confirms)
+
+Wave 0's gaps G-01…G-15 all still hold at `7a3aea58`; Wave 1 adds precision:
+
+| Gap | Wave-1 confirmation |
+|---|---|
+| G-01 V2 test-only | confirmed: V2's only callers are 3 test files + `scripts/benchmark_nef_federation.py` |
+| G-02 `nef.*` outside registry/truth | confirmed: 0 `nef.` in `OPERATION_TRUTH.json`, 0 in `build_runtime_registry()` |
+| G-03 queue without producer | confirmed (§5) |
+| G-04 capability set ≠ fleet | confirmed + extended: `hyperion` capability has no adapter (§4) |
+| G-07/G-08 bot & UI blind to federation | confirmed: 0 grep hits (§2) |
+| G-12 mutation on main checkout | still true; Wave 6 must run it in an isolated worktree |
+
+## 8. Evidence appendix (commands, raw output, commit)
+
+All at commit `7a3aea58f2a7891a5f5b37555562836598b0ee1d`, 2026-12-15:
+
+1. `git rev-parse HEAD` ⇒ `7a3aea58f2a7891a5f5b37555562836598b0ee1d`.
+2. `git fetch -q origin main; git rev-parse origin/main` ⇒ `bb4a329a70726daa25a298f34f79bb7fb87e8e5c`.
+3. `build_runtime_registry().list_operations()` ⇒ `94`; `absent from OPERATION_TRUTH.json: 0`;
+   `nef. mentions in truth: 0`.
+4. `ENGINE_CAPABILITIES` ⇒ `['omega', 'veritas', 'chronos', 'atlas', 'morpheus', 'hyperion']`.
+5. `grep -c hyperion adapters.py` ⇒ `0`.
+6. `grep -rln run_cinematic_production_pipeline_v2 src tests scripts --include="*.py"` ⇒
+   `federation/__init__.py`, `federation/golden_pipelines.py`,
+   `tests/architecture/test_nef_federation_conformance.py`,
+   `tests/integration/test_nef_golden_pipelines_e2e.py`,
+   `tests/unit/creative/federation/test_edge_cases.py`,
+   `scripts/benchmark_nef_federation.py`.
+7. `grep -rn federation web/static/index.html web/studio_surface/index.html | wc -l` ⇒ `0`.
+8. pytest federation scope ⇒ `282 passed in 10.26s` (§6).
+9. `python -m nexus_ai_agent.nagar engine --help` ⇒ prints the **main** parser
+   (`[--docs] [--check] [--federation]`) — there is no `nagar engine` subcommand.
+
+## 9. Limits of this document
+
+- It measures **this checkout on this host**. No claim here transfers to GPU hardware,
+  to a host with `ffmpeg`, or to keys/models that do not exist in the sandbox.
+- `L4` is unreachable by definition (quoted in §4); no row may ever be reported as L4.
+- The 7 operational packs are out of scope for the eight-engine ladder; they are wired
+  through the packs registry already and are recorded only where they share a surface
+  (V1 nodes `edit`, `caption`, `delivery`).
+- Nothing in this document changes runtime behaviour; it is a read-only Wave-1 artifact.
+
+## 10. Wave 3–4 addendum (2026-12-16, uncommitted worktree state)
+
+Sections 1–9 are the pinned Wave-1 snapshot and were not rewritten; the evidence in §8
+(commit `7a3aea58`) is historical. This addendum records the gap closures that the later
+waves delivered, with numbers re-measured in this worktree:
+
+| Gap | Wave-1 status (§5, §7) | Status now |
+|---|---|---|
+| **G-02** flagship ops in the registry | `build_runtime_registry()` = 94 ops, 0 `nef.*`; flagship ops had no `OperationSpec` | **closed in production.** `build_production_registry()` = **102** operations: the eight `federation.{engine}_execute` operations are `PermissionLevel.IMMEDIATE`, typed input (`extra="forbid"`), registered by `register_engine_execute_operations()` (`creative/federation/engine_operations.py`), which the composition root `creative/production_runtime.py` calls. The bare registry stays **94 / 0 federation** — the Wave-1 rows above keep their exact meaning — and `creative/packs/runtime.py` deliberately does not import federation (layering note R31). `nagar --docs && nagar --check` ⇒ **TRUTH GATE: GREEN** (102 in `OPERATION_TRUTH.json`, `nef.` occurrences 0). |
+| **G-03** queue without a producer | handler exists, "no traffic" | **closed.** `POST /api/studio/v2/federation/execute-engine` (`creative/../api/studio_federation.py`) executes any of the eight engines through the canonical path: `build_job_bus(project, operation=ENGINE_EXECUTE_OPERATION[engine])` → `TypedCommand` → `bus.dispatch` → `await queue.enqueue(...)`. Evidence: `tests/unit/creative/federation/test_engine_execute_job.py` (49 passed) and `tests/integration/test_federation_engine_execute_queue.py` (2 passed); every request is verified because `default_artifact_verifiers()` carries `creative.federation.engine_execute` (ratchet 6→7). |
+| W4 CommandBus row (§5) | "the CommandBus knows none of the eight" | **closed.** The eight `federation.*` operations are visible through the production truth projection (`OPERATION_TRUTH.json` ⇒ 102). The `nef.*` ids remain manifest-only by design (§4 row unchanged — different operation-id layer, see `OPERATION_ENGINE`/`ENGINE_OPERATION`). |
+
+Still open and unchanged by these waves: **G-04** (`aethel`, `titan`, `prometheus` have no
+`*_verify_media` capability), **G-07/G-08** (bot/web UI surface), **G-12** (mutation campaign
+against an isolated worktree). Re-measured in this worktree: `build_production_registry()`
+⇒ 102 (8 federation), `build_runtime_registry()` ⇒ 94 (0 federation), `nef.` in truth ⇒ 0.

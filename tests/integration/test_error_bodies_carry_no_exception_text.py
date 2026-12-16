@@ -22,6 +22,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+# Import order is load-bearing for the whole session: ``self_check``
+# binds ``run_golden_media_pipeline_v1`` at module level, so it must be
+# imported — with the REAL function — before the test below patches
+# ``golden_pipelines.run_golden_media_pipeline_v1``.  Otherwise the
+# patched call freezes the fake into ``self_check`` and every later
+# self-check run (the queued golden job) inherits it.
+import nexus_ai_agent.creative.federation.self_check  # noqa: F401,E402
 from nexus_ai_agent.api.app import app
 
 TOKEN = "g4-leak-token"

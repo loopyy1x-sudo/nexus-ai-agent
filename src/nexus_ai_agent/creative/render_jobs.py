@@ -137,6 +137,26 @@ ENGINE_PORT_OPERATIONS: dict[str, str] = {
 #: composition root opted in. Union of the two is what the bus is handed.
 ENGINE_VERIFICATION_OPERATIONS: frozenset[str] = frozenset(ENGINE_PORT_OPERATIONS)
 
+#: The eight flagship engine executions (``federation.<engine>_execute``).
+#: Like the verification set, no pack speaks for them, so the capability
+#: declares ``requires_opt_in`` and *this* server-controlled set is what
+#: ``build_job_bus`` derives the bus's opt-in from — never a command, a
+#: queue row or a request.  The literals are pinned against
+#: ``engine_operations.ENGINE_EXECUTE_OPERATION`` by
+#: ``tests/unit/creative/federation/test_engine_execute_job.py``.
+FEDERATION_ENGINE_EXECUTION_OPERATIONS: frozenset[str] = frozenset(
+    {
+        "federation.aethel_execute",
+        "federation.titan_execute",
+        "federation.atlas_execute",
+        "federation.morpheus_execute",
+        "federation.chronos_execute",
+        "federation.omega_execute",
+        "federation.veritas_execute",
+        "federation.prometheus_execute",
+    }
+)
+
 #: Typed failure codes surfaced to users via ``creative.failed.<code>``.
 ERROR_CODES: frozenset[str] = frozenset(
     {
@@ -714,7 +734,11 @@ def build_job_bus(
         # a test (or an operator tool) must be able to withdraw the opt-in by
         # rebinding them without rebuilding the module.
         allow_experimental=operation
-        in (EXPERIMENTAL_OPT_IN_OPERATIONS | ENGINE_VERIFICATION_OPERATIONS),
+        in (
+            EXPERIMENTAL_OPT_IN_OPERATIONS
+            | ENGINE_VERIFICATION_OPERATIONS
+            | FEDERATION_ENGINE_EXECUTION_OPERATIONS
+        ),
         authorizer=authorizer,
         audio_engine=audio_engine,
         engine_ports=engine_ports,

@@ -10,11 +10,11 @@ recomputed on every run. No number on this page is hand-maintained.
 | quantity | value | rule |
 |---|---|---|
 | product catalogue | 70 | rows of the pack tables in `docs/NAGAR_70_OPERATIONS_TDD.md` |
-| runtime registry | 94 | `build_runtime_registry()` |
+| runtime registry | 102 | `build_production_registry()` |
 | overlap | 50 | catalogue ∩ registry |
 | missing | 20 | catalogue − registry |
-| runtime-only | 44 | registry − catalogue |
-| universe | 114 | catalogue ∪ registry |
+| runtime-only | 52 | registry − catalogue |
+| universe | 122 | catalogue ∪ registry |
 | surface-reachable | 15 | allow-list ∪ slideshow entrypoint |
 | suite-executed | 85 | tests AST execution probe |
 
@@ -49,6 +49,7 @@ recomputed on every run. No number on this page is hand-maintained.
 * `analysis` — 3
 * `audio` — 1
 * `cinema` — 5
+* `federation` — 8
 * `media` — 2
 * `portrait` — 11
 * `scene` — 14
@@ -65,6 +66,14 @@ recomputed on every run. No number on this page is hand-maintained.
 * `cinema.hyperion_verify_media`
 * `cinema.morpheus_verify_media`
 * `cinema.veritas_verify_media`
+* `federation.aethel_execute`
+* `federation.atlas_execute`
+* `federation.chronos_execute`
+* `federation.morpheus_execute`
+* `federation.omega_execute`
+* `federation.prometheus_execute`
+* `federation.titan_execute`
+* `federation.veritas_execute`
 * `media.pause`
 * `media.play`
 * `portrait.aging_deaging_geometry`
