@@ -494,7 +494,10 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
     * ``pdf_extract`` — the persisted extracted-text artifact (GAP-B);
     * ``creative.federation.golden_pipeline`` — the sealed NEF verdict, whose
       digests and inventory are re-validated structurally (the job publishes no
-      file: the signed report *is* the artifact).
+      file: the signed report *is* the artifact);
+    * ``creative.federation.golden_media_execute`` — the parameterised golden
+      media run, whose delivered manifest, mastered audio and caption track are
+      re-measured from disk inside the run's own workspace.
 
     A lying, stale, truncated or zero-byte artifact can never complete a
     job. The registry stays additive: ``tests/architecture/
@@ -502,6 +505,9 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
     registered without a verifier, so no job type can silently regress to
     the historical unverified semantics.
     """
+    from nexus_ai_agent.creative.federation.media_jobs import (
+        federation_golden_media_execute_verifier,
+    )
     from nexus_ai_agent.creative.federation.worker_adapter import (
         federation_golden_pipeline_verifier,
     )
@@ -519,6 +525,7 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
         "story": story_verifier,
         "pdf_extract": pdf_extract_verifier,
         "creative.federation.golden_pipeline": federation_golden_pipeline_verifier,
+        "creative.federation.golden_media_execute": federation_golden_media_execute_verifier,
     }
 
 

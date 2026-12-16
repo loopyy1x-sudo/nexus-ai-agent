@@ -350,6 +350,8 @@ every job type in `worker.default_job_handlers` is now verified):
 | `slideshow_render` | `jobs.creative_verification.slideshow_render_verifier` | the rendered master at the dispatched `output_path` inside the job workspace; real media probe |
 | `story` | `jobs.feature_verification.story_verifier` | the Pillow-rendered PNG at the dispatched `output_path`; Pillow structural decode |
 | `pdf_extract` | `jobs.feature_verification.pdf_extract_verifier` | the extracted text layer **staged** at `<stem>.extracted.txt.staged`, then published (atomic `os.replace`) to `<stem>.extracted.txt` and re-probed — see the publication order below; whole-file UTF-8 decode |
+| `creative.federation.golden_pipeline` | `creative.federation.worker_adapter.federation_golden_pipeline_verifier` | no file: the sealed NEF report *is* the artifact, so its digests and inventory are re-validated structurally |
+| `creative.federation.golden_media_execute` | `creative.federation.media_jobs.federation_golden_media_execute_verifier` | the delivered OTIO manifest **plus** the mastered WAV and the caption track, re-measured inside the run's own workspace — see §4b |
 
 `tests/architecture/test_verification_registry_ratchet.py` fails if a
 handler is ever registered without a verifier — no job type can silently
@@ -510,6 +512,75 @@ requeued row ends `failed_terminal`, not `completed`.
 mutation is atomic (`os.replace`/`rename`), and each *intermediate state* is
 enumerated above and covered by an adversarial test; a crash is always
 recoverable to S2 or S3, never to an unattributable destination.
+
+## 4b. The federation media lane (`creative.federation.golden_media_execute`)
+
+The NEF golden media pipeline (`NAGAR-GOLDEN-MEDIA-PIPELINE-V1`) used to have
+exactly one reachable entry point: `POST /api/studio/v2/federation/
+execute-golden-pipeline`, which executes it **inside the request** on a
+`tempfile.mkdtemp` workspace and removes that workspace in `finally`. The
+verdict was real, but the artifact was gone before the response was written and
+nothing could be resumed, retried or read back.
+
+The lane adds the missing producer edge, without touching the probe route:
+
+```
+POST /api/studio/v2/federation/jobs        (202, no verdict)
+  → queue.enqueue("creative.federation.golden_media_execute")
+  → durable row (payload only; nothing is held in memory)
+  → worker claim / lease / fencing            §2a
+  → media_jobs.federation_golden_media_execute_job
+  → run_golden_media_pipeline_v1  (on a worker thread, never the event loop)
+  → durable workspace {db_path}.artifacts/federation/<request-fingerprint>/run-<uuid>/
+  → media_jobs.federation_golden_media_execute_verifier   (re-measures from disk)
+  → COMPLETED + artifact_verification block
+GET  /api/studio/v2/federation/jobs/{job_id}   (durable row; facts only when verified)
+```
+
+Four decisions are load-bearing:
+
+- **The workspace is request-scoped and durable.** Its path is derived from the
+  request fingerprint and carried in the payload, so a worker in any process can
+  find it from the row alone and two requests can never share one. A successful
+  run is never deleted by the handler: the verified bytes must still exist when
+  the status route reads the row back.
+- **Each attempt gets a fresh `run-<uuid>` directory.** The federation ledger
+  refuses a duplicate `job_id`, so a retry must not reuse a previous run's
+  directory — and an older run's verified bytes must never be overwritten by a
+  newer attempt.
+- **Only a refused attempt's own run directory is cleaned up.** There is no
+  cleanup path that can reach a sealed artifact: the handler removes a directory
+  only after the pipeline itself raised, i.e. when no verdict covered it.
+  Cancellation deliberately leaves the directory in place — the worker thread
+  is still writing, and deleting a directory under a live writer is worse than
+  an orphaned run that no result points at.
+- **The claim is re-derived, not trusted.** The handler claims the durable
+  `assets` copy (not `bundle.artifact_path`, which names the staging candidate),
+  and the verifier recomputes its `sha256:` digest, requires it to equal the
+  digest the pipeline sealed, and re-validates every member of the delivered set
+  (containment, size, digest, OTIO/SubRip dialect).
+
+Failure semantics reuse §5 unchanged: an unusable payload answers
+`{"success": false, "error_code": "federation_media_invalid_payload"}`
+(classified TERMINAL — the same request must fail again), and a verification
+refusal persists `verification_failed:<code>`.
+
+Honest limitations:
+
+- the passport is signed with `self_check_keyring()` — a deterministic,
+  non-secret ring — so the seal is integrity evidence, not a production trust
+  anchor, and this lane introduces no signing authority;
+- the verified artifact stays inside the queue-owned workspace: there is no
+  download route and it is **not** an Asset Library entry (the Asset Library has
+  no HTTP surface yet);
+- the legacy `execute-golden-pipeline` route still executes inline and is kept
+  as a synthetic probe; it is no longer the only way to run the pipeline, but
+  nothing forces a caller onto the queue either.
+
+`tests/architecture/test_federation_queue_boundary.py` pins the part that would
+rot silently: the submission module may not import any execution layer, its only
+outbound effect is `queue.enqueue`, and the job type it enqueues must have both a
+handler and a verifier registered.
 
 ## 5. Failure semantics (testable contract, task-181 taxonomy)
 
