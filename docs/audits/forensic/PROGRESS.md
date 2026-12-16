@@ -123,9 +123,13 @@ This is single-host diagnostic benchmark evidence, explicitly not production or 
 prior terminal `7671b9874171` artifact now points to `4d3d7194489194bd43ad7c27f29dacd49185e7c5`,
 and the new pair is indexed in `docs/README.md`.
 
-Validation on the continuation code head plus evidence-only working changes:
-`PYTHONPATH=src .venv/bin/python -m pytest -q tests/architecture/test_wave9_benchmark_evidence.py`
-→ **10 passed**. This independently reproduces the old PR #30 failure and demonstrates a valid
-current continuation chain without weakening the guard. The exact old-head reproduction used a
-detached worktree and removed it after capture; the current branch was never switched. Full CI and
-the repository-wide quality gates remain separate evidence classes.
+A later Wave 9 architecture rerun at continuation head `af767ce772d2bb6e05cd1a8403de9e5f86ea7e00`
+correctly failed because the intervening `docs/DECISION_LOG.md` change is not classified as
+evidence-only by the architecture policy. To preserve that strict policy, the canonical clean
+benchmark was run again at that head: `wave9_real_media_slice_af767ce772d2.{json,md}` records new
+genuine N=3 measurements. The `4d3d7194` artifact now supersedes to `af767ce7`; all earlier links
+remain intact. Final validation must be rerun after committing these evidence-only changes.
+
+The old-head detached reproduction independently found the original PR #30 failure; the current
+branch was never switched. Full CI and repository-wide quality gates remain separate evidence
+classes.
