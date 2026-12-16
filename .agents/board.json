@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-16T07:27:49Z",
+  "updated_at": "2026-12-16T07:32:41Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10293,7 +10293,7 @@
       "title_fa": "تولیدی‌سازی هشت موتور نگار (امواج ۰ تا ۷): دسترسی صادقانه، سیم‌کشی canonical، دروازه‌ها",
       "zone": "nagar-eight-engine",
       "priority": "P0",
-      "status": "active",
+      "status": "active_in_review",
       "scope": "Deliver EIGHT_ENGINE_BASELINE + TRUTH_MATRIX + ADRs; wire all eight engines (AETHEL/TITAN/ATLAS/MORPHEUS/CHRONOS/OMEGA/VERITAS/PROMETHEUS) through the canonical CommandBus/Queue/Worker path (no second queue); honest UI reachability; per-engine adversarial tests + >=1 real-compute execution each; 7 Wave-7 gates (ruff, mypy --strict, pytest>=95%, architecture, mutation kill=100% in isolated worktree, benchmark N=3 tiered, green CI at exact PR head).",
       "scope_fa": "تحویل داک‌های مرجع، سیم‌کشی هر هشت موتور از مسیر CommandBus/Queue/Worker بدون صف دوم، دسترسی صادقانه UI، تست adversarial و حداقل یک اجرای real-compute برای هر موتور، و هفت دروازه Waves 7 با merge فقط از طریق gh pr merge --merge --match-head-commit و تأیید انسانی.",
       "prerequisites": [],
@@ -10317,8 +10317,10 @@
       "claimed_at": "2026-12-15T19:19:55Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "",
-      "generation": 1
+      "note": "PR #29 opened against main @ 5e9f031c (branch arena/b66f3795-nexus-ai-agent, head d6755d92): G-02/G-03 closed via Option D (federation ops registered in build_production_registry, 102 ops, bare 94), execute-engine queue producer + verified handler, mission docs delivered. Full-suite evidence in the PR body; nagar --check GREEN; board referee exit 0 for all 30 files. docs/README.md index rows deferred until wave10 lease expiry (2026-12-16T08:05:35Z) — that path is fenced by task-wave10-merkle-root-promote-odd-20261215.",
+      "generation": 1,
+      "pr": 29,
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/29"
     }
   ],
   "deferred_log": [
