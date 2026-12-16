@@ -10385,7 +10385,7 @@
         "tests/unit/api/test_studio_federation_inline_offload.py",
         "tests/unit/api/test_studio_federation_execution_lifecycle.py",
         "tests/unit/api/test_studio_federation_validation_branches.py",
-        "docs/audits/benchmarks",
+        "docs/audits/benchmarks/",
         "tests/unit/test_api_app_lifespan.py",
         "tests/unit/test_nagar_federation_surface.py",
         "docs/DECISION_LOG.md",
