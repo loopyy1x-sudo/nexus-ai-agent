@@ -389,10 +389,12 @@ def test_d5_d6_d7_d8_d9_d10_d11_end_to_end_invariants() -> None:
     )
     assert nondet_rep.verdict == DeterministicReplayVerdict.NON_DETERMINISTIC_DRIFT
 
-    # D8: all 102 production operations have strict extra="forbid" Pydantic v2 input models
+    # D8: all 106 production operations have strict extra="forbid" Pydantic v2 input models
+    # (102 after the eight-engine producer, 106 once the recovered vision_portrait /
+    # vision_scene packs register their four catalogue operations)
     prod_reg = build_production_registry()
     op_ids = prod_reg.list_operations()
-    assert len(op_ids) == 102
+    assert len(op_ids) == 106
     for op_id in op_ids:
         spec = prod_reg.get_spec(op_id)
         assert spec.input_model.model_config.get("extra") == "forbid", op_id
