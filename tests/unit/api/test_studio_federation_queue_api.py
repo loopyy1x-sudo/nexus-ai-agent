@@ -207,6 +207,47 @@ def test_a_malformed_job_id_is_400(wired: InProcessJobQueue, job_id: str) -> Non
     assert exc.value.detail == "invalid_job_id"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        "typed_failure:federation_media_invalid_payload",
+        "verification_failed:missing_artifact",
+        "promotion_failed:promotion_not_performed",
+    ],
+)
+def test_a_typed_error_code_is_reported_as_is(error: str) -> None:
+    assert surface._public_error(error) == error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "FileNotFoundError: [Errno 2] No such file or directory: '/srv/secret/run-1/x.wav'",
+        "no handler registered for job type creative.federation.golden_media_execute",
+        "Traceback (most recent call last): ...",
+        "",
+        None,
+    ],
+)
+def test_a_raw_error_is_never_forwarded_to_a_client(error: object) -> None:
+    """A raw exception string can carry a path or an internal detail."""
+    assert surface._public_error(error) in (None, "job_failed")
+
+
+def test_reading_a_crashed_job_leaks_no_detail(wired: InProcessJobQueue) -> None:
+    """The queue's own structural failure carries text; the route must not relay it."""
+    job_id = asyncio.run(
+        wired.enqueue(
+            job_type=_JOB_TYPE,
+            idempotency_key="crashed",
+            payload={"workspace_root": "/tmp/x"},
+        )
+    )
+    state = asyncio.run(surface.read_golden_media_job(job_id))
+    assert state["error"] in (None, "job_failed")
+    assert "/" not in str(state["error"])
+
+
 def test_artifact_facts_are_digests_and_sizes_never_paths() -> None:
     """The projection cannot leak a filesystem path even if the block carries one."""
     facts = surface._artifact_facts(

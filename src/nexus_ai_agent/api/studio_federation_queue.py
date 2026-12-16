@@ -65,6 +65,11 @@ _IDEMPOTENCY_HEADER = "idempotency-key"
 _MAX_IDEMPOTENCY_KEY_LENGTH = 200
 _JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
+#: ``error`` spellings that are stable codes.  Anything else is a raw exception
+#: string, which can carry a filesystem path or an internal detail, so the route
+#: replaces it with a constant instead of forwarding it to a client.
+_PUBLIC_ERROR_PREFIXES = ("typed_failure:", "verification_failed:", "promotion_failed:")
+
 
 def _fingerprint(body: object) -> str:
     """A stable digest of one normalised request (sorted keys, no whitespace)."""
@@ -96,6 +101,13 @@ def _submission_payload(
         "frame_count": body["frame_count"],
         "request_fingerprint": fingerprint,
     }
+
+
+def _public_error(error: object) -> str | None:
+    """The persisted error, but only when it is a stable code (never a trace)."""
+    if not isinstance(error, str) or not error:
+        return None
+    return error if error.startswith(_PUBLIC_ERROR_PREFIXES) else "job_failed"
 
 
 def _idempotency_key(request: Request, fingerprint: str) -> str:
@@ -187,7 +199,7 @@ async def read_golden_media_job(job_id: str) -> dict[str, object]:
         "passport_digest": result.get("passport_digest"),
         "sealed_artifact_digest": result.get("sealed_artifact_digest"),
         "artifact": artifact,
-        "error": facts.error,
+        "error": _public_error(facts.error),
         "created_at": facts.created_at,
         "state_url": f"/api/studio/v2/federation/jobs/{facts.job_id}",
     }
@@ -196,7 +208,7 @@ async def read_golden_media_job(job_id: str) -> dict[str, object]:
 def _artifact_facts(verification: Mapping[str, object]) -> dict[str, object]:
     """The queue-verified artifact identity (digests and sizes, never paths)."""
     return {
-        "kind": "otio",
+        "kind": verification.get("artifact_kind", "otio"),
         "sha256": verification.get("sha256"),
         "size_bytes": verification.get("size_bytes"),
         "artifact_set": verification.get("artifact_set"),
