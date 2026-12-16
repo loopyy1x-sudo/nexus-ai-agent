@@ -14,7 +14,7 @@
 The five levels, quoted verbatim from `truth.py::LADDER`:
 
 * **L0** — design: a contract exists — the row appears in the product catalogue (docs/NAGAR_70_OPERATIONS_TDD.md pack tables) or a registered OperationSpec
-* **L1** — code: registered in build_runtime_registry() and domain-ready (typed input model with extra="forbid", a named non-lambda handler, deterministic=True)
+* **L1** — code: registered in build_production_registry() and domain-ready (typed input model with extra="forbid", a named non-lambda handler, deterministic=True)
 * **L2** — reachable: a live user-facing entrypoint (Telegram command → worker map, or /slideshow service) names the operation
 * **L3** — operational: L2 and executable proof — the test suite executes the operation (dispatch/handler/service call sites) or the recorded proof registry carries an execution proof for it
 * **L4** — production-like: L3 and a recorded artifact proof and a production-like measurement; NO repository source defines or measures production-like today, so this engine never emits L4

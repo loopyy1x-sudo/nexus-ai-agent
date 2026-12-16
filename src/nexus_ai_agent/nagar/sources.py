@@ -106,6 +106,10 @@ _PACK_MODULES = (
     # OPERATION_* constants in the engine capability layer, so the declaration
     # scan and the runtime registry stay bidirectionally pinned.
     "nexus_ai_agent.creative.studio.engine_capabilities",
+    # Eight-engine reachability: the flagship federation executions declare
+    # their ids beside the verifications so parity covers both halves of the
+    # fleet's surface — verify and execute.
+    "nexus_ai_agent.creative.federation.engine_operations",
 )
 
 #: The studio core module scanned for ``operation_id=`` literals.

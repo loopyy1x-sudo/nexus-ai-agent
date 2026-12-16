@@ -206,7 +206,7 @@ def render_reconciliation(projection: dict[str, Any]) -> str:
         "|---|---|---|",
         f"| product catalogue | {recon['catalog_count']} | rows of the pack tables "
         f"in `{sources.CATALOG_PATH}` |",
-        f"| runtime registry | {recon['runtime_count']} | `build_runtime_registry()` |",
+        f"| runtime registry | {recon['runtime_count']} | `build_production_registry()` |",
         f"| overlap | {recon['overlap_count']} | catalogue ∩ registry |",
         f"| missing | {recon['missing_count']} | catalogue − registry |",
         f"| runtime-only | {recon['runtime_only_count']} | registry − catalogue |",

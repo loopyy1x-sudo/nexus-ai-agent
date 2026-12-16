@@ -503,6 +503,7 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
     the historical unverified semantics.
     """
     from nexus_ai_agent.creative.federation.worker_adapter import (
+        federation_engine_execute_verifier,
         federation_golden_pipeline_verifier,
     )
     from nexus_ai_agent.creative.storyboard_jobs import storyboard_render_verifier
@@ -519,6 +520,7 @@ def default_artifact_verifiers() -> dict[str, ArtifactVerifier]:
         "story": story_verifier,
         "pdf_extract": pdf_extract_verifier,
         "creative.federation.golden_pipeline": federation_golden_pipeline_verifier,
+        "creative.federation.engine_execute": federation_engine_execute_verifier,
     }
 
 

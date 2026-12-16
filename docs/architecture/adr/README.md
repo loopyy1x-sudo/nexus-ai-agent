@@ -24,6 +24,7 @@ This directory holds **decisions about how the architecture documentation and it
 | [0011](0011-restricted-shell-flag-grammar.md) | The restricted shell validates an argument grammar, not a list of forbidden options | accepted | 2026-09-27 |
 | [0012](0012-local-first-llamaindex-retrieval.md) | Knowledge-retrieval documentation is a living view enforced by a named fitness test | accepted | 2026-10-23 |
 | [0014](0014-repository-authority.md) | `loopyy1x-sudo/nexus-ai-agent` is the single repository authority; its tree board is the only board | accepted | 2026-12-12 |
+| [0015](0015-eight-engine-truth-reachability.md) | Engine truth is a measured reachability ladder, not a declaration | accepted | 2026-12-15 |
 
 ## Rules
 
