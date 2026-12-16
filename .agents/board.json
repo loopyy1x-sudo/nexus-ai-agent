@@ -214,6 +214,15 @@
       ]
     },
     {
+      "id": "nagar-truth-revalidation",
+      "description": "NAGAR operation and eight-engine truth revalidation documentation and architecture guard",
+      "paths": [
+        "docs/audits/EIGHT_ENGINE_BASELINE.md",
+        "docs/audits/EIGHT_ENGINE_TRUTH_MATRIX.md",
+        "tests/architecture/test_nagar_truth_revalidation.py"
+      ]
+    },
+    {
       "id": "e2e-deploy",
       "description": "Deployment smoke + runbooks",
       "paths": [
