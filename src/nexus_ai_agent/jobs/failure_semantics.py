@@ -81,6 +81,14 @@ TYPED_CODE_CLASSES: dict[str, FailureClass] = {
     "ffmpeg_unavailable": FailureClass.RETRYABLE,
     "image_generation_failed": FailureClass.RETRYABLE,
     "internal": FailureClass.RETRYABLE,
+    # NEF golden media lane: the stored payload cannot address a run (a missing
+    # workspace root, an out-of-range loudness/frame count). The request must
+    # change, so a retry repeats the identical refusal.
+    "federation_media_invalid_payload": FailureClass.TERMINAL,
+    # The pipeline sealed a digest that its own durable asset does not have, or
+    # published no durable asset at all: a deterministic disagreement between the
+    # verdict and the bytes, so the identical retry repeats it.
+    "federation_media_artifact_set_unusable": FailureClass.TERMINAL,
 }
 
 #: Independent-verification ``reason_code``s (``jobs/verification.py`` plus the
@@ -108,6 +116,14 @@ VERIFICATION_REASON_CLASSES: dict[str, FailureClass] = {
     "outside_expected_root": FailureClass.TERMINAL,
     "unexpected_artifact_path": FailureClass.TERMINAL,
     "typed_user_failure": FailureClass.TERMINAL,
+    # NEF golden media lane. A verdict that is not PASS is a deterministic
+    # property of these inputs (TERMINAL); a sealed digest that no longer
+    # matches the bytes on disk, or an artifact set that lost a member, is
+    # damage that one clean re-execution re-proves (RETRYABLE) — the run
+    # workspace is fresh per attempt, so the retry cannot inherit the damage.
+    "federation_seal_not_pass": FailureClass.TERMINAL,
+    "federation_sealed_digest_mismatch": FailureClass.RETRYABLE,
+    "federation_artifact_set_incomplete": FailureClass.RETRYABLE,
 }
 
 #: Transient OS errors — the "temporary IO" row of the classification table.

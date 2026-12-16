@@ -16,13 +16,15 @@ from nexus_ai_agent.jobs.verification import VerificationOutcome
 from nexus_ai_agent.worker import default_job_handlers
 
 #: The verified job types this repository promises (task-178 + task-180 + the
-#: NEF golden pipeline, whose sealed verdict is re-checked structurally, +
-#: the flagship engine execution whose claim is re-measured against the
-#: artifact bytes while the workspace still holds them).
+#: NEF golden pipeline, whose sealed verdict is re-checked structurally, + the
+#: flagship engine execution whose claim is re-measured against the artifact
+#: bytes while the workspace still holds them, + the parameterised federation
+#: media run, whose delivered set is re-measured from disk).
 EXPECTED_VERIFIED_JOB_TYPES = frozenset(
     {
         "creative.federation.golden_pipeline",
         "creative.federation.engine_execute",
+        "creative.federation.golden_media_execute",
         "creative_render",
         "slideshow_render",
         "story",

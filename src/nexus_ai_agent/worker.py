@@ -29,6 +29,9 @@ def default_job_handlers() -> dict[str, JobHandler]:
     Composition roots register the full map so a resumed job always finds
     its handler, regardless of which process drains the queue.
     """
+    from nexus_ai_agent.creative.federation.media_jobs import (
+        federation_golden_media_execute_job,
+    )
     from nexus_ai_agent.creative.federation.worker_adapter import (
         federation_engine_execute_job,
         federation_golden_pipeline_job,
@@ -56,6 +59,10 @@ def default_job_handlers() -> dict[str, JobHandler]:
         # through the canonical chain (bus factory → CommandBus → registered
         # OperationSpec → fleet adapter). Same heavy-import rule as above.
         "creative.federation.engine_execute": federation_engine_execute_job,
+        # NAGAR-8E follow-up: the *parameterised* golden media run. This is the
+        # producer the Studio HTTP surface submits to, so the heavy pipeline
+        # executes on the queue instead of inside a request.
+        "creative.federation.golden_media_execute": federation_golden_media_execute_job,
     }
 
 
