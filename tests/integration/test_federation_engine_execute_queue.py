@@ -59,8 +59,12 @@ _ENGINE_PARAMETERS: dict[str, dict[str, object]] = {
     "titan": {
         "target_duration": "1/4",
         "passes": [
-            {"pass_id": "story_layout", "status": "PROPOSED", "duration": "1/4",
-             "input_asset_digests": []},
+            {
+                "pass_id": "story_layout",
+                "status": "PROPOSED",
+                "duration": "1/4",
+                "input_asset_digests": [],
+            },
         ],
     },
     "atlas": {"sigma_t_per_m": [0.2, 0.3, 0.15], "width": 24, "height": 12},

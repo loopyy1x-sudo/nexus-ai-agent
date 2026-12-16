@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -222,7 +222,10 @@ def plan_execution(
     asset_root = f"{root}/assets"
     staging_root = f"{root}/staging"
 
-    parameters = jsonable_value(dict(payload.parameters))
+    # jsonable_value projects onto exact JSON types; for a Mapping input the
+    # projection is a dict, which both parameter fields require (mypy cannot
+    # see that narrowing through the object return type).
+    parameters = cast("dict[str, Any]", jsonable_value(dict(payload.parameters)))
     request = EngineExecutionRequest(
         execution_id=execution_id,
         project_id=project_id,

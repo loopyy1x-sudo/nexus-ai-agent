@@ -786,7 +786,9 @@ def build_projection(
                 },
                 {
                     "source": "runtime_registry",
-                    "path": "nexus_ai_agent.creative.production_runtime.build_production_registry()",
+                    "path": (
+                        "nexus_ai_agent.creative.production_runtime.build_production_registry()"
+                    ),
                 },
                 {
                     "source": "executable_surface",

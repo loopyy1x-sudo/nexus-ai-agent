@@ -226,9 +226,9 @@ async def federation_engine_execute_job(payload: dict[str, object]) -> dict[str,
         # across a redelivery, safe by construction (hash hex, never the
         # raw key), and ephemeral by design — the engine claim, not the
         # project, is what the job publishes.
-        project_id = "fed-exec-" + hashlib.sha256(
-            typed.idempotency_key.encode("utf-8")
-        ).hexdigest()[:32]
+        project_id = (
+            "fed-exec-" + hashlib.sha256(typed.idempotency_key.encode("utf-8")).hexdigest()[:32]
+        )
         project = new_project(
             project_id,
             "federation-engine-execution",
@@ -300,7 +300,11 @@ def federation_engine_execute_verifier(
             {"reason": f"payload_invalid: {type(exc).__name__}: {exc}"[:300]},
         )
     if not isinstance(result, Mapping):
-        return refuse(REASON_NO_CLAIM, {"reason": "result is not a mapping"})
+        # ArtifactVerifier types result as dict, but the guard stays: an
+        # untyped caller can hand the registry anything at runtime.
+        return refuse(  # type: ignore[unreachable]
+            REASON_NO_CLAIM, {"reason": "result is not a mapping"}
+        )
     if result.get("success") is not True:
         return refuse(REASON_NO_CLAIM, {"reason": "handler reported no claim"})
 
@@ -423,7 +427,9 @@ def federation_engine_execute_verifier(
             "evidence_digest": evidence_digest,
             "candidate_artifact_digest": digest,
             "artifact_remeasured": bool(
-                status == "SUCCEEDED" and isinstance(artifact_path, str) and Path(artifact_path).is_file()
+                status == "SUCCEEDED"
+                and isinstance(artifact_path, str)
+                and Path(artifact_path).is_file()
             ),
         },
     )

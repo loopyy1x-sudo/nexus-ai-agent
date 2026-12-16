@@ -43,8 +43,8 @@ from nexus_ai_agent.creative.federation.contracts import (
 )
 from nexus_ai_agent.creative.federation.engine_contracts import (
     ENGINE_OPERATION,
-    FLEET_MANIFEST_ID,
     FLAGSHIP_ENGINE_IDS,
+    FLEET_MANIFEST_ID,
     OPERATION_ENGINE,
     EngineExecuteInput,
     UnknownEngineError,
@@ -57,7 +57,6 @@ from nexus_ai_agent.creative.federation.engine_operations import (
     FEDERATION_DOMAIN,
     register_engine_execute_operations,
 )
-from nexus_ai_agent.creative.studio.capabilities import CapabilityRegistry
 from nexus_ai_agent.creative.federation.worker_adapter import (
     FEDERATION_ENGINE_EXECUTE_JOB_TYPE,
     federation_engine_execute_job,
@@ -68,9 +67,9 @@ from nexus_ai_agent.creative.render_jobs import (
     FEDERATION_ENGINE_EXECUTION_OPERATIONS,
     build_job_bus,
 )
+from nexus_ai_agent.creative.studio.capabilities import CapabilityRegistry
 from nexus_ai_agent.creative.studio.models import (
     CommandExecutionError,
-    CommandValidationError,
     Timeline,
     TypedCommand,
     new_project,
@@ -85,6 +84,7 @@ def _job_bus(operation: str) -> object:
         Timeline(timeline_id="fed-test-tl", duration_us=0),
     )
     return build_job_bus(project, operation=operation)
+
 
 # --------------------------------------------------------------------------- #
 # Contracts: closed set + stable plan
@@ -299,9 +299,7 @@ def test_the_fleet_manifest_table_matches_the_real_fleet() -> None:
 def test_the_opt_in_set_is_the_closed_eight() -> None:
     # The literal must match the closed operation set exactly: an engine
     # executing outside this set is an experiment, never this job.
-    assert FEDERATION_ENGINE_EXECUTION_OPERATIONS == frozenset(
-        ENGINE_EXECUTE_OPERATION.values()
-    )
+    assert FEDERATION_ENGINE_EXECUTION_OPERATIONS == frozenset(ENGINE_EXECUTE_OPERATION.values())
     for operation_id in FEDERATION_ENGINE_EXECUTION_OPERATIONS:
         assert operation_id.startswith("federation.")
         assert operation_id.endswith("_execute")
@@ -328,8 +326,12 @@ _ENGINE_PARAMETERS: dict[str, dict[str, object]] = {
     "titan": {
         "target_duration": "1/4",
         "passes": [
-            {"pass_id": "story_layout", "status": "PROPOSED", "duration": "1/4",
-             "input_asset_digests": []},
+            {
+                "pass_id": "story_layout",
+                "status": "PROPOSED",
+                "duration": "1/4",
+                "input_asset_digests": [],
+            },
         ],
     },
     "atlas": {"sigma_t_per_m": [0.2, 0.3, 0.15], "width": 24, "height": 12},
@@ -414,7 +416,9 @@ def test_the_job_executes_real_compute_for_every_flagship(engine: str, tmp_path:
 
     workspace = tmp_path / engine
     (workspace / "staging").mkdir(parents=True)
-    result = asyncio.run(federation_engine_execute_job(_payload_for(engine, workspace, f"job-{engine}")))
+    result = asyncio.run(
+        federation_engine_execute_job(_payload_for(engine, workspace, f"job-{engine}"))
+    )
 
     assert result["success"] is True, result
     assert result["engine_id"] == FLEET_MANIFEST_ID[engine]
@@ -447,7 +451,9 @@ def test_the_job_executes_real_compute_for_every_flagship(engine: str, tmp_path:
 def test_the_job_refuses_unknown_and_malformed_payloads() -> None:
     import asyncio
 
-    refused = asyncio.run(federation_engine_execute_job({"engine": "hyperion", "idempotency_key": "k"}))
+    refused = asyncio.run(
+        federation_engine_execute_job({"engine": "hyperion", "idempotency_key": "k"})
+    )
     assert refused["success"] is False
     assert refused["error_code"] == "federation_invalid_payload"
 
@@ -665,7 +671,9 @@ def test_the_verifier_refuses_results_that_are_not_claims(result: object) -> Non
 
 def test_the_verifier_refuses_an_invalid_payload() -> None:
     payload, result = _real_success("atlas")
-    outcome = federation_engine_execute_verifier({"engine": "hyperion", "idempotency_key": "k"}, result)
+    outcome = federation_engine_execute_verifier(
+        {"engine": "hyperion", "idempotency_key": "k"}, result
+    )
     assert outcome.ok is False
     assert outcome.reason_code == "success_without_artifact_claim"
 
@@ -677,7 +685,9 @@ class _StubQueue:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict[str, object]]] = []
 
-    async def enqueue(self, *, job_type: str, idempotency_key: str, payload: dict[str, object]) -> str:
+    async def enqueue(
+        self, *, job_type: str, idempotency_key: str, payload: dict[str, object]
+    ) -> str:
         self.calls.append((job_type, idempotency_key, payload))
         return "job-stub-1"
 
@@ -723,7 +733,9 @@ def test_the_endpoint_enqueues_on_the_canonical_queue(monkeypatch: pytest.Monkey
     from nexus_ai_agent.api.studio_federation import execute_engine
 
     queue = _stub_registry(monkeypatch)
-    response = asyncio_run(execute_engine({"engine": "atlas", "parameters": {"sigma_t_per_m": [0.1] * 3}}))
+    response = asyncio_run(
+        execute_engine({"engine": "atlas", "parameters": {"sigma_t_per_m": [0.1] * 3}})
+    )
 
     assert response["job_id"] == "job-stub-1"
     assert response["engine"] == "atlas"

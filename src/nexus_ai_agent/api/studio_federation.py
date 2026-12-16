@@ -173,7 +173,9 @@ async def execute_golden_pipeline(
 
 
 @router.post("/execute-engine", dependencies=[Depends(require_studio_caller)])
-async def execute_engine(payload: Mapping[str, object] = Body(default_factory=dict)) -> dict[str, object]:
+async def execute_engine(
+    payload: Mapping[str, object] = Body(default_factory=dict),
+) -> dict[str, object]:
     """Enqueue one flagship engine execution on the canonical job queue.
 
     This is the producer half of the eight-engine reachability path: the
@@ -227,9 +229,7 @@ async def execute_engine(payload: Mapping[str, object] = Body(default_factory=di
     except Exception as error:  # noqa: BLE001 - queue internals must not leak
         log_api_failure("ENGINE_ENQUEUE_FAILED", error)
         shutil.rmtree(workspace, ignore_errors=True)
-        raise HTTPException(
-            status_code=500, detail=safe_detail("ENGINE_ENQUEUE_FAILED")
-        ) from error
+        raise HTTPException(status_code=500, detail=safe_detail("ENGINE_ENQUEUE_FAILED")) from error
     return {
         "job_id": job_id,
         "idempotency_key": typed.idempotency_key,
