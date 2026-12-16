@@ -406,6 +406,21 @@ class Settings(BaseSettings):
         default="",
         validation_alias="NEXUS_API_CORS_ORIGINS",
     )
+    # The synthetic federation diagnostic uses a small dedicated worker pool:
+    # each admitted request creates its own temporary media workspace and does
+    # CPU-heavy verification. Admission is fail-fast (no pending request queue).
+    federation_diagnostic_workers: int = Field(
+        default=2,
+        ge=1,
+        le=4,
+        validation_alias="NEXUS_FEDERATION_DIAGNOSTIC_WORKERS",
+    )
+    federation_diagnostic_shutdown_grace_seconds: float = Field(
+        default=5.0,
+        ge=0.0,
+        le=60.0,
+        validation_alias="NEXUS_FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_SECONDS",
+    )
     # Fail-closed: unset/empty disables mutating dashboard API endpoints
     # (currently POST /creative/video-edit answers 503 "Security
     # configuration incomplete"). When set, requests must be signed with

@@ -8,6 +8,7 @@ directly so the whole-file coverage reaches the floor.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -20,6 +21,7 @@ from fastapi import FastAPI, HTTPException
 # every later self-check run (the queued golden job) inherits it.
 import nexus_ai_agent.creative.federation.self_check  # noqa: F401,E402
 from nexus_ai_agent.api.studio_federation import (
+    FederationDiagnosticExecutor,
     _identifier,
     _parse_body,
     _require_tenant_scope,
@@ -163,8 +165,9 @@ def test_require_tenant_scope_accepts_match_or_absent() -> None:
 # execute_golden_pipeline error mapping + install_federation_routes
 # --------------------------------------------------------------------------- #
 class _FakeRequest:
-    def __init__(self, tenant: str | None) -> None:
+    def __init__(self, tenant: str | None, executor: FederationDiagnosticExecutor) -> None:
         self._headers = {"x-nexus-tenant": tenant} if tenant is not None else {}
+        self.app = SimpleNamespace(state=SimpleNamespace(federation_diagnostic_executor=executor))
 
     def headers_get(self, key: str) -> str | None:
         return self._headers.get(key)
@@ -172,6 +175,13 @@ class _FakeRequest:
     @property
     def headers(self):  # type: ignore[override]
         return self._headers
+
+
+@pytest.fixture
+def diagnostic_executor():
+    executor = FederationDiagnosticExecutor(max_workers=1, shutdown_grace_seconds=1.0)
+    yield executor
+    asyncio.run(executor.shutdown())
 
 
 def _run(coro):
@@ -189,6 +199,7 @@ def test_install_federation_routes_mounts_the_router() -> None:
 
 def test_execute_golden_pipeline_maps_valueerror_to_400(
     monkeypatch: pytest.MonkeyPatch,
+    diagnostic_executor: FederationDiagnosticExecutor,
 ) -> None:
     def _raise_valueerror(*args, **kwargs):
         raise ValueError("bad workspace path")
@@ -197,7 +208,7 @@ def test_execute_golden_pipeline_maps_valueerror_to_400(
         "nexus_ai_agent.creative.federation.golden_pipelines.run_golden_media_pipeline_v1",
         _raise_valueerror,
     )
-    request = _FakeRequest("tenant-nexus")
+    request = _FakeRequest("tenant-nexus", diagnostic_executor)
     with pytest.raises(HTTPException) as exc:
         _run(
             execute_golden_pipeline(
@@ -215,6 +226,7 @@ def test_execute_golden_pipeline_maps_valueerror_to_400(
 
 def test_execute_golden_pipeline_maps_oserror_to_400(
     monkeypatch: pytest.MonkeyPatch,
+    diagnostic_executor: FederationDiagnosticExecutor,
 ) -> None:
     def _raise_oserror(*args, **kwargs):
         raise OSError("workspace unwritable")
@@ -223,7 +235,7 @@ def test_execute_golden_pipeline_maps_oserror_to_400(
         "nexus_ai_agent.creative.federation.golden_pipelines.run_golden_media_pipeline_v1",
         _raise_oserror,
     )
-    request = _FakeRequest("tenant-nexus")
+    request = _FakeRequest("tenant-nexus", diagnostic_executor)
     with pytest.raises(HTTPException) as exc:
         _run(
             execute_golden_pipeline(
@@ -241,6 +253,7 @@ def test_execute_golden_pipeline_maps_oserror_to_400(
 
 def test_execute_golden_pipeline_maps_goldenpipelineerror_to_409(
     monkeypatch: pytest.MonkeyPatch,
+    diagnostic_executor: FederationDiagnosticExecutor,
 ) -> None:
     from nexus_ai_agent.creative.federation.golden_pipelines import GoldenPipelineError
 
@@ -251,7 +264,7 @@ def test_execute_golden_pipeline_maps_goldenpipelineerror_to_409(
         "nexus_ai_agent.creative.federation.golden_pipelines.run_golden_media_pipeline_v1",
         _raise_golden,
     )
-    request = _FakeRequest("tenant-nexus")
+    request = _FakeRequest("tenant-nexus", diagnostic_executor)
     with pytest.raises(HTTPException) as exc:
         _run(
             execute_golden_pipeline(

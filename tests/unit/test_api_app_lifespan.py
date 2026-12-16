@@ -70,8 +70,10 @@ async def test_lifespan_acquires_resumes_then_shuts_down_on_exit(
 
     async with api_app_module._api_lifespan(api_app_module.app):
         assert queue.calls == ["acquire", "resume"]
+        assert api_app_module.app.state.federation_diagnostic_executor.is_closing is False
 
     assert queue.calls == ["acquire", "resume", "shutdown"]
+    assert not hasattr(api_app_module.app.state, "federation_diagnostic_executor")
 
 
 async def test_ownership_conflict_is_fatal_and_recovers_nothing(

@@ -243,3 +243,16 @@ Dependencies installed into the throwaway `.venv` to make E4–E7 runnable (all 
 - **Directive SHA mismatch:** reference `7671b987…` is superseded by `ad66855056`.
 
 Continuation instructions and the next-slice checklist are in `PROGRESS.md` beside this file.
+
+## Continuation addendum — Wave 9 provenance (2026-12-16)
+
+An independent detached-worktree run at the actual open PR #30 head
+`2eece394c485b90db751a94a1b44ff30ad429c79` reproduced the Wave 9 architecture failure:
+`PYTHONPATH=src python -m pytest -q tests/architecture/test_wave9_benchmark_evidence.py`
+reported 9 passed and 1 failed, in
+`test_committed_artifacts_are_clean_tiered_and_head_bound`. The earliest committed artifact's
+chain terminates at `7671b9874171`, which is on current main but absent from PR #30's ancestry.
+This is a valid failure, not a benchmark measurement failure and not grounds to relax the test.
+The continuation must regenerate the real-media slice at its clean code head, link the old
+terminal artifact to that new source revision, and validate the complete chain on the final tree.
+The branch-local full run has not yet been produced at this addendum's writing.

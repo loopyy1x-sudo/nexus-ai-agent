@@ -138,17 +138,27 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """
     _app.state.lifespan_startup_complete = False
     from nexus_ai_agent.adapters.in_process_job_queue import QueueOwnershipError
+    from nexus_ai_agent.api.studio_federation import FederationDiagnosticExecutor
 
-    queue = get_creative_registry().queue
+    settings = get_settings()
+    diagnostic_executor = FederationDiagnosticExecutor(
+        max_workers=settings.federation_diagnostic_workers,
+        shutdown_grace_seconds=settings.federation_diagnostic_shutdown_grace_seconds,
+    )
+    _app.state.federation_diagnostic_executor = diagnostic_executor
+    queue = None
+    queue_owned = False
     try:
-        await queue.acquire_ownership()
-    except QueueOwnershipError as exc:
-        logger.exception("api_queue_ownership_acquisition_failed")
-        raise RuntimeError(
-            "queue ownership could not be acquired; refusing to start the API"
-        ) from exc
-    try:
-        settings = get_settings()
+        queue = get_creative_registry().queue
+        try:
+            await queue.acquire_ownership()
+            queue_owned = True
+        except QueueOwnershipError as exc:
+            logger.exception("api_queue_ownership_acquisition_failed")
+            raise RuntimeError(
+                "queue ownership could not be acquired; refusing to start the API"
+            ) from exc
+
         asset_service = getattr(_app.state, "asset_library_service", None)
         asset_root = getattr(_app.state, "asset_library_root", None)
         asset_db = getattr(_app.state, "asset_library_db_path", None)
@@ -172,9 +182,16 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     finally:
         _app.state.lifespan_startup_complete = False
         try:
-            await queue.shutdown()
+            await diagnostic_executor.shutdown()
         except Exception:  # noqa: BLE001 — shutdown must not mask the exit path
-            logger.exception("api_queue_shutdown_failed")
+            logger.exception("api_federation_diagnostic_shutdown_failed")
+        if queue_owned and queue is not None:
+            try:
+                await queue.shutdown()
+            except Exception:  # noqa: BLE001 — shutdown must not mask the exit path
+                logger.exception("api_queue_shutdown_failed")
+        if getattr(_app.state, "federation_diagnostic_executor", None) is diagnostic_executor:
+            del _app.state.federation_diagnostic_executor
 
 
 app = FastAPI(title="NEXUS AI Dashboard", lifespan=_api_lifespan)

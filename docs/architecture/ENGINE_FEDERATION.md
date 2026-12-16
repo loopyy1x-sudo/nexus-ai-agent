@@ -43,12 +43,20 @@ were removed:
 | Surface | Entry point | Proving test |
 |---|---|---|
 | CLI | `python -m nexus_ai_agent.nagar --federation` → `_verify_federation()` prints one `FEDERATION:` evidence line per stage and exits non-zero unless the passport seals | `tests/unit/test_nagar_federation_surface.py::test_cli_federation_flag_prints_stage_evidence` |
-| Studio API | `POST /api/studio/v2/federation/execute-golden-pipeline` (`api/studio_federation.py`, mounted by `studio_web.py`) | `tests/unit/test_nagar_federation_surface.py::test_studio_router_projects_the_golden_pipeline` |
+| Studio API | `GET /api/studio/v2/federation/status` and `POST /api/studio/v2/federation/execute-golden-pipeline` (`api/studio_federation.py`, mounted by `studio_web.py`) share the lifespan-owned bounded diagnostic executor; overload is fail-fast `503` | `tests/unit/api/test_studio_federation_execution_lifecycle.py`, `tests/unit/api/test_studio_federation_inline_offload.py`, `tests/unit/test_api_app_lifespan.py`, `tests/unit/test_nagar_federation_surface.py::test_studio_federation_status_reports_the_sealed_verdict`, `::test_studio_golden_pipeline_executes_and_seals` |
 | Python | `creative.federation.self_check.run_federation_self_check` | `tests/unit/creative/federation/test_edge_cases.py::test_self_check_uses_an_explicit_workspace_root` |
 
 The API router is a separate module on purpose: `studio_web` must not import
 `creative`, so the projection lives in `api/studio_federation.py` and returns the
-report's JCS dictionary (digests and verdicts), never a filesystem path.
+report's JCS dictionary (digests and verdicts), never a filesystem path. Both
+synchronous diagnostic paths run in a dedicated executor with a validated worker
+cap (default 2, maximum 4), no pending admission queue, and a five-second default
+shutdown grace. A request cancellation does not release its slot or delete its
+workspace before the worker exits. Shutdown stops admission, drains for the
+configured grace, and reports any still-running Python threads without claiming
+to terminate them. This remains a synthetic diagnostic: deterministic self-check
+signing is not tenant approval or production authority, and the throwaway output
+is not a durable user artifact.
 
 ## 3. Laws
 
