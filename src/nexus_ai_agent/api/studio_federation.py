@@ -20,6 +20,7 @@ missing federation dependency.
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import tempfile
 from collections.abc import Mapping
@@ -132,7 +133,11 @@ async def execute_golden_pipeline(
     workspace = Path(tempfile.mkdtemp(prefix="nef-studio-golden-"))
     keyring: KeyProvider = self_check_keyring()
     try:
-        result = run_golden_media_pipeline_v1(
+        # The pipeline is synchronous and heavy. Run it off the event loop so the
+        # handler cannot starve every other request — the same offload the queued
+        # caller uses (``federation_golden_pipeline_job`` -> ``asyncio.to_thread``).
+        result = await asyncio.to_thread(
+            run_golden_media_pipeline_v1,
             workspace_root=workspace,
             keyring=keyring,
             project_id=body.project_id,
