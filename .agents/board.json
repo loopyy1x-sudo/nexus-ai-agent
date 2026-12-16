@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-16T07:32:41Z",
+  "updated_at": "2026-12-16T21:48:04Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10127,7 +10127,7 @@
       "title_fa": "نجات کار پارک‌شدهٔ G1 از PR #17 با rebase جراحی‌شده، اثبات سه باگ و اجباری‌کردن merge-gate در محافظت شاخه",
       "zone": "pr-repair-campaign",
       "priority": "P0",
-      "status": "active_in_review",
+      "status": "expired",
       "scope": "Cherry-pick the 16 code/test commits of arena/513b1ebe-nexus-ai-agent onto main in chronological order (dropping the 7 evidence/merge rebind commits), resolve the three docs conflicts additively, prove B1 loudness / B2 /image path key / B3 handle+exception leak RED-on-main then GREEN, regenerate OPERATION_TRUTH via the official command, bind a fresh Wave 9 benchmark artifact to the new head, and request merge-gate in main protection.",
       "prerequisites": [],
       "acceptance_criteria": [
@@ -10190,7 +10190,8 @@
         "why_fa": "هر دو PR به‌صورت افزایشی شواهد Wave 9 و فهرست docs/README.md را به‌روز می‌کنند، پس این هم‌پوشانی یک واقعیت هماهنگی است نه برخورد قصد. فایل مشترک wave9_real_media_slice_b62b7492eaa0 فقط یک superseded_by می‌پذیرد؛ پس PRی که دوم ادغام می‌شود باید زنجیره را از نوک PR اول ادامه دهد. این شاخه (به‌خاطر اجارهٔ قدیمی‌تر) اول ادغام می‌شود."
       },
       "note": "PR #25 open against main @ d3643058 (branch arena/g1-rebase-20261215). CI repair after 4bc68742 reddened `test` and `python-parity` (3.10/3.11/3.12): root cause 1 was structlog.testing.capture_logs binding the GLOBAL processors, so a sibling suite's configure_logging(WARNING) made fresh image_gen.log calls inherit the WARNING filter and drop the INFO cache events (empty capture) -- fixed at 07254ab8 by binding image_gen.log to a private LogCapture (NOTSET, cache off), verified 14 passed under the exact WARNING plugin. Root cause 2 was 4bc68742 touching tests/ (outside EVIDENCE_ONLY_PATHS), which invalidated the then-current artifact 6330f08f whose superseded_by was null -- fixed at 07254ab8 by running the benchmark at the clean code head, binding wave9_real_media_slice_07254ab8e03a, setting 6330f08f.superseded_by=07254ab8 and indexing docs/README.md, committed evidence-only as 5adf8900 (10 passed). Coding unchanged from the review point; the 16 cherry-picks, D-0051 renumber, RED->GREEN evidence (docs/audits/G1_RED_GREEN_EVIDENCE_2026-12-15.md), official OPERATION_TRUTH regeneration and merge-gate request stand. Additive docs overlap with PR #26 recorded in overlap_ack; g1 holds the earlier lease so this branch merges first. Waiting on CI.",
-      "generation": 1
+      "generation": 1,
+      "release_reason": "auto-released by gc at 2026-12-16T21:48:04Z (stale active_in_review lease)"
     },
     {
       "task": "task-wave10-merkle-root-promote-odd-20261215",
@@ -10198,7 +10199,7 @@
       "title_fa": "اثبات ترکیب Wave 10: برگ فرد به‌جای تکرار برگ آخر ارتقا می‌یابد و درخت خالی خطای نوع‌دار می‌دهد",
       "zone": "pr-repair-campaign",
       "priority": "P1",
-      "status": "active_in_review",
+      "status": "expired",
       "scope": "creative/composition/verifier.py::_merkle_root pairs an odd level's last node with itself, so root(A,B,C) == root(A,B,C,C) for the integrity root and for the HMAC-keyed root, and an empty leaf list raises a bare IndexError. Replace the duplicate-last pairing with the RFC 6962 promote-odd row rule (identical to the largest-power-of-two split every other Merkle implementation in the tree uses), raise CompositionVerificationError on an empty tree, keep the duration_sum anchor byte-identical for the w10x campaign, record D-0052, and rebind the head-bound Wave 9 artifact chain to the new clean code head.",
       "scope_fa": "تابع _merkle_root در verifier ترکیب، برگ آخرِ سطح فرد را با خودش جفت می‌کند؛ در نتیجه root(A,B,C) با root(A,B,C,C) برابر است (هم برای ریشهٔ یکپارچگی و هم برای ریشهٔ HMAC) و ورودی خالی IndexError خام می‌دهد. جفت‌سازی تکراری با قاعدهٔ ارتقای گرهٔ فرد (همان تقسیم در بزرگ‌ترین توان دو که سایر پیاده‌سازی‌های مرکل در مخزن دارند) جایگزین می‌شود، درخت خالی CompositionVerificationError می‌دهد، لنگر duration_sum دست‌نخورده می‌ماند، D-0052 ثبت می‌شود و زنجیرهٔ artifact مقیدبه‌HEAD موج ۹ روی سرِ کدِ تمیز دوباره بسته می‌شود.",
       "prerequisites": [],
@@ -10242,7 +10243,8 @@
       "note": "PR #26 opened at d3e0eedf. Fix 73e68649: promote-odd Merkle root (root(A,B,C) != root(A,B,C,C), unkeyed+keyed) and typed CompositionVerificationError on empty leaves; D-0052 appended; Wave 9 artifact pair wave9_real_media_slice_73e6864936d2.{json,md} bound to the clean code head, b62b7492 superseded_by set, docs/README.md rows added. Gates on 73e68649/d3e0eedf: w10x suite 22 passed, w10x harness 8 passed, w10_duration_conservation_ignored killed, ruff 0.16.8 clean, mypy file clean, nagar --check GREEN, truth doctor OK, board referee exit 0 for code+tests and exit 1 only for the three docs paths under g1's live PR #25 lease (additive overlap recorded in overlap_ack, owner-authorized).",
       "generation": 1,
       "pr": 26,
-      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/26"
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/26",
+      "release_reason": "auto-released by gc at 2026-12-16T21:48:04Z (stale active_in_review lease)"
     },
     {
       "task": "task-282-slice-5-provenance-reconcile-failure-test",
@@ -10293,7 +10295,7 @@
       "title_fa": "تولیدی‌سازی هشت موتور نگار (امواج ۰ تا ۷): دسترسی صادقانه، سیم‌کشی canonical، دروازه‌ها",
       "zone": "nagar-eight-engine",
       "priority": "P0",
-      "status": "active_in_review",
+      "status": "expired",
       "scope": "Deliver EIGHT_ENGINE_BASELINE + TRUTH_MATRIX + ADRs; wire all eight engines (AETHEL/TITAN/ATLAS/MORPHEUS/CHRONOS/OMEGA/VERITAS/PROMETHEUS) through the canonical CommandBus/Queue/Worker path (no second queue); honest UI reachability; per-engine adversarial tests + >=1 real-compute execution each; 7 Wave-7 gates (ruff, mypy --strict, pytest>=95%, architecture, mutation kill=100% in isolated worktree, benchmark N=3 tiered, green CI at exact PR head).",
       "scope_fa": "تحویل داک‌های مرجع، سیم‌کشی هر هشت موتور از مسیر CommandBus/Queue/Worker بدون صف دوم، دسترسی صادقانه UI، تست adversarial و حداقل یک اجرای real-compute برای هر موتور، و هفت دروازه Waves 7 با merge فقط از طریق gh pr merge --merge --match-head-commit و تأیید انسانی.",
       "prerequisites": [],
@@ -10320,7 +10322,45 @@
       "note": "PR #29 opened against main @ 5e9f031c (branch arena/b66f3795-nexus-ai-agent, head d6755d92): G-02/G-03 closed via Option D (federation ops registered in build_production_registry, 102 ops, bare 94), execute-engine queue producer + verified handler, mission docs delivered. Full-suite evidence in the PR body; nagar --check GREEN; board referee exit 0 for all 30 files. docs/README.md index rows deferred until wave10 lease expiry (2026-12-16T08:05:35Z) — that path is fenced by task-wave10-merkle-root-promote-odd-20261215.",
       "generation": 1,
       "pr": 29,
-      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/29"
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/29",
+      "release_reason": "auto-released by gc at 2026-12-16T21:48:04Z (stale active_in_review lease)"
+    },
+    {
+      "task": "task-nagar-truth-revalidation-20261216",
+      "title": "Revalidate NAGAR operation and eight-engine claims against current main",
+      "title_fa": "بازبینی ادعاهای عملیات و هشت موتور نگار بر اساس main فعلی",
+      "zone": "nagar-truth-revalidation",
+      "priority": "P1",
+      "status": "active",
+      "scope": "Refresh the stale eight-engine truth snapshots against current main without changing runtime behavior. Reconcile only operation-ID sets actually present in canonical OPERATION_TRUTH.json, distinguish catalog/runtime/surface/static suite evidence, and report per-engine registry, API/queue/worker/verifier path, real-compute test evidence and production certification separately. Preserve prior snapshots as historical evidence; do not touch docs/README.md or the active federation forensic report.",
+      "scope_fa": "بازبینی اسناد حقیقت هشت موتور بر اساس وضعیت فعلی، بدون تغییر رفتار runtime؛ تفکیک شواهد کاتالوگ، رجیستری، سطح کاربر، تست ایستا، اجرای واقعی و گواهی تولید؛ حفظ snapshotهای تاریخی و عدم تغییر گزارش فورنزیک فعال.",
+      "acceptance_criteria": [
+        "The two existing eight-engine documents explicitly identify their older base SHA as historical and provide a current-main revalidation section with exact source SHA, environment and timestamp.",
+        "Catalog/runtime sets are reconciled by operation ID from the generated truth projection; the 57/9/48/94/9 aggregate claims are not conflated with current set definitions when IDs are unavailable.",
+        "All eight flagship engines are individually classified for registered operation, canonical API→queue→worker→verifier reachability, executed output, independent verification, user-facing status, and production-certification status.",
+        "Real-compute integration evidence is run from the documented repository environment; retained artifacts are not implied when test workspaces are temporary.",
+        "No runtime lifecycle, registry, queue, policy, or execution authority is changed; no production readiness claim is made."
+      ],
+      "evidence_required": [
+        "Exact current base SHA and current branch; fetched GitHub PR/check baseline.",
+        "Current truth projection gate plus operation-ID reconciliation output.",
+        "Exact queue integration test command/output, and per-engine current source paths.",
+        "Ruff, scoped strict typing where applicable, docs/architecture focused tests, git diff --check, and board referee output.",
+        "Explicit limitations for aggregate-only historical claims and unavailable production runtime/artifact evidence."
+      ],
+      "exclusive_paths": [
+        "docs/audits/EIGHT_ENGINE_BASELINE.md",
+        "docs/audits/EIGHT_ENGINE_TRUTH_MATRIX.md",
+        "tests/architecture/test_nagar_truth_revalidation.py"
+      ],
+      "prerequisites": [],
+      "owner_hint": "arena/7f70017b-nexus-ai-agent",
+      "agent_branch": "arena/7f70017b-nexus-ai-agent",
+      "claimed_at": "2026-12-16T21:48:04Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": ""
     }
   ],
   "deferred_log": [
