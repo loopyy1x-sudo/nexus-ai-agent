@@ -1583,7 +1583,8 @@
         "tests/unit/api/test_studio_federation_execution_lifecycle.py",
         "tests/unit/api/test_studio_federation_validation_branches.py",
         "docs/audits/benchmarks",
-        "tests/unit/test_api_app_lifespan.py"
+        "tests/unit/test_api_app_lifespan.py",
+        "tests/unit/test_nagar_federation_surface.py"
       ]
     }
   ],
@@ -10381,7 +10382,8 @@
         "tests/unit/api/test_studio_federation_execution_lifecycle.py",
         "tests/unit/api/test_studio_federation_validation_branches.py",
         "docs/audits/benchmarks",
-        "tests/unit/test_api_app_lifespan.py"
+        "tests/unit/test_api_app_lifespan.py",
+        "tests/unit/test_nagar_federation_surface.py"
       ],
       "agent_branch": "arena/c361e00c-nexus-ai-agent",
       "claimed_at": "2026-12-16T12:11:41Z",
