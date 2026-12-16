@@ -19,7 +19,7 @@ def test_eight_engine_audit_marks_old_snapshots_historical() -> None:
 
     assert "**HISTORICAL SNAPSHOT:**" in baseline
     assert "**Status:** historical snapshot (superseded by §11)" in matrix
-    assert "## 10. Current-main revalidation" in baseline
+    assert "EIGHT_ENGINE_TRUTH_MATRIX.md` §11" in baseline
     assert "## 11. Current-main revalidation" in matrix
     assert "not a production-durable queue proof" in matrix
     assert "no production-like measurement or L4 certification" in matrix
