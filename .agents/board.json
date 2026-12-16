@@ -10335,7 +10335,7 @@
       "scope": "Refresh the stale eight-engine truth snapshots against current main without changing runtime behavior. Reconcile only operation-ID sets actually present in canonical OPERATION_TRUTH.json, distinguish catalog/runtime/surface/static suite evidence, and report per-engine registry, API/queue/worker/verifier path, real-compute test evidence and production certification separately. Preserve prior snapshots as historical evidence; do not touch docs/README.md or the active federation forensic report.",
       "scope_fa": "بازبینی اسناد حقیقت هشت موتور بر اساس وضعیت فعلی، بدون تغییر رفتار runtime؛ تفکیک شواهد کاتالوگ، رجیستری، سطح کاربر، تست ایستا، اجرای واقعی و گواهی تولید؛ حفظ snapshotهای تاریخی و عدم تغییر گزارش فورنزیک فعال.",
       "acceptance_criteria": [
-        "The two existing eight-engine documents explicitly identify their older base SHA as historical and provide a current-main revalidation section with exact source SHA, environment and timestamp.",
+        "The Wave-0 baseline explicitly marks its prior base SHA historical and links to the single authoritative current-main revalidation in the Wave-1 matrix; the matrix records exact source SHA, environment and timestamp.",
         "Catalog/runtime sets are reconciled by operation ID from the generated truth projection; the 57/9/48/94/9 aggregate claims are not conflated with current set definitions when IDs are unavailable.",
         "All eight flagship engines are individually classified for registered operation, canonical API→queue→worker→verifier reachability, executed output, independent verification, user-facing status, and production-certification status.",
         "Real-compute integration evidence is run from the documented repository environment; retained artifacts are not implied when test workspaces are temporary.",
@@ -10360,7 +10360,7 @@
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 1,
-      "note": ""
+      "note": "Documentation plan: keep one authoritative current-main revalidation in EIGHT_ENGINE_TRUTH_MATRIX.md §11; EIGHT_ENGINE_BASELINE.md remains the pinned historical baseline with an explicit warning and cross-reference."
     }
   ],
   "deferred_log": [
