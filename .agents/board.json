@@ -10413,7 +10413,8 @@
         "docs/architecture/MODULE_MAP.md",
         "docs/audits/forensic/PROGRESS.md",
         "docs/audits/forensic/2026-12-16-pr29-federation-baseline.md",
-        "docs/audits/benchmarks/"
+        "docs/audits/benchmarks/",
+        "docs/audits/forensic/2026-12-17-pr31-federation-repair.md"
       ],
       "owner_hint": "Registered by arena/16dd1a86-nexus-ai-agent for the authorized repair/merge vehicle of PR #31; the PR head branch arena/c361e00c-nexus-ai-agent remains another session's lease and is never pushed to from this session.",
       "agent_branch": "arena/16dd1a86-nexus-ai-agent",
