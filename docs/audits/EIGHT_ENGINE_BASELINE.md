@@ -1,5 +1,7 @@
 # EIGHT-ENGINE BASELINE — Wave 0 Forensic Inventory (read-only)
 
+> **HISTORICAL SNAPSHOT:** sections 1–9 describe the earlier base recorded below and are not current-main truth. See the current-main revalidation in `EIGHT_ENGINE_TRUTH_MATRIX.md` §11.
+
 - Mission: `NAGAR-8E-PRODUCTION-2026-01` (Waves 0–7)
 - Branch: `arena/b66f3795-nexus-ai-agent`
 - Verified at: `bb4a329a70726daa25a298f34f79bb7fb87e8e5c` (`origin/main`, Merge PR #26, 2026-12-15)
