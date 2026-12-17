@@ -243,6 +243,31 @@ lacked:
 ownership must not recover or execute.** `_release_flock()` unlocks, closes the
 descriptor and is idempotent (safe after a failed acquisition, safe twice).
 
+### One queue graph per lifespan
+
+Ownership and runtime are two different lifetimes, and only the first one
+repeats:
+
+| After `shutdown()` | State | Consequence |
+|---|---|---|
+| the exclusive lock | released, and `acquire_ownership()` is re-entrant | the *same instance* can take the lock again |
+| publication (`_publishing_closed`, §4a) | **terminal** — never reopened | a shut-down instance can never publish an artifact again |
+| worker tasks, heartbeats, in-flight publication threads | stopped and drained | — |
+
+So `shutdown()` is terminal for the instance even though it is not terminal for
+the lock, and `shutdown_complete` exposes that fact. A repeated `shutdown()` on
+an already-shut instance therefore still releases the lock (returning early
+would leak it and make every later lifespan fail closed with
+`QueueOwnershipError`), but nothing may *reuse* the instance to serve work.
+
+The composition root satisfies this by building a **fresh queue graph** per
+lifespan: `get_creative_registry()` (`api/app.py`) discards a cached registry
+whose queue has `shutdown_complete` and constructs a new queue with its
+handlers and publications registered. Re-using the terminal instance would
+admit jobs that can never reach `COMPLETED` — the publication step refuses them
+with `shutdown_in_progress`. The recovery path for work is therefore *ownership*
+plus a fresh runtime, never a revived one.
+
 ### Startup sequence (every composition root)
 
 ```

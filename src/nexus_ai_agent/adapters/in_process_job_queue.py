@@ -834,6 +834,17 @@ class InProcessJobQueue:
         """Whether this instance currently holds the exclusive process lock."""
         return self._lock_fd is not None
 
+    @property
+    def shutdown_complete(self) -> bool:
+        """Whether :meth:`shutdown` has run — the instance is terminal.
+
+        Ownership is re-acquirable after a shutdown; the runtime is not.  The
+        publication fence stays closed (§4a), so a caller that needs a working
+        queue must build a fresh graph rather than re-acquire this one.  The
+        composition root uses this to decide, see ``api/app.py``.
+        """
+        return self._shutdown_complete
+
     def assert_single_owner(self) -> None:
         """Fail closed if a file-backed queue does not hold its exclusive OS lock."""
         if self._sqlite_path != ":memory:" and self._lock_fd is None:
@@ -1469,19 +1480,24 @@ class InProcessJobQueue:
         6. release the exclusive process lock.
 
         Idempotent: repeated or concurrent calls run the body once.  A second
-        call runs no reopen pass, but it still releases the process lock: a
-        caller may legitimately acquire again after a shutdown (a second app
-        instance in one process), and returning early would leak the lock.
+        call runs no reopen pass, but it still releases the process lock:
+        ``acquire_ownership`` is re-entrant for the owner, so an instance can
+        hold the lock again after a shutdown, and a repeat shutdown that
+        returned early would leak it.
+
+        Only *ownership* has a second cycle.  The body is terminal: it closes
+        publication for good (``_publishing_closed``), so a shutdown instance
+        must not be handed to a new lifespan — build a fresh queue graph
+        instead (see ``shutdown_complete``).
         """
         if self._shutdown_lock is None:
             self._shutdown_lock = asyncio.Lock()
         async with self._shutdown_lock:
             if self._shutdown_complete:
-                # The body is single-shot; ownership is not. ``acquire_ownership``
-                # is idempotent for the owner and may be called again after a
-                # shutdown (a second app instance in one process, a reload), so a
-                # repeat shutdown that returned here without releasing would leak
-                # the lock and make every later lifespan fail closed.
+                # The body is single-shot; ownership is not.  ``acquire_ownership``
+                # is re-entrant for the owner, so an instance can hold the lock
+                # again after a shutdown; returning here without releasing would
+                # leak the lock and make every later lifespan fail closed.
                 self._release_flock()
                 return
             await self._shutdown_once()

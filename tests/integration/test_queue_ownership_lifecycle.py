@@ -91,11 +91,17 @@ async def test_release_is_idempotent(tmp_path: Path) -> None:
 async def test_a_second_ownership_cycle_still_releases(tmp_path: Path) -> None:
     """Acquire, shut down, acquire again: the second shutdown must release.
 
-    The shutdown *body* is single-shot, but ``acquire_ownership`` is not: a
-    second app instance in the same process (a reload, two TestClients) takes
-    the lock again. If the repeat shutdown returned early, the lock would stay
-    held for the rest of the process and every later lifespan would fail closed
-    with ``QueueOwnershipError``.
+    This pins *ownership* only.  ``acquire_ownership`` is re-entrant for the
+    owner, so the lock can be taken a second time; the shutdown body is
+    single-shot, so a repeat shutdown that returned early would keep the lock
+    for the rest of the process and every later lifespan would fail closed with
+    ``QueueOwnershipError``.
+
+    Runtime reuse is explicitly *not* covered here: a shut-down queue stays
+    terminal for publication (``shutdown_complete``, see
+    ``test_queue_ownership_publication_barrier.py``), which is why the
+    composition root builds a fresh graph per lifespan instead of reusing this
+    instance.
     """
     db = str(tmp_path / "jobs.sqlite3")
     queue = InProcessJobQueue(db)
