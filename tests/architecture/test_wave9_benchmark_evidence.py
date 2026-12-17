@@ -45,6 +45,12 @@ EVIDENCE_ONLY_PATHS: Final[tuple[str, ...]] = (
     ".agents/",
     # The coordination contract itself.  It states the protocol; it does not run.
     "AGENTS.md",
+    # These exact architecture-test files validate benchmark/audit claims; neither
+    # changes the Wave 9 benchmarked implementation. Keep the exceptions at the
+    # file level: other tests and all product/source code remain capable of
+    # invalidating head-bound performance evidence.
+    "tests/architecture/test_nagar_truth_revalidation.py",
+    "tests/architecture/test_wave9_benchmark_evidence.py",
     # docs/audits/ holds dated records, "never sources of truth" (AGENTS.md §7):
     # the benchmark pair, the capability-recovery program, the branch ledger and
     # the branch inventory are all derived evidence, so refreshing any of them is
@@ -253,16 +259,17 @@ def test_ci_runs_the_wave9_campaign_in_its_own_isolated_worktree() -> None:
     ), "the Wave 9 campaign must not spend the pinned execution-core budget"
 
 
+def _is_evidence_only(path: str) -> bool:
+    """Whether one exact path is outside the measured implementation surface."""
+    return any(path == allowed or path.startswith(allowed) for allowed in EVIDENCE_ONLY_PATHS)
+
+
 def _code_changed_since(revision: str, head: str) -> list[str]:
     """Paths that are not evidence and changed between *revision* and *head*."""
     changed = [
         line for line in _git("diff", "--name-only", f"{revision}..{head}").splitlines() if line
     ]
-    return [
-        path
-        for path in changed
-        if not any(path == allowed or path.startswith(allowed) for allowed in EVIDENCE_ONLY_PATHS)
-    ]
+    return [path for path in changed if not _is_evidence_only(path)]
 
 
 def test_committed_artifacts_are_clean_tiered_and_head_bound() -> None:
@@ -350,12 +357,23 @@ def test_markdown_report_states_the_truth_level_and_every_tier() -> None:
 
 
 def test_coordination_board_is_evidence_and_source_is_not() -> None:
-    """The exemption that keeps the claim protocol green must not cover code.
+    """Only the known non-runtime files are exempt from benchmark rebinding.
 
     ``EVIDENCE_ONLY_PATHS`` decides what "no code changed after the artifact" means.
-    The board belongs in it (a claim is coordination evidence, and AGENTS.md rule 1
-    makes it mandatory); ``src/`` must never be in it, or a real code change could
-    hide behind an old benchmark number.
+    Coordination and these two static audit modules do not change the measured
+    implementation. Keep every test exemption at the exact-file level; tests outside
+    this pair, product code and scripts must still invalidate stale measurements.
     """
+    expected_test_files = {
+        "tests/architecture/test_nagar_truth_revalidation.py",
+        "tests/architecture/test_wave9_benchmark_evidence.py",
+    }
     assert ".agents/" in EVIDENCE_ONLY_PATHS
-    assert not any(path.startswith(("src/", "scripts/")) for path in EVIDENCE_ONLY_PATHS)
+    assert {
+        path for path in EVIDENCE_ONLY_PATHS if path.startswith("tests/")
+    } == expected_test_files
+    assert _is_evidence_only("tests/architecture/test_nagar_truth_revalidation.py")
+    assert _is_evidence_only("tests/architecture/test_wave9_benchmark_evidence.py")
+    assert not _is_evidence_only("tests/unit/test_unrelated_behavior.py")
+    assert not _is_evidence_only("src/nexus_ai_agent/creative/example.py")
+    assert not _is_evidence_only("scripts/example.py")

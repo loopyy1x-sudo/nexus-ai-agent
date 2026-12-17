@@ -633,10 +633,16 @@ class GoldenPipelineResult:
     node_digests: Mapping[str, str] = field(compare=False)
     telemetry: Mapping[str, int] = field(compare=False)
     workspace: str = ""
+    #: ``node_id`` → the durable copy of that node's output (``workspace.assets``).
+    #: ``bundle.artifact_path`` names the *staging* candidate, which a caller is
+    #: free to delete; this mapping is the surviving artifact set, and it is kept
+    #: out of :meth:`to_jcs_dict` because it is a local filesystem path.
+    asset_paths: Mapping[str, str] = field(default_factory=dict, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "node_digests", MappingProxyType(dict(self.node_digests)))
         object.__setattr__(self, "telemetry", MappingProxyType(dict(self.telemetry)))
+        object.__setattr__(self, "asset_paths", MappingProxyType(dict(self.asset_paths)))
 
     def to_jcs_dict(self) -> dict[str, object]:
         return {
@@ -1155,6 +1161,7 @@ def run_golden_media_pipeline_v1(
         ledger.complete_job(job_id)
         telemetry = ledger.telemetry_totals(job_id)
         node_digests = {run.node.node_id: run.asset_digest for run in runs.values()}
+        asset_paths = {run.node.node_id: run.asset_path for run in runs.values()}
 
     return GoldenPipelineResult(
         pipeline=GOLDEN_MEDIA_PIPELINE_V1,
@@ -1165,6 +1172,7 @@ def run_golden_media_pipeline_v1(
         node_digests=node_digests,
         telemetry={**telemetry, "preview_digest_is_bound": 1 if preview_digest else 0},
         workspace=str(workspace.root),
+        asset_paths=asset_paths,
     )
 
 
