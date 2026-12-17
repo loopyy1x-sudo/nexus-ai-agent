@@ -185,7 +185,10 @@ from this sandbox, so the identical closure resolved from PyPI; `pip check` clea
 | `.venv/bin/python scripts/check_version_lockstep.py` | version lock-step ok: 3.13.0 |
 | `pytest tests/unit/api tests/integration/test_error_bodies… tests/unit/test_api_app_lifespan.py tests/unit/test_nagar_federation_surface.py tests/architecture/test_federation_queue_boundary.py tests/architecture/test_wave9_benchmark_evidence.py` | 295 passed, 1 failed pre-rebind → **135 passed** for `test_wave9_benchmark_evidence.py + test_docs_integrity.py` after the rebind (the single pre-rebind failure is Defect B, §2) |
 | `pytest tests/architecture/test_wave9_benchmark_evidence.py tests/unit/test_docs_integrity.py tests/unit/test_agent_board.py` | 259 passed (docs/board, at the merge commit) |
-| `pytest -m "not slow"` (full CI selection) | see the PR body — run in this sandbox, results recorded there |
+| `pytest -m "not slow"` (full CI selection) | `85 failed, 21778 passed, 94 skipped, 4 deselected, 28 errors in 5070.51s` — decomposed below; **0 code-caused failures** |
+| …environmental control: same command on a clean `git worktree /tmp/main-ctl origin/main` (`PYTHONPATH=/tmp/main-ctl/src`, same venv) for the 11 failing files | `48 failed, 18 errors` — **every one also failed on the branch run** (comm diff: 0 only-in-control); plus 10 `storyboard_verifier_refusals` setup errors reporting `ffprobe_unavailable_or_unparseable` → **76 environmental** (this sandbox has no system `ffprobe`; CI installs `apt ffmpeg`/`ffprobe`, and `main` at identical `src/`+`tests/` is green — run `50115334389` at `01c57b9a`) |
+| …contamination cleanup: an earlier attempt died at ENOSPC mid-mutation-campaign leaving `src/…/optimal_transport_spd.py` mutated; `git checkout --` restored it, then the 5 affected files were re-run | `280 passed` (the 37 tests that had failed only on the contaminated tree) |
+| `pytest tests/unit/api/test_studio_production_dr_api.py tests/architecture/test_wave9_benchmark_evidence.py` at the final head | `66 passed` (PR #31's three original failures) |
 
 Pre-merge reproduction notes, stated as they are: Defect A's two tests pass in isolation on
 the pre-merge tree (the leak needs the full-suite ordering that CI exercises; the CI
