@@ -14,6 +14,7 @@ about the handler under test is replaced.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Iterator
@@ -22,6 +23,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import nexus_ai_agent.api.app  # noqa: F401,E402
+
 # Import order is load-bearing for the whole session: ``self_check``
 # binds ``run_golden_media_pipeline_v1`` at module level, so it must be
 # imported — with the REAL function — before the test below patches
@@ -29,7 +32,6 @@ from fastapi.testclient import TestClient
 # patched call freezes the fake into ``self_check`` and every later
 # self-check run (the queued golden job) inherits it.
 import nexus_ai_agent.creative.federation.self_check  # noqa: F401,E402
-from nexus_ai_agent.api.app import app
 
 TOKEN = "g4-leak-token"
 
@@ -60,10 +62,24 @@ def _settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    # The federation executor is lifespan-owned; running the client as a
-    # context manager ensures the route exercises the same lifecycle as CI.
-    with TestClient(app, raise_server_exceptions=False) as test_client:
-        yield test_client
+    """A client whose app carries a live diagnostic executor.
+
+    The lifespan is deliberately *not* entered: it takes the process-wide queue
+    lock and shuts that singleton down on exit, which would disable execution
+    for every later test in the same process. The executor is the only lifespan
+    product these routes need, so it is installed and torn down here — the same
+    pattern as ``tests/unit/test_nagar_federation_surface.py``.
+    """
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.api.studio_federation import FederationDiagnosticExecutor
+
+    executor = FederationDiagnosticExecutor(max_workers=2, shutdown_grace_seconds=1.0)
+    app_module.app.state.federation_diagnostic_executor = executor
+    try:
+        yield TestClient(app_module.app, raise_server_exceptions=False)
+    finally:
+        asyncio.run(executor.shutdown())
+        del app_module.app.state.federation_diagnostic_executor
 
 
 def _auth() -> dict[str, str]:

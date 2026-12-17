@@ -26,6 +26,25 @@ def test_diagnostic_executor_settings_have_validated_bounds() -> None:
         Settings(_env_file=None, federation_diagnostic_workers=5)
     with pytest.raises(ValueError):
         Settings(_env_file=None, federation_diagnostic_shutdown_grace_seconds=60.1)
+    # The executor re-checks the same bounds, so a test literal that the settings
+    # model would have rejected cannot configure an out-of-contract pool.
+    assert federation_api.FederationDiagnosticExecutor.from_settings(settings).in_flight == 0
+    with pytest.raises(ValueError):
+        federation_api.FederationDiagnosticExecutor(max_workers=0, shutdown_grace_seconds=1.0)
+    with pytest.raises(ValueError):
+        federation_api.FederationDiagnosticExecutor(max_workers=5, shutdown_grace_seconds=1.0)
+    with pytest.raises(ValueError):
+        federation_api.FederationDiagnosticExecutor(max_workers=1, shutdown_grace_seconds=60.1)
+
+
+async def _wait_until(predicate: Any, *, timeout: float) -> bool:
+    """Poll `predicate` off the event loop until it is true or `timeout` elapses."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        if predicate():
+            return True
+        await asyncio.sleep(0.01)
+    return predicate()
 
 
 def _request(executor: federation_api.FederationDiagnosticExecutor) -> Any:
@@ -118,12 +137,12 @@ def test_cancelled_request_keeps_workspace_and_capacity_until_worker_finishes(
 
             release_worker.set()
             assert await asyncio.to_thread(cleanup_finished.wait, 2.0)
-            assert await asyncio.to_thread(worker_finished.wait, 2.0)
+            assert worker_finished.is_set()
             assert not workspace_path[0].exists()
-            for _ in range(100):
-                if executor.in_flight == 0:
-                    break
-                await asyncio.sleep(0.01)
+            # `cleanup_finished` fires inside rmtree, i.e. before the worker
+            # returns and before `_worker_finished()` releases the permit: wait
+            # for the completion this assertion is about instead of racing it.
+            assert await _wait_until(lambda: executor.in_flight == 0, timeout=2.0)
             assert executor.in_flight == 0
             assert await executor.run(lambda: "capacity-released") == "capacity-released"
         finally:
@@ -382,7 +401,7 @@ def test_shutdown_closes_admission_and_reports_running_worker(
 
 
 def test_status_sanitizes_internal_failure_details_without_changing_schema(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     async def _exercise() -> None:
         executor = federation_api.FederationDiagnosticExecutor(
@@ -403,7 +422,8 @@ def test_status_sanitizes_internal_failure_details_without_changing_schema(
             lambda **_kwargs: report,
         )
         try:
-            response = await federation_api.federation_status(_request(executor))
+            with caplog.at_level(logging.ERROR, logger=federation_api.__name__):
+                response = await federation_api.federation_status(_request(executor))
             assert set(response) == {"pipeline", "ok", "verdict", "checks", "details"}
             assert response["details"] == {"error": "self_check_failed"}
             assert response["checks"] == [
@@ -411,6 +431,13 @@ def test_status_sanitizes_internal_failure_details_without_changing_schema(
                 "error:self_check_failed",
             ]
             assert private_path not in repr(response)
+            # The self-check catches its own failures, so this log record is the
+            # only surviving copy of the cause: it must reach the server log.
+            assert any(
+                "federation self-check failed" in record.getMessage()
+                and private_path in record.getMessage()
+                for record in caplog.records
+            )
         finally:
             await executor.shutdown()
 

@@ -156,7 +156,7 @@ Measures latency. Reports N=3 medians and spread, never a single sample dressed 
 | `p0_benchmark.py` | — (manual) | `python scripts/p0_benchmark.py` (needs a live PostgreSQL) |
 | `w5_benchmark.py` | — (manual) | `python scripts/w5_benchmark.py` |
 
-## OPERATOR_UTILITY (12)
+## OPERATOR_UTILITY (13)
 
 Run by a human or an agent, not by CI. Never a merge gate.
 
@@ -168,6 +168,7 @@ Run by a human or an agent, not by CI. Never a merge gate.
 | `certify_l4_operations.py` | — (manual) | `python scripts/certify_l4_operations.py` (re-verify: `--check`) |
 | `cognition_quality_eval.py` | — (manual) | `python scripts/cognition_quality_eval.py` |
 | `dr_proof.py` | — (manual) | `python scripts/dr_proof.py` (needs a live PostgreSQL) |
+| `foundation_census.py` | — (manual) | `python scripts/foundation_census.py` (`--json` for the machine-readable projection) — read-only census of the executable surface: test modules vs support modules, route provenance, documentation link resolution and the Git snapshot state. It reports what it can prove and marks what it cannot; it never claims runtime route completeness from static evidence. |
 | `merge_agent_board.py` | — (manual) | `python scripts/merge_agent_board.py` |
 | `nagar_integration_audit.py` | `maintenance` → `nagar-durable-backup` (owner-authorized dispatch) | `python scripts/nagar_integration_audit.py --repo backup/mirror.git --out backup/ledger/branch_ledger_2026-12-10.json` |
 | `p0_evidence.py` | — (manual) | `python scripts/p0_evidence.py` |

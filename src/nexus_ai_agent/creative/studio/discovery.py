@@ -66,6 +66,7 @@ from nexus_ai_agent.creative.studio.models import (
     UndoStackEmptyError,
     UnknownCapabilityError,
     UnknownOperationError,
+    VisionKernelRequiredError,
 )
 
 DISCOVERY_PROTOCOL_VERSION: Literal["nagar.discovery.v1"] = "nagar.discovery.v1"
@@ -258,6 +259,7 @@ def surface_identity(surface: CapabilitySurface) -> str:
 #: they are never renamed (additive evolution only).
 ERROR_CONTRACT: tuple[tuple[type[NagarError], str], ...] = (
     (UnknownOperationError, "unknown_operation"),
+    (VisionKernelRequiredError, "VISION_KERNEL_REQUIRED"),
     (IdempotencyConflictError, "idempotency_conflict"),
     (CommandValidationError, "command_validation"),
     (AuthorizationError, "authorization"),

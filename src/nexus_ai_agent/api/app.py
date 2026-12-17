@@ -101,7 +101,16 @@ def get_creative_registry() -> QueueJobReadAdapter:
 
     settings = get_settings()
     db_path = job_queue_db_path(settings.db_path)
-    if _creative_registry is None or _creative_registry.queue.db_path != db_path:
+    if (
+        _creative_registry is None
+        or _creative_registry.queue.db_path != db_path
+        or _creative_registry.queue.shutdown_complete
+    ):
+        # A shut-down queue is terminal: it released ownership, but its
+        # publication fence is closed for good, so a second lifespan must get a
+        # fresh graph rather than an instance that admits jobs it can never
+        # publish.  Ownership — not runtime state — is what a repeat cycle
+        # recovers; the old instance is dropped, never reopened.
         queue = InProcessJobQueue(db_path)
         handlers = default_job_handlers()
         handlers["video_edit"] = _video_edit_job_handler
@@ -141,10 +150,7 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     from nexus_ai_agent.api.studio_federation import FederationDiagnosticExecutor
 
     settings = get_settings()
-    diagnostic_executor = FederationDiagnosticExecutor(
-        max_workers=settings.federation_diagnostic_workers,
-        shutdown_grace_seconds=settings.federation_diagnostic_shutdown_grace_seconds,
-    )
+    diagnostic_executor = FederationDiagnosticExecutor.from_settings(settings)
     _app.state.federation_diagnostic_executor = diagnostic_executor
     queue = None
     queue_owned = False

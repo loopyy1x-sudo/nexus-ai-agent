@@ -29,13 +29,22 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request
 
 from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
 from nexus_ai_agent.api.safe_errors import log_api_failure, safe_detail
 from nexus_ai_agent.api.studio_session import require_studio_caller
+from nexus_ai_agent.config.settings import (
+    FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MAX,
+    FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MIN,
+    FEDERATION_DIAGNOSTIC_WORKERS_MAX,
+    FEDERATION_DIAGNOSTIC_WORKERS_MIN,
+)
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from nexus_ai_agent.config.settings import Settings
 
 #: The exact operation set the endpoint exposes; anything else is a 400.
 SUPPORTED_PIPELINES: tuple[str, ...] = ("NAGAR-GOLDEN-MEDIA-PIPELINE-V1",)
@@ -66,10 +75,25 @@ class FederationDiagnosticExecutor:
     """
 
     def __init__(self, *, max_workers: int, shutdown_grace_seconds: float) -> None:
-        if max_workers < 1:
-            raise ValueError("max_workers must be positive")
-        if shutdown_grace_seconds < 0:
-            raise ValueError("shutdown_grace_seconds cannot be negative")
+        if (
+            not FEDERATION_DIAGNOSTIC_WORKERS_MIN
+            <= max_workers
+            <= FEDERATION_DIAGNOSTIC_WORKERS_MAX
+        ):
+            raise ValueError(
+                f"max_workers must be within "
+                f"[{FEDERATION_DIAGNOSTIC_WORKERS_MIN}, {FEDERATION_DIAGNOSTIC_WORKERS_MAX}]"
+            )
+        if not (
+            FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MIN
+            <= shutdown_grace_seconds
+            <= FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MAX
+        ):
+            raise ValueError(
+                f"shutdown_grace_seconds must be within "
+                f"[{FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MIN}, "
+                f"{FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MAX}]"
+            )
         self._shutdown_grace_seconds = shutdown_grace_seconds
         self._pool = ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="nexus-federation-diagnostic"
@@ -78,6 +102,14 @@ class FederationDiagnosticExecutor:
         self._lock = threading.Lock()
         self._closing = False
         self._futures: set[Future[Any]] = set()
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> FederationDiagnosticExecutor:
+        """Build the executor from the validated settings, never from bare literals."""
+        return cls(
+            max_workers=settings.federation_diagnostic_workers,
+            shutdown_grace_seconds=settings.federation_diagnostic_shutdown_grace_seconds,
+        )
 
     @property
     def in_flight(self) -> int:
@@ -276,6 +308,19 @@ def _run_golden_pipeline(body: GoldenPipelineRequestBody) -> Any:
                     raise
 
 
+def _self_check_failure_text(payload: Mapping[str, object]) -> str:
+    """The original self-check failure, for the server log only (never the response)."""
+    details = payload.get("details")
+    if isinstance(details, Mapping) and details.get("error"):
+        return str(details["error"])
+    checks = payload.get("checks")
+    if isinstance(checks, list):
+        failed = [c for c in checks if isinstance(c, str) and c.startswith("error:")]
+        if failed:
+            return "; ".join(failed)
+    return "unknown"
+
+
 @router.get("/status", dependencies=[Depends(require_studio_caller)])
 async def federation_status(request: Request) -> dict[str, object]:
     """Run the federation self-check on the bounded diagnostic executor."""
@@ -290,11 +335,14 @@ async def federation_status(request: Request) -> dict[str, object]:
         ) from error
     payload = {"pipeline": SUPPORTED_PIPELINES[0], **report.to_jcs_dict()}
     if payload.get("ok") is False:
+        # The self-check catches its own failures, so the except branch above
+        # never runs for them. Record the original diagnostic here — it is the
+        # only copy — before the response copy is sanitized below.
+        _LOGGER.error("federation self-check failed: %s", _self_check_failure_text(payload))
         # The self-check's internal report may contain an exception string with
         # a host path. Preserve its schema while keeping that diagnostic private.
         details = payload.get("details")
         if isinstance(details, dict) and "error" in details:
-            _LOGGER.error("federation self-check failed: %s", details["error"])
             details["error"] = "self_check_failed"
         checks = payload.get("checks")
         if isinstance(checks, list):
