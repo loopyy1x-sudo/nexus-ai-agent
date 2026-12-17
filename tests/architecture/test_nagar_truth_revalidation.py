@@ -9,8 +9,10 @@ silently drifting away from those contracts.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
 from nexus_ai_agent.adapters.in_process_job_queue import default_artifact_verifiers
@@ -18,6 +20,7 @@ from nexus_ai_agent.api.auth_first_route import AuthFirstRoute
 from nexus_ai_agent.api.studio_federation import execute_engine
 from nexus_ai_agent.api.studio_federation import router as federation_router
 from nexus_ai_agent.api.studio_session import require_studio_caller
+from nexus_ai_agent.api.studio_web import install_studio_web
 from nexus_ai_agent.creative.federation.adapters import build_engine_fleet
 from nexus_ai_agent.creative.federation.engine_contracts import (
     ENGINE_OPERATION,
@@ -51,7 +54,7 @@ def _engine_rows(section: str) -> dict[str, list[str]]:
     in_table = False
     expected = {engine.upper() for engine in FLAGSHIP_ENGINE_IDS}
     for line in section.splitlines():
-        if line.startswith("| Engine | Registered operation |"):
+        if line.startswith("| Engine | Manifest identity |"):
             in_table = True
             continue
         if not in_table:
@@ -67,6 +70,25 @@ def _engine_rows(section: str) -> dict[str, list[str]]:
     return rows
 
 
+def test_board_zone_is_declared_and_exactly_matches_the_nagar_claim() -> None:
+    board = json.loads((REPO_ROOT / ".agents/board.json").read_text(encoding="utf-8"))
+    expected_paths = {
+        "docs/audits/EIGHT_ENGINE_BASELINE.md",
+        "docs/audits/EIGHT_ENGINE_TRUTH_MATRIX.md",
+        "tests/architecture/test_nagar_truth_revalidation.py",
+    }
+    zones = [zone for zone in board["zones"] if zone["id"] == "nagar-truth-revalidation"]
+    claims = [
+        claim
+        for claim in board["claims"]
+        if claim["task"] == "task-nagar-truth-revalidation-20261216"
+    ]
+    assert len(zones) == 1
+    assert len(claims) == 1
+    assert set(zones[0]["paths"]) == expected_paths
+    assert set(claims[0]["exclusive_paths"]) == expected_paths
+
+
 def test_eight_engine_audit_marks_old_snapshots_historical() -> None:
     baseline = (REPO_ROOT / "docs/audits/EIGHT_ENGINE_BASELINE.md").read_text(encoding="utf-8")
     matrix = (REPO_ROOT / "docs/audits/EIGHT_ENGINE_TRUTH_MATRIX.md").read_text(encoding="utf-8")
@@ -75,7 +97,8 @@ def test_eight_engine_audit_marks_old_snapshots_historical() -> None:
     assert "**Status:** historical snapshot (superseded by §11)" in matrix
     assert "EIGHT_ENGINE_TRUTH_MATRIX.md` §11" in baseline
     assert "not a production-durable queue proof" in matrix
-    assert "no production-like measurement or L4 certification" in matrix
+    assert "`STATIC-ONLY L1`" in matrix
+    assert "no L4" in matrix
 
 
 def test_engine_operation_manifests_and_production_specs_are_bijective() -> None:
@@ -128,21 +151,46 @@ def test_studio_execute_route_is_registered_and_authenticated_before_body_read()
     assert isinstance(route, AuthFirstRoute)
     assert any(dependency.dependency is require_studio_caller for dependency in route.dependencies)
 
+    # Verify the production Studio installer mounts this router using the
+    # public OpenAPI surface, not FastAPI's version-sensitive route wrappers.
+    app = FastAPI()
+    install_studio_web(app)
+    assert "post" in app.openapi()["paths"][EXECUTE_ENGINE_PATH]
+
 
 def test_matrix_rows_match_each_runtime_engine_contract() -> None:
     rows = _engine_rows(_current_matrix())
     expected = {engine.upper() for engine in FLAGSHIP_ENGINE_IDS}
     assert set(rows) == expected
 
+    artifact_remeasured = {"atlas", "chronos", "omega"}
     for engine in FLAGSHIP_ENGINE_IDS:
         row = rows[engine.upper()]
-        assert len(row) == 5, f"{engine}: unexpected matrix shape {row}"
-        assert row[1] == f"`{ENGINE_EXECUTE_OPERATION[engine]}`"
-        assert row[2] == (
-            "Yes; authenticated Studio API enqueues the canonical queue job; verifier registered"
-        )
-        assert "test_all_eight_engines_complete_through_the_queue_with_verified_claims" in row[3]
-        assert "COMPLETED" in row[3]
-        assert "engine claim `SUCCEEDED`" in row[3]
-        assert "queue verifier `PASS`" in row[3]
-        assert "no production-like measurement or L4 certification" in row[4]
+        assert len(row) == 15, f"{engine}: unexpected matrix shape {row}"
+        assert row[1] == f"`{FLEET_MANIFEST_ID[engine]}`"
+        assert row[2] == f"`{ENGINE_OPERATION[engine]}`"
+        assert row[3] == f"`{ENGINE_EXECUTE_OPERATION[engine]}`"
+        assert "EngineExecuteInput" in row[4]
+        assert "extra=forbid" in row[4]
+        assert "build_production_registry" in row[5]
+        assert "POST /api/studio/v2/federation/execute-engine" in row[6]
+        assert "AuthFirstRoute" in row[6]
+        assert "require_studio_caller" in row[6]
+        assert FEDERATION_ENGINE_EXECUTE_JOB_TYPE in row[7]
+        assert "federation_engine_execute_job" in row[8]
+        assert "CommandBus" in row[8]
+        assert "federation_engine_execute_verifier" in row[9]
+        assert "test_all_eight_engines_complete_through_the_queue_with_verified_claims" in row[10]
+        assert "`REAL-COMPUTE`" in row[10]
+        assert "COMPLETED" in row[10]
+        assert "claim `SUCCEEDED`" in row[10]
+        assert "queue verifier `PASS`" in row[10]
+        assert FLEET_MANIFEST_ID[engine] in row[10]
+        if engine in artifact_remeasured:
+            assert "REAL-DISK" in row[11] and "remeasured" in row[11]
+        else:
+            assert "no retained engine output artifact claim" in row[11]
+        assert "no browser UI/Bot/engine-specific CLI proof" in row[12]
+        assert "UNVERIFIED" in row[13]
+        assert "`STATIC-ONLY L1`" in row[14]
+        assert "no L4" in row[14]
