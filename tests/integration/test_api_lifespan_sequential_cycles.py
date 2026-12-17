@@ -107,17 +107,28 @@ def app_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     settings_module.get_settings.cache_clear()
 
 
-async def _retired_graph_publishes_nothing(queue: InProcessJobQueue, target: Path) -> None:
-    """A shut-down graph must neither execute nor publish, whatever it accepts."""
+async def _retired_graph_settles_nothing(queue: InProcessJobQueue, index: int) -> None:
+    """A shut-down graph must not settle a job, whatever it accepts.
+
+    The key and the job type are unique per cycle: a shared key would be
+    deduplicated against the earlier cycle's row, and the probe job type carries
+    no handler or publication, so the probe cannot touch the artifacts the live
+    cycles published. Publication is only reachable on the way to ``COMPLETED``,
+    so "not ``COMPLETED``" is the structural form of "published nothing" — the
+    artifact directory is asserted exactly afterwards.
+    """
     try:
         job_id = await queue.enqueue(
-            job_type=JOB_TYPE, idempotency_key=f"{target.stem}-after-shutdown", payload={"n": 1}
+            job_type=f"{JOB_TYPE}_retired",
+            idempotency_key=f"after-shutdown-{index}",
+            payload={"n": index},
         )
     except Exception:
         return  # refusing the enqueue outright is the strongest answer
     status = await _wait_terminal(queue, job_id)
-    assert status is not JobStatus.COMPLETED, "a retired queue graph settled a job after shutdown"
-    assert not target.exists(), "a retired queue graph published an artifact after shutdown"
+    assert status is not JobStatus.COMPLETED, (
+        f"the graph retired after cycle {index} settled a job after shutdown"
+    )
 
 
 @pytest.mark.parametrize("cycles", [2, 3, 4])
@@ -143,7 +154,12 @@ def test_sequential_lifespans_execute_and_publish(app_db: Path, cycles: int) -> 
             )
             assert queue.shutdown_complete is True
             assert queue.owns_process_lock is False
-            await _retired_graph_publishes_nothing(queue, app_db / "artifacts" / "late.mp4")
+            await _retired_graph_settles_nothing(queue, index)
             retired.append(queue)
+
+        published = sorted(path.name for path in (app_db / "artifacts").iterdir())
+        assert published == [f"cycle-{index}.mp4" for index in range(cycles)], (
+            f"a retired graph published an extra artifact: {published}"
+        )
 
     asyncio.run(scenario())
