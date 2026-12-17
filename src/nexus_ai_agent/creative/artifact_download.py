@@ -26,6 +26,7 @@ plain function returning a custom iterator, never a ``yield`` in disguise.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import stat
@@ -408,11 +409,91 @@ def iter_authorized_chunks(
     return _AuthorizedChunkIterator(lease)
 
 
+def authorize_verified_descriptor(
+    path: Path | str,
+    *,
+    workspace_root: Path | str,
+    expected_sha256: str,
+) -> AuthorizedDownload:
+    """Authorize an artifact whose trust authority is a sealed passport elsewhere.
+
+    The canonical storyboard/queue family seals a ``passport.json`` sidecar next
+    to the artifact, which is why :func:`authorize_artifact_download` can read it
+    from disk. The real-media vertical slice seals its passport into SQLite and
+    keeps only the digest in the row, so the sidecar lookup cannot apply. This
+    function keeps every delivery mechanic identical — syntactic validation,
+    symlink-chain refusal, workspace containment, one ``O_NOFOLLOW`` open, inode
+    continuity against the stat, and a digest recomputed from the descriptor that
+    is then handed to the stream — and takes the expected digest as an argument
+    instead of reading it from a sidecar.
+
+    It is the same authority, not a second one: the caller must already hold a
+    sealed, independently verified passport for this exact digest, and this
+    function re-proves the bytes on disk still match it. Bytes verified are the
+    bytes streamed.
+    """
+    if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
+        raise DownloadRefused(409, "passport_digest_malformed")
+    name = Path(path).name
+    if not name or len(name) > MAX_REL_PATH_CHARS or "\x00" in name or "\\" in name:
+        raise DownloadRefused(422, "malformed_path")
+    rel = name
+    root = Path(workspace_root).resolve()
+    candidate = Path(path)
+    joined = candidate if candidate.is_absolute() else root / rel
+    if not joined.is_relative_to(root):
+        raise DownloadRefused(403, "path_outside_workspace")
+    try:
+        refuse_symlink_chain(root, joined)
+    except MaterializationError as exc:
+        raise DownloadRefused(403, exc.reason) from exc
+    resolved = joined.resolve()
+    if not resolved.is_relative_to(root):
+        raise DownloadRefused(403, "path_outside_workspace")
+    try:
+        st = os.lstat(resolved)
+    except FileNotFoundError:
+        raise DownloadRefused(404, "artifact_not_found") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise DownloadRefused(404, "artifact_not_found")
+
+    try:
+        fd = _open_readonly_no_follow(resolved)
+    except OSError:
+        raise DownloadRefused(404, "artifact_not_found") from None
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise DownloadRefused(404, "artifact_not_found")
+        if (opened.st_ino, opened.st_dev) != (st.st_ino, st.st_dev):
+            raise DownloadRefused(409, "artifact_changed")
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, STREAM_CHUNK_BYTES)
+            if not chunk:
+                break
+            digest.update(chunk)
+        actual = digest.hexdigest()
+        if actual != expected_sha256:
+            raise DownloadRefused(409, "artifact_digest_mismatch")
+        os.lseek(fd, 0, os.SEEK_SET)
+        return AuthorizedDownload(
+            path=resolved,
+            size_bytes=int(opened.st_size),
+            sha256=actual,
+            _lease=_FdLease(fd),
+        )
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 __all__ = [
     "STREAM_CHUNK_BYTES",
     "AuthorizedDownload",
     "DownloadRefused",
     "artifact_rel_path_for_job",
     "authorize_artifact_download",
+    "authorize_verified_descriptor",
     "iter_authorized_chunks",
 ]

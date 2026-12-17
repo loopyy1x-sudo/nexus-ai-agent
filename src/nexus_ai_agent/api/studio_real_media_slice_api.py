@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import mimetypes
 import os
 import re
 from fractions import Fraction
@@ -448,3 +449,119 @@ async def decision(request: Request) -> dict[str, object]:
         "note": result.note,
         "created_at": result.created_at,
     }
+
+
+def _read_decision(db_path: str, project_id: str, idempotency_key: str) -> str | None:
+    """Read the sealed revision decision for one slice, or ``None``.
+
+    A read-only query against the orchestrator's own database: the decision row
+    is written by ``accept_or_reject_revision`` and is the single authority for
+    acceptance.  Nothing here creates or moves that authority.
+    """
+    import sqlite3
+
+    uri = f"file:{Path(db_path).as_posix()}?mode=ro"
+    try:
+        connection = sqlite3.connect(uri, uri=True, timeout=5.0)
+    except sqlite3.Error:
+        return None
+    try:
+        row = connection.execute(
+            "SELECT decision FROM media_slice_decisions "
+            "WHERE project_id = ? AND idempotency_key = ?",
+            (project_id, idempotency_key),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        connection.close()
+    return None if row is None else str(row[0])
+
+
+@router.get("/artifacts/{idempotency_key}")
+async def download_artifact(request: Request, idempotency_key: str) -> Any:
+    """Stream the sealed CAS bytes of one ACCEPTED slice artifact.
+
+    Trust order, each step refusing closed:
+
+    1. ``401`` credential, then the server-bound actor (the same binding the
+       execute route uses);
+    2. ``503`` when slice storage is unconfigured;
+    3. ``403`` project allowlist;
+    4. ``422`` a malformed idempotency key;
+    5. ``409`` unless the sealed passport independently verifies *and* the CAS
+       bytes still hash to the digest inside it (``verify_full_media_passport``);
+    6. ``409`` unless a durable ``ACCEPT`` decision exists for this revision;
+    7. the bytes are then authorized through the canonical delivery mechanics
+       (:func:`authorize_verified_descriptor`): symlink-chain refusal, workspace
+       containment, one ``O_NOFOLLOW`` open, inode continuity, digest recomputed
+       from the descriptor that is streamed.
+
+    The response carries the digest that was proved, never a client-supplied one.
+    Range requests are not served, matching the existing canonical artifact
+    route; the whole verified object is streamed with ``Content-Length``.
+    """
+    require_studio_caller(request, request.headers.get("authorization"))
+    await _caller_actor(request)
+    orchestrator = _orchestrator()
+    project_id = (request.query_params.get("project_id") or "").strip()
+    _require_project(project_id)
+    if (
+        not idempotency_key
+        or len(idempotency_key) > 256
+        or "/" in idempotency_key
+        or "\\" in idempotency_key
+        or ".." in idempotency_key
+    ):
+        raise HTTPException(status_code=422, detail="invalid idempotency key")
+
+    audit = await asyncio.to_thread(
+        orchestrator.verify_full_media_passport, project_id, idempotency_key
+    )
+    if not audit.valid or audit.passport is None:
+        raise HTTPException(status_code=409, detail="artifact_not_verified")
+    passport = audit.passport
+
+    decision = await asyncio.to_thread(
+        _read_decision,
+        os.environ["NEXUS_MEDIA_SLICE_DB_PATH"],
+        project_id,
+        idempotency_key,
+    )
+    if decision != "ACCEPT":
+        raise HTTPException(status_code=409, detail="artifact_not_accepted")
+
+    from nexus_ai_agent.creative.artifact_download import (
+        DownloadRefused,
+        authorize_verified_descriptor,
+        iter_authorized_chunks,
+    )
+
+    try:
+        authorized = authorize_verified_descriptor(
+            passport.cas_path,
+            workspace_root=os.environ["NEXUS_MEDIA_SLICE_CAS_DIR"],
+            expected_sha256=passport.cas_sha256,
+        )
+    except DownloadRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+
+    name = Path(str(passport.cas_path)).name
+    media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    stream = iter_authorized_chunks(authorized)
+    from starlette.background import BackgroundTask
+    from starlette.responses import StreamingResponse
+
+    return StreamingResponse(
+        stream,
+        media_type=media_type,
+        background=BackgroundTask(stream.close),
+        headers={
+            "Content-Length": str(authorized.size_bytes),
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "X-Artifact-SHA256": authorized.sha256,
+            "X-Artifact-Passport-SHA256": passport.sha256(),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
