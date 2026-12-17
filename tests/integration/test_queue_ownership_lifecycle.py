@@ -88,6 +88,28 @@ async def test_release_is_idempotent(tmp_path: Path) -> None:
     assert queue.owns_process_lock is False
 
 
+async def test_a_second_ownership_cycle_still_releases(tmp_path: Path) -> None:
+    """Acquire, shut down, acquire again: the second shutdown must release.
+
+    The shutdown *body* is single-shot, but ``acquire_ownership`` is not: a
+    second app instance in the same process (a reload, two TestClients) takes
+    the lock again. If the repeat shutdown returned early, the lock would stay
+    held for the rest of the process and every later lifespan would fail closed
+    with ``QueueOwnershipError``.
+    """
+    db = str(tmp_path / "jobs.sqlite3")
+    queue = InProcessJobQueue(db)
+    await queue.acquire_ownership()
+    await queue.shutdown()
+    await queue.acquire_ownership()
+    assert queue.owns_process_lock is True
+    await queue.shutdown()
+    assert queue.owns_process_lock is False
+    successor = InProcessJobQueue(db)
+    await successor.acquire_ownership()
+    await successor.shutdown()
+
+
 async def test_release_after_failed_acquisition_is_safe(tmp_path: Path) -> None:
     db = str(tmp_path / "jobs.sqlite3")
     owner = InProcessJobQueue(db)

@@ -1469,12 +1469,20 @@ class InProcessJobQueue:
         6. release the exclusive process lock.
 
         Idempotent: repeated or concurrent calls run the body once.  A second
-        call is a no-op rather than a second reopen/release pass.
+        call runs no reopen pass, but it still releases the process lock: a
+        caller may legitimately acquire again after a shutdown (a second app
+        instance in one process), and returning early would leak the lock.
         """
         if self._shutdown_lock is None:
             self._shutdown_lock = asyncio.Lock()
         async with self._shutdown_lock:
             if self._shutdown_complete:
+                # The body is single-shot; ownership is not. ``acquire_ownership``
+                # is idempotent for the owner and may be called again after a
+                # shutdown (a second app instance in one process, a reload), so a
+                # repeat shutdown that returned here without releasing would leak
+                # the lock and make every later lifespan fail closed.
+                self._release_flock()
                 return
             await self._shutdown_once()
             self._shutdown_complete = True
