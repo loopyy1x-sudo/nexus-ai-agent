@@ -59,8 +59,11 @@ def _settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(app, raise_server_exceptions=False)
+def client() -> Iterator[TestClient]:
+    # The federation executor is lifespan-owned; running the client as a
+    # context manager ensures the route exercises the same lifecycle as CI.
+    with TestClient(app, raise_server_exceptions=False) as test_client:
+        yield test_client
 
 
 def _auth() -> dict[str, str]:

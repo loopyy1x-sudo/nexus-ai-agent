@@ -118,8 +118,12 @@ def test_cancelled_request_keeps_workspace_and_capacity_until_worker_finishes(
 
             release_worker.set()
             assert await asyncio.to_thread(cleanup_finished.wait, 2.0)
-            assert worker_finished.is_set()
+            assert await asyncio.to_thread(worker_finished.wait, 2.0)
             assert not workspace_path[0].exists()
+            for _ in range(100):
+                if executor.in_flight == 0:
+                    break
+                await asyncio.sleep(0.01)
             assert executor.in_flight == 0
             assert await executor.run(lambda: "capacity-released") == "capacity-released"
         finally:

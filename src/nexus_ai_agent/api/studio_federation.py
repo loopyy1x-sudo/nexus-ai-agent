@@ -294,6 +294,7 @@ async def federation_status(request: Request) -> dict[str, object]:
         # a host path. Preserve its schema while keeping that diagnostic private.
         details = payload.get("details")
         if isinstance(details, dict) and "error" in details:
+            _LOGGER.error("federation self-check failed: %s", details["error"])
             details["error"] = "self_check_failed"
         checks = payload.get("checks")
         if isinstance(checks, list):
