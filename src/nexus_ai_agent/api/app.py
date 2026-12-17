@@ -150,10 +150,7 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     from nexus_ai_agent.api.studio_federation import FederationDiagnosticExecutor
 
     settings = get_settings()
-    diagnostic_executor = FederationDiagnosticExecutor(
-        max_workers=settings.federation_diagnostic_workers,
-        shutdown_grace_seconds=settings.federation_diagnostic_shutdown_grace_seconds,
-    )
+    diagnostic_executor = FederationDiagnosticExecutor.from_settings(settings)
     _app.state.federation_diagnostic_executor = diagnostic_executor
     queue = None
     queue_owned = False

@@ -932,6 +932,28 @@ Rules:
    `adapters/effect/effect_delivery.py`'s semantic ladder, and §11 is the honest
    statement of it.
 
+### The Studio federation diagnostics are not a second execution lane
+
+Owner decision (2026-12-17, PR #34): `/api/studio/v2/federation/status` and
+`/api/studio/v2/federation/execute-golden-pipeline` are **diagnostics**, not an
+execution authority. They run synchronously on the bounded, lifespan-owned
+`FederationDiagnosticExecutor` (`api/studio_federation.py`) and return a
+response body: no queue row, no attempt, no fencing token, no durable artifact,
+no publication, and no recovery after a crash. A green diagnostic proves the
+engine graph ran *now*; it never proves that the durable lane ran.
+
+The canonical durable path remains §2 — `enqueue → claim/lease → handler →
+verification → publication → COMPLETED` — reached through
+`POST /api/studio/v2/federation/jobs` (job type
+`creative.federation.golden_media_execute`) and read back through
+`GET /api/studio/v2/federation/jobs/{job_id}`. Only a job that reaches
+`COMPLETED` with a published artifact is durability evidence.
+
+Rejected alternatives: routing the diagnostics through the queue (they answer
+"is the engine graph healthy *now*", which a queued answer cannot return without
+inventing a polling contract for a synchronous question), and reading a passing
+diagnostic as an L4 or durability claim (the overclaim this section forbids).
+
 ## 12. Known limitations (honest, task-283)
 
 1. **POSIX/Linux only.** Windows has no supported ownership backend: the queue

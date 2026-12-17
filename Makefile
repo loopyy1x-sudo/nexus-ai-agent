@@ -1,4 +1,4 @@
-.PHONY: setup lint types deps audit test test-parity migrate smoke run dev-bootstrap hooks version-check board-check truth-check mutations
+.PHONY: setup lint types deps audit test test-parity migrate smoke run dev-bootstrap hooks version-check board-check truth-check mutations wave9
 
 setup:
 	pip install -e ".[dev]"
@@ -23,6 +23,13 @@ board-check:
 # runs, run early: `--check` never writes, and it exits non-zero on drift.
 truth-check:
 	python -m nexus_ai_agent.nagar --check
+
+# Wave 9 head-bound evidence, regenerated on demand.  Any change outside
+# EVIDENCE_ONLY_PATHS invalidates the committed artifact, so run this at the
+# code head and commit the new pair as an evidence-only commit (rebind the
+# previous artifact's `superseded_by` and index the pair in docs/README.md).
+wave9:
+	python scripts/benchmark_wave9_real_media_slice.py
 
 lint:
 	ruff check . && ruff format --check .

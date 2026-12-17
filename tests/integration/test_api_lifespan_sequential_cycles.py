@@ -107,23 +107,43 @@ def app_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     settings_module.get_settings.cache_clear()
 
 
-def test_a_second_lifespan_executes_and_publishes(app_db: Path) -> None:
-    """Two sequential lifespans: the second one must be able to finish a job."""
-    first = app_db / "artifacts" / "cycle-1.mp4"
-    second = app_db / "artifacts" / "cycle-2.mp4"
+async def _retired_graph_publishes_nothing(queue: InProcessJobQueue, target: Path) -> None:
+    """A shut-down graph must neither execute nor publish, whatever it accepts."""
+    try:
+        job_id = await queue.enqueue(
+            job_type=JOB_TYPE, idempotency_key=f"{target.stem}-after-shutdown", payload={"n": 1}
+        )
+    except Exception:
+        return  # refusing the enqueue outright is the strongest answer
+    status = await _wait_terminal(queue, job_id)
+    assert status is not JobStatus.COMPLETED, "a retired queue graph settled a job after shutdown"
+    assert not target.exists(), "a retired queue graph published an artifact after shutdown"
+
+
+@pytest.mark.parametrize("cycles", [2, 3, 4])
+def test_sequential_lifespans_execute_and_publish(app_db: Path, cycles: int) -> None:
+    """Every lifespan cycle must get a fresh graph and settle its own job.
+
+    Three cycles is the smallest count that can distinguish "the second cycle
+    works" from "the graph alternates", and four proves the terminal-fence
+    behaviour does not drift with repetition.
+    """
 
     async def scenario() -> None:
-        first_queue, first_status = await _run_lifespan_cycle(app_module.app, first, "cycle-1")
-        assert first_status is JobStatus.COMPLETED
-        assert first.exists(), "the first lifespan published nothing"
-
-        second_queue, second_status = await _run_lifespan_cycle(app_module.app, second, "cycle-2")
-        assert second_status is JobStatus.COMPLETED, (
-            f"the second lifespan admitted a job it could not finish: {second_status.value}"
-        )
-        assert second.exists(), "the second lifespan published nothing"
-        assert second_queue is not first_queue, (
-            "the composition root handed a shut-down queue to a second lifespan"
-        )
+        retired: list[InProcessJobQueue] = []
+        for index in range(cycles):
+            target = app_db / "artifacts" / f"cycle-{index}.mp4"
+            queue, status = await _run_lifespan_cycle(app_module.app, target, f"cycle-{index}")
+            assert status is JobStatus.COMPLETED, (
+                f"cycle {index} admitted a job it could not finish: {status.value}"
+            )
+            assert target.exists(), f"cycle {index} published nothing"
+            assert all(queue is not previous for previous in retired), (
+                "the composition root handed a shut-down queue to a later lifespan"
+            )
+            assert queue.shutdown_complete is True
+            assert queue.owns_process_lock is False
+            await _retired_graph_publishes_nothing(queue, app_db / "artifacts" / "late.mp4")
+            retired.append(queue)
 
     asyncio.run(scenario())
