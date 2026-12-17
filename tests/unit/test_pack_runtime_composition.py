@@ -64,6 +64,8 @@ EXPECTED_PACKAGE_IDS = (
     "nexus.portrait.refine",
     "nexus.scene.imaging",
     "nexus.analysis.perception",
+    "nexus.vision.portrait",
+    "nexus.vision.scene",
 )
 
 

@@ -1,7 +1,7 @@
 {
   "schema_version": "nagar.operation_matrix.v1",
   "generated_at": "2026-11-30T00:00:00Z",
-  "author": "Agent B — Operation Truth & Wave Planning Mission",
+  "author": "Agent B \u2014 Operation Truth & Wave Planning Mission",
   "summary": {
     "catalog_total": 70,
     "runtime_registry_total": 94,
@@ -970,20 +970,22 @@
       "category": "portrait",
       "description": "Portrait depth bokeh background blur",
       "product_defined": true,
-      "registered": false,
-      "domain_ready": false,
+      "registered": true,
+      "domain_ready": true,
       "executor_ready": false,
       "surface_mapped": false,
       "surface_entrypoint": null,
-      "command_contracted": false,
-      "tested": false,
-      "test_references": [],
+      "command_contracted": true,
+      "tested": true,
+      "test_references": [
+        "tests/unit/test_vision_portrait_pack.py"
+      ],
       "runtime_proven": false,
-      "evidence_class": "EvidenceClass.MISSING",
-      "maturity_level": "L0",
-      "status_flag": "NOT_IMPLEMENTED",
+      "evidence_class": "EvidenceClass.EXECUTED",
+      "maturity_level": "L1",
+      "status_flag": "REGISTERED",
       "owner": "Agent 1 (Runtime)",
-      "next_action": "Implement models + reducer in pack"
+      "next_action": "Map a user-facing surface entrypoint to earn L2/L3"
     },
     {
       "operation_id": "portrait.correct_gaze",
@@ -1190,40 +1192,44 @@
       "category": "scene",
       "description": "Cut and transition scene change detection",
       "product_defined": true,
-      "registered": false,
-      "domain_ready": false,
+      "registered": true,
+      "domain_ready": true,
       "executor_ready": false,
       "surface_mapped": false,
       "surface_entrypoint": null,
-      "command_contracted": false,
-      "tested": false,
-      "test_references": [],
+      "command_contracted": true,
+      "tested": true,
+      "test_references": [
+        "tests/unit/test_vision_scene_pack.py"
+      ],
       "runtime_proven": false,
-      "evidence_class": "EvidenceClass.MISSING",
-      "maturity_level": "L0",
-      "status_flag": "NOT_IMPLEMENTED",
+      "evidence_class": "EvidenceClass.EXECUTED",
+      "maturity_level": "L1",
+      "status_flag": "REGISTERED",
       "owner": "Agent 1 (Runtime)",
-      "next_action": "Implement models + reducer in pack"
+      "next_action": "Map a user-facing surface entrypoint to earn L2/L3"
     },
     {
       "operation_id": "scene.find_subject_moment",
       "category": "scene",
       "description": "Multimodal search for subject moments",
       "product_defined": true,
-      "registered": false,
-      "domain_ready": false,
+      "registered": true,
+      "domain_ready": true,
       "executor_ready": false,
       "surface_mapped": false,
       "surface_entrypoint": null,
-      "command_contracted": false,
-      "tested": false,
-      "test_references": [],
+      "command_contracted": true,
+      "tested": true,
+      "test_references": [
+        "tests/unit/test_vision_scene_pack.py"
+      ],
       "runtime_proven": false,
-      "evidence_class": "EvidenceClass.MISSING",
-      "maturity_level": "L0",
-      "status_flag": "NOT_IMPLEMENTED",
+      "evidence_class": "EvidenceClass.EXECUTED",
+      "maturity_level": "L1",
+      "status_flag": "REGISTERED",
       "owner": "Agent 1 (Runtime)",
-      "next_action": "Implement models + reducer in pack"
+      "next_action": "Map a user-facing surface entrypoint to earn L2/L3"
     },
     {
       "operation_id": "scene.remove_background",
@@ -1350,20 +1356,22 @@
       "category": "scene",
       "description": "Bounding box / optical flow object tracking",
       "product_defined": true,
-      "registered": false,
-      "domain_ready": false,
+      "registered": true,
+      "domain_ready": true,
       "executor_ready": false,
       "surface_mapped": false,
       "surface_entrypoint": null,
-      "command_contracted": false,
-      "tested": false,
-      "test_references": [],
+      "command_contracted": true,
+      "tested": true,
+      "test_references": [
+        "tests/unit/test_vision_scene_pack.py"
+      ],
       "runtime_proven": false,
-      "evidence_class": "EvidenceClass.MISSING",
-      "maturity_level": "L0",
-      "status_flag": "NOT_IMPLEMENTED",
+      "evidence_class": "EvidenceClass.EXECUTED",
+      "maturity_level": "L1",
+      "status_flag": "REGISTERED",
       "owner": "Agent 1 (Runtime)",
-      "next_action": "Implement models + reducer in pack"
+      "next_action": "Map a user-facing surface entrypoint to earn L2/L3"
     },
     {
       "operation_id": "slideshow.compose",
@@ -1794,6 +1802,18 @@
       "change": "color.white_balance / color.hdr_tonemap / color.deband_denoise registered in nexus.color.delivery (runtime 91 -> 94)",
       "reason": "the NOW-wave pack implements them over real PNG bytes and the catalogue assigns them to nexus.color.delivery; the registry was the only missing layer",
       "live_source": "OPERATION_TRUTH.json (python -m nexus_ai_agent.nagar)"
+    },
+    {
+      "date": "2026-12-16",
+      "author": "recovery of PR #16 (catalogue vision packs)",
+      "change": "registered",
+      "operations": [
+        "portrait.background_blur",
+        "scene.detect_shot_boundaries",
+        "scene.find_subject_moment",
+        "scene.track_object"
+      ],
+      "reason": "The recovered vision_portrait / vision_scene builtin packs register these four catalogue operations (mask-selective background blur; shot boundaries, subject moment, object tracking). They were recorded as MISSING/L0 because no pack shipped them; OPERATION_TRUTH.json now reports them REGISTERED at L1 with the pack as the registrar."
     }
   ]
 }

@@ -11,7 +11,13 @@ Verifies:
    on the ``nexus.color.delivery`` pack. None of these groups is part of the
    70-op product catalog, so the catalogue does not move; overlap is 50 and the
    remaining gaps are 20 — the registry grows, the catalogue does not.)
-2. Exactly 20 operations are missing and preserved as EvidenceClass.MISSING / L0 / NOT_IMPLEMENTED.
+   The recovery of PR #16 (2026-12-16) is the first step that *closes* gaps
+   instead of adding extras: the ``vision_portrait`` and ``vision_scene``
+   builtin packs register four catalogue operations
+   (``portrait.background_blur``, ``scene.detect_shot_boundaries``,
+   ``scene.find_subject_moment``, ``scene.track_object``), so the registry is
+   106, overlap is 54 and the remaining gaps are 16.)
+2. Exactly 16 operations are missing and preserved as EvidenceClass.MISSING / L0 / NOT_IMPLEMENTED.
 3. No fake or stub implementations exist to artificially inflate the registry.
 4. Error taxonomy and contract violations (unknown op, missing cap, schema error, duplicate op).
 5. Idempotency and revision conflict handling guards.
@@ -82,23 +88,24 @@ def test_reconciliation_numbers_invariant() -> None:
     # + 3 NOW-wave colour operations (color_now_wave, registered on the
     # nexus.color.delivery pack because the catalogue assigns them there) = 94,
     # + 8 flagship engine executions (federation.<engine>_execute, eight-engine
-    # reachability) = 102.
-    assert len(runtime_ops) == 102, f"Expected 102 registered operations, got {len(runtime_ops)}"
+    # reachability) = 102, + 4 recovered catalogue operations registered by the
+    # vision_portrait / vision_scene packs (PR #16 recovery) = 106.
+    assert len(runtime_ops) == 106, f"Expected 106 registered operations, got {len(runtime_ops)}"
     engine_ops = {op for op in runtime_ops if op.endswith("_verify_media")}
     assert len(engine_ops) == 6, sorted(engine_ops)
 
     overlap = set(op["operation_id"] for op in catalog_ops) & runtime_ops
-    assert len(overlap) == 50, f"Expected 50 overlapping operations, got {len(overlap)}"
+    assert len(overlap) == 54, f"Expected 54 overlapping operations, got {len(overlap)}"
 
     missing = set(op["operation_id"] for op in catalog_ops) - runtime_ops
-    assert len(missing) == 20, f"Expected exactly 20 missing gaps, got {len(missing)}"
+    assert len(missing) == 16, f"Expected exactly 16 missing gaps, got {len(missing)}"
 
-    # Check categories of missing: 10 portrait, 10 scene, 0 color
+    # Check categories of missing: 9 portrait, 7 scene, 0 color
     portrait_missing = [op for op in missing if op.startswith("portrait.")]
     scene_missing = [op for op in missing if op.startswith("scene.")]
     color_missing = [op for op in missing if op.startswith("color.")]
-    assert len(portrait_missing) == 10
-    assert len(scene_missing) == 10
+    assert len(portrait_missing) == 9
+    assert len(scene_missing) == 7
     assert len(color_missing) == 0
 
 
@@ -118,7 +125,7 @@ def test_three_layers_are_strictly_decoupled() -> None:
     # 1. Catalog != Registry
     assert catalog_ops != runtime_ops
     assert len(catalog_ops) == 70
-    assert len(runtime_ops) == 102
+    assert len(runtime_ops) == 106
 
     # 2. Registry != Executable Surface
     assert runtime_ops != surface_ops
@@ -131,8 +138,8 @@ def test_three_layers_are_strictly_decoupled() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_no_fake_implementations_for_20_gaps() -> None:
-    """Verify that none of the 20 missing operations has been fake-registered or stubbed."""
+def test_no_fake_implementations_for_the_remaining_gaps() -> None:
+    """Verify that none of the remaining gaps has been fake-registered or stubbed."""
     reg = build_production_registry()
     runtime_ops = set(reg.list_operations())
 
@@ -140,7 +147,7 @@ def test_no_fake_implementations_for_20_gaps() -> None:
         (REPO_ROOT / "RECONCILIATION.json").read_text(encoding="utf-8")
     )
     missing_gaps = set(reconciliation_data["missing_gaps"].keys())
-    assert len(missing_gaps) == 20
+    assert len(missing_gaps) == 16
 
     for gap_op in missing_gaps:
         # Must not be registered in runtime registry
@@ -148,6 +155,18 @@ def test_no_fake_implementations_for_20_gaps() -> None:
         # Getting spec must raise UnknownOperationError
         with pytest.raises(UnknownOperationError):
             reg.get_spec(gap_op)
+
+    # The gaps the PR #16 recovery closed are the mirror image of the guard: they
+    # must be registered, carry a real typed spec, and name the pack that ships
+    # them. A "closed" gap with no registrar would be the same fake implementation
+    # this test exists to catch, only in the other direction.
+    closed = reconciliation_data.get("closed_gaps", {})
+    assert closed, "no closed gaps recorded — the recovery would be unverifiable"
+    for gap_op, entry in closed.items():
+        assert gap_op in runtime_ops, f"Closed gap {gap_op} is not registered"
+        spec = reg.get_spec(gap_op)
+        assert spec.input_model is not None, f"{gap_op} has no typed input model"
+        assert entry["closed"]["pack"], f"{gap_op} names no registrar pack"
 
 
 # ---------------------------------------------------------------------------
