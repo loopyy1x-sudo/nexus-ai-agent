@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-16T12:11:41Z",
+  "updated_at": "2026-12-16T21:48:04Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -211,6 +211,15 @@
         "tests/unit/test_agent_board.py",
         "tests/unit/test_docs_integrity.py",
         "tests/unit/test_version_lockstep.py"
+      ]
+    },
+    {
+      "id": "nagar-truth-revalidation",
+      "description": "NAGAR operation and eight-engine truth revalidation documentation and architecture guard",
+      "paths": [
+        "docs/audits/EIGHT_ENGINE_BASELINE.md",
+        "docs/audits/EIGHT_ENGINE_TRUTH_MATRIX.md",
+        "tests/architecture/test_nagar_truth_revalidation.py"
       ]
     },
     {
@@ -1567,28 +1576,6 @@
       "title": "NAGAR eight-engine productionization",
       "title_fa": "تولیدی‌سازی هشت موتور نگار",
       "owner_hint": ""
-    },
-    {
-      "id": "federation-diagnostic-runtime",
-      "description": "Bounded, cancellation-safe execution and workspace lifecycle for the synthetic federation diagnostic API.",
-      "paths": [
-        "docs/README.md",
-        "docs/audits/forensic/2026-12-16-pr29-federation-baseline.md",
-        "docs/audits/forensic/PROGRESS.md",
-        "src/nexus_ai_agent/api/studio_federation.py",
-        "src/nexus_ai_agent/api/app.py",
-        "src/nexus_ai_agent/config/settings.py",
-        "src/nexus_ai_agent/creative/federation/self_check.py",
-        "tests/unit/api/test_studio_federation_inline_offload.py",
-        "tests/unit/api/test_studio_federation_execution_lifecycle.py",
-        "tests/unit/api/test_studio_federation_validation_branches.py",
-        "docs/audits/benchmarks",
-        "tests/unit/test_api_app_lifespan.py",
-        "tests/unit/test_nagar_federation_surface.py",
-        "docs/DECISION_LOG.md",
-        "docs/architecture/ENGINE_FEDERATION.md",
-        "docs/architecture/MODULE_MAP.md"
-      ]
     }
   ],
   "claims": [
@@ -10213,7 +10200,7 @@
       },
       "note": "PR #25 open against main @ d3643058 (branch arena/g1-rebase-20261215). CI repair after 4bc68742 reddened `test` and `python-parity` (3.10/3.11/3.12): root cause 1 was structlog.testing.capture_logs binding the GLOBAL processors, so a sibling suite's configure_logging(WARNING) made fresh image_gen.log calls inherit the WARNING filter and drop the INFO cache events (empty capture) -- fixed at 07254ab8 by binding image_gen.log to a private LogCapture (NOTSET, cache off), verified 14 passed under the exact WARNING plugin. Root cause 2 was 4bc68742 touching tests/ (outside EVIDENCE_ONLY_PATHS), which invalidated the then-current artifact 6330f08f whose superseded_by was null -- fixed at 07254ab8 by running the benchmark at the clean code head, binding wave9_real_media_slice_07254ab8e03a, setting 6330f08f.superseded_by=07254ab8 and indexing docs/README.md, committed evidence-only as 5adf8900 (10 passed). Coding unchanged from the review point; the 16 cherry-picks, D-0051 renumber, RED->GREEN evidence (docs/audits/G1_RED_GREEN_EVIDENCE_2026-12-15.md), official OPERATION_TRUTH regeneration and merge-gate request stand. Additive docs overlap with PR #26 recorded in overlap_ack; g1 holds the earlier lease so this branch merges first. Waiting on CI.",
       "generation": 1,
-      "release_reason": "auto-released by gc at 2026-12-16T12:09:19Z (stale active_in_review lease)"
+      "release_reason": "auto-released by gc at 2026-12-16T21:48:04Z (stale active_in_review lease)"
     },
     {
       "task": "task-wave10-merkle-root-promote-odd-20261215",
@@ -10266,7 +10253,7 @@
       "generation": 1,
       "pr": 26,
       "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/26",
-      "release_reason": "auto-released by gc at 2026-12-16T12:09:19Z (stale active_in_review lease)"
+      "release_reason": "auto-released by gc at 2026-12-16T21:48:04Z (stale active_in_review lease)"
     },
     {
       "task": "task-282-slice-5-provenance-reconcile-failure-test",
@@ -10317,7 +10304,7 @@
       "title_fa": "تولیدی‌سازی هشت موتور نگار (امواج ۰ تا ۷): دسترسی صادقانه، سیم‌کشی canonical، دروازه‌ها",
       "zone": "nagar-eight-engine",
       "priority": "P0",
-      "status": "active_in_review",
+      "status": "expired",
       "scope": "Deliver EIGHT_ENGINE_BASELINE + TRUTH_MATRIX + ADRs; wire all eight engines (AETHEL/TITAN/ATLAS/MORPHEUS/CHRONOS/OMEGA/VERITAS/PROMETHEUS) through the canonical CommandBus/Queue/Worker path (no second queue); honest UI reachability; per-engine adversarial tests + >=1 real-compute execution each; 7 Wave-7 gates (ruff, mypy --strict, pytest>=95%, architecture, mutation kill=100% in isolated worktree, benchmark N=3 tiered, green CI at exact PR head).",
       "scope_fa": "تحویل داک‌های مرجع، سیم‌کشی هر هشت موتور از مسیر CommandBus/Queue/Worker بدون صف دوم، دسترسی صادقانه UI، تست adversarial و حداقل یک اجرای real-compute برای هر موتور، و هفت دروازه Waves 7 با merge فقط از طریق gh pr merge --merge --match-head-commit و تأیید انسانی.",
       "prerequisites": [],
@@ -10344,61 +10331,47 @@
       "note": "PR #29 opened against main @ 5e9f031c (branch arena/b66f3795-nexus-ai-agent, head d6755d92): G-02/G-03 closed via Option D (federation ops registered in build_production_registry, 102 ops, bare 94), execute-engine queue producer + verified handler, mission docs delivered. Full-suite evidence in the PR body; nagar --check GREEN; board referee exit 0 for all 30 files. docs/README.md index rows deferred until wave10 lease expiry (2026-12-16T08:05:35Z) — that path is fenced by task-wave10-merkle-root-promote-odd-20261215.",
       "generation": 1,
       "pr": 29,
-      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/29"
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/29",
+      "release_reason": "auto-released by gc at 2026-12-16T21:48:04Z (stale active_in_review lease)"
     },
     {
-      "task": "task-pr30-federation-diagnostic-lifecycle-20261216",
-      "title": "Continue PR #30: repair federation diagnostic lifecycle, bounded execution, and provenance",
-      "zone": "federation-diagnostic-runtime",
+      "task": "task-nagar-truth-revalidation-20261216",
+      "title": "Revalidate NAGAR operation and eight-engine claims against current main",
+      "title_fa": "بازبینی ادعاهای عملیات و هشت موتور نگار بر اساس main فعلی",
+      "zone": "nagar-truth-revalidation",
       "priority": "P1",
-      "status": "active",
-      "scope": "Continue PR #30 on the authorized current branch arena/c361e00c-nexus-ai-agent from verified current main, preserving the original PR history without pushing to or rewriting trae/forensic-29-repair. Reconcile live PR #30 and Wave 9 evidence; repair the existing synthetic federation diagnostic execution lifecycle and bounded async status path; preserve all public API/security boundaries; perform independent Wave 9 provenance investigation and rebind only if genuine measurements require it. Do not merge, fabricate evidence, weaken tests, edit docs/README.md without current referee approval, or claim user-media production execution/durable assets.",
-      "prerequisites": [],
+      "status": "active_in_review",
+      "scope": "Refresh the stale eight-engine truth snapshots against current main without changing runtime behavior. Reconcile only operation-ID sets actually present in canonical OPERATION_TRUTH.json, distinguish catalog/runtime/surface/static suite evidence, and report per-engine registry, API/queue/worker/verifier path, real-compute test evidence and production certification separately. Preserve prior snapshots as historical evidence; do not touch docs/README.md or the active federation forensic report.",
+      "scope_fa": "بازبینی اسناد حقیقت هشت موتور بر اساس وضعیت فعلی، بدون تغییر رفتار runtime؛ تفکیک شواهد کاتالوگ، رجیستری، سطح کاربر، تست ایستا، اجرای واقعی و گواهی تولید؛ حفظ snapshotهای تاریخی و عدم تغییر گزارش فورنزیک فعال.",
       "acceptance_criteria": [
-        "Preserve PR #30 intent and commit history on a continuation based on the verified current main; never alter the existing published head or merge PR #30.",
-        "Keep POST /execute-golden-pipeline synthetic and compatible: successful response fields and HTTP 200 remain unchanged; do not present its output as durable user artifacts.",
-        "Worker owns workspace through setup, execution, verification, finalization and cleanup; HTTP cancellation cannot release resources while worker code is still active; all failures are observable and cannot leak workspaces/keyrings.",
-        "Use a dedicated explicitly bounded executor/admission supervisor shared by execute and status; overload fails fast, capacity is held through true worker lifetime, and shutdown closes admission, drains within configured grace, reports remaining threads without claiming forced termination.",
-        "Preserve status schema and never block the event loop or recursively submit status/self-check work.",
-        "Truthfully classify tenant/auth, approval/keyring and artifact durability boundaries; no new tenant/signing/queue/publisher authority is introduced.",
-        "Add deterministic event/barrier tests for lifecycle failures, repeated/racing cancellation, worker cleanup, concurrency, rejection, status responsiveness, shutdown and compatibility.",
-        "Independently reproduce and explain the Wave 9 provenance/check failure; preserve the valid chain and regenerate evidence only via the canonical benchmark with genuine measurements if required.",
-        "Run exact relevant tests, full repository quality rails where feasible, architecture/truth gates, and ownership referees; report exact commands/SHA/results and leave all PRs open.",
-        "Record the bounded-runtime decision and update federation reachability/boundary documentation in the same change; indexed documents and test-to-law references remain valid."
+        "The Wave-0 baseline explicitly marks its prior base SHA historical and links to the single authoritative current-main revalidation in the Wave-1 matrix; the matrix records exact source SHA, environment and timestamp.",
+        "Catalog/runtime sets are reconciled by operation ID from the generated truth projection; the 57/9/48/94/9 aggregate claims are not conflated with current set definitions when IDs are unavailable.",
+        "All eight flagship engines are individually classified for registered operation, canonical API→queue→worker→verifier reachability, executed output, independent verification, user-facing status, and production-certification status.",
+        "Real-compute integration evidence is run from the documented repository environment; retained artifacts are not implied when test workspaces are temporary.",
+        "No runtime lifecycle, registry, queue, policy, or execution authority is changed; no production readiness claim is made."
       ],
       "evidence_required": [
-        "Exact upstream current main, PR #30 base/head, continuation branch/head, and claimed generation/paths.",
-        "Latest PR #30 checks/reviews and independent Wave 9 chain/failure evidence.",
-        "Exact pytest, make lint, make types, make test or justified parity equivalent, make truth-check, relevant architecture tests, and board referee outputs.",
-        "A deterministic cancellation transcript proving workspace exists while the worker is blocked and is removed only after worker completion.",
-        "A deterministic saturation/shutdown transcript proving bounded capacity, fast overload, capacity release only on worker completion, and rejection after closing.",
-        "Exact final GitHub branch/head/commit/PR/checks; no false-green claims and no merge."
+        "Exact current base SHA and current branch; fetched GitHub PR/check baseline.",
+        "Current truth projection gate plus operation-ID reconciliation output.",
+        "Exact queue integration test command/output, and per-engine current source paths.",
+        "Ruff, scoped strict typing where applicable, docs/architecture focused tests, git diff --check, and board referee output.",
+        "Explicit limitations for aggregate-only historical claims and unavailable production runtime/artifact evidence."
       ],
       "exclusive_paths": [
-        "docs/README.md",
-        "docs/audits/forensic/2026-12-16-pr29-federation-baseline.md",
-        "docs/audits/forensic/PROGRESS.md",
-        "src/nexus_ai_agent/api/studio_federation.py",
-        "src/nexus_ai_agent/api/app.py",
-        "src/nexus_ai_agent/config/settings.py",
-        "src/nexus_ai_agent/creative/federation/self_check.py",
-        "tests/unit/api/test_studio_federation_inline_offload.py",
-        "tests/unit/api/test_studio_federation_execution_lifecycle.py",
-        "tests/unit/api/test_studio_federation_validation_branches.py",
-        "docs/audits/benchmarks/",
-        "tests/unit/test_api_app_lifespan.py",
-        "tests/unit/test_nagar_federation_surface.py",
-        "docs/DECISION_LOG.md",
-        "docs/architecture/ENGINE_FEDERATION.md",
-        "docs/architecture/MODULE_MAP.md"
+        "docs/audits/EIGHT_ENGINE_BASELINE.md",
+        "docs/audits/EIGHT_ENGINE_TRUTH_MATRIX.md",
+        "tests/architecture/test_nagar_truth_revalidation.py"
       ],
-      "agent_branch": "arena/c361e00c-nexus-ai-agent",
-      "claimed_at": "2026-12-16T12:11:41Z",
+      "prerequisites": [],
+      "owner_hint": "arena/7f70017b-nexus-ai-agent",
+      "agent_branch": "arena/7f70017b-nexus-ai-agent",
+      "claimed_at": "2026-12-16T21:48:04Z",
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 1,
-      "owner_hint": "arena/c361e00c-nexus-ai-agent",
-      "note": ""
+      "note": "PR #33 opened against main @ 54786348c3cf0eadd7638708ceb32ee0b96041e0. Local focused slice, docs integrity, Ruff, scoped strict Mypy and nagar truth check passed at source/test SHA 40006748a197482c6eb67d3ffd45f3034d89d077; full make test/parity/type limitations are documented in PR. Awaiting CI on final PR head.",
+      "pr": 33,
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/33"
     }
   ],
   "deferred_log": [
