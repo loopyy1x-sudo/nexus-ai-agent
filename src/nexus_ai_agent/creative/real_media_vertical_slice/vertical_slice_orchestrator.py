@@ -380,6 +380,25 @@ class FullMediaPassportAudit:
 
 
 @dataclass(frozen=True)
+class ArtifactDownloadGrant:
+    """A read-only grant to stream one accepted artifact.
+
+    Every field comes from a single ``BEGIN IMMEDIATE`` read, so the actor, the
+    project, the key, the sealed digest and the accepting actor cannot drift
+    apart between authorization and delivery.
+    """
+
+    project_id: str
+    idempotency_key: str
+    actor_id: str
+    actor_role: str
+    accepted_by_actor_id: str
+    passport_sha256: str
+    cas_path: str
+    cas_sha256: str
+
+
+@dataclass(frozen=True)
 class RevisionDecision:
     project_id: str
     idempotency_key: str
@@ -892,6 +911,59 @@ class RealMediaVerticalSliceOrchestrator:
                 "server-bound actor role does not match the durable actor role"
             )
         return db_role
+
+    def authorize_artifact_download(
+        self, project_id: str, idempotency_key: str, actor: SliceActor
+    ) -> ArtifactDownloadGrant:
+        """Authorize one actor to download one accepted artifact (read-only).
+
+        Reuses the canonical Law R31 actor authority (``_require_actor``) rather
+        than inventing a second ACL: the durable ``media_slice_actors`` row is
+        the authority for the role and the ACTIVE status, exactly as it is for
+        execute/verify/decision.
+
+        Policy: any *currently* ACTIVE media-slice actor with an allowed render
+        role may download an artifact accepted by any actor in an allowlisted
+        project. The downloader is deliberately **not** required to equal the
+        accepting actor, because that would forbid legitimate collaboration; and
+        because the role and status are read *now*, a revoked or deactivated
+        actor is refused even though the acceptance predates the revocation.
+
+        Raises ``ActorNotAuthorizedError`` (403) for an unknown, inactive or
+        role-less actor, and ``SliceRevisionDecisionError`` (409) when there is
+        no sealed passport or no durable ACCEPT for this exact revision.
+        """
+        with self._transaction() as connection:
+            role = self._require_actor(connection, actor)
+            passport_row = connection.execute(
+                "SELECT project_id, idempotency_key, passport_sha256, cas_path, cas_sha256 "
+                "FROM media_slice_passports WHERE project_id = ? AND idempotency_key = ?",
+                (project_id, idempotency_key),
+            ).fetchone()
+            if passport_row is None:
+                raise SliceRevisionDecisionError("no sealed passport for this revision")
+            decision_row = connection.execute(
+                "SELECT decision, actor_id FROM media_slice_decisions "
+                "WHERE project_id = ? AND idempotency_key = ?",
+                (project_id, idempotency_key),
+            ).fetchone()
+            if decision_row is None or str(decision_row["decision"]) != "ACCEPT":
+                raise SliceRevisionDecisionError("revision is not ACCEPTED")
+            if (
+                str(passport_row["project_id"]) != project_id
+                or str(passport_row["idempotency_key"]) != idempotency_key
+            ):
+                raise SliceRevisionDecisionError("passport is bound to another resource")
+            return ArtifactDownloadGrant(
+                project_id=project_id,
+                idempotency_key=idempotency_key,
+                actor_id=actor.actor_id,
+                actor_role=role,
+                accepted_by_actor_id=str(decision_row["actor_id"]),
+                passport_sha256=str(passport_row["passport_sha256"]),
+                cas_path=str(passport_row["cas_path"]),
+                cas_sha256=str(passport_row["cas_sha256"]),
+            )
 
     def _transaction(self) -> _ImmediateTransaction:
         return _ImmediateTransaction(self)
