@@ -23,22 +23,26 @@ PYTHONPATH=src python -m nexus_ai_agent.nagar --federation   # expect: FEDERATIO
 | Slice | Scope | Status | Evidence |
 |---|---|---|---|
 | S0 | Baseline forensic audit + handoff | **done (this PR)** | `2026-12-16-pr29-federation-baseline.md` §9 |
-| S1 | Offload the inline pipeline call (`asyncio.to_thread`) + regression test | **done (this PR)** | see "S1" below |
-| S2 | Wire the parameterised golden pipeline through the canonical queue (`enqueue → 202 → status`) | **NOT STARTED — the real P0** | plan in baseline §8 |
+| S1 | Offload the inline pipeline call + cancellation-safe lifecycle | **original offload superseded by the authorized continuation** | see historical S1 and continuation addendum below |
+| S2 | Convert the diagnostic to a canonical queued job/publication API | **NOT AUTHORIZED in this continuation; deferred** | no production queue or publisher is introduced |
 | S3 | Re-audit PR #29's `engine_contracts`/`engine_operations`/`engine_execute` **after** #29 merges | **blocked on PR #29** | baseline §5, §10 |
 
-## S1 — what changed (safe, contract-preserving)
+## S1 — original PR #30 change (historical; superseded on the continuation)
 
-- `src/nexus_ai_agent/api/studio_federation.py`: the blocking call
+- `src/nexus_ai_agent/api/studio_federation.py`: the original PR's blocking call
   `run_golden_media_pipeline_v1(...)` inside `async def execute_golden_pipeline` is now awaited via
   `asyncio.to_thread(...)`, matching the queue handler `federation_golden_pipeline_job`. Response
   shape, status codes and error mapping are **unchanged**.
 - `tests/unit/api/test_studio_federation_inline_offload.py`: regression test asserting the pipeline
   executes on a worker thread, not the event-loop thread.
 
-## S2 — the real P0 (next agent: start here)
+## S2 — queue/publication conversion proposal (deferred, not part of this continuation)
 
-Goal: replace inline execution with the canonical path:
+The following canonical queued path was an audit proposal, not shipped capability and not authorized
+by this continuation. Any future owner-approved mission must re-evaluate its authority and API
+contract before implementing it. This branch intentionally keeps the route a synthetic diagnostic.
+
+Historical proposal (not an implementation plan for the current task):
 
 ```text
 POST /execute-golden-pipeline -> validate/auth/tenant -> enqueue(creative.federation.golden_pipeline.params)
@@ -81,3 +85,51 @@ handler and drop the new job type. No data migration.
   ADR says otherwise.
 - Full `make lint`/`make types`/`make test` never run in the audit sandbox (heavy deps, no mypy). The
   next agent must run them on the real toolchain before merge.
+
+## Authorized continuation — 2026-12-16
+
+This continuation carries the original PR #30 audit commit as an actual merge parent on
+`arena/c361e00c-nexus-ai-agent`, based on the verified `main` snapshot `8cedb6992a37`;
+it does not push to or rewrite `trae/forensic-29-repair`. The initial S1 `asyncio.to_thread`
+change is retained as history, then replaced on this continuation by one lifespan-owned,
+fail-fast bounded executor shared by POST execution and GET status. The worker creates and
+cleans its own throwaway workspace; cancellation retains admission until true worker completion.
+Shutdown closes admission, waits for the configured grace, and reports but never claims to kill
+remaining Python threads. Success response/status schema remain compatible.
+
+**Scope boundary:** S2's suggested `enqueue → 202 → durable publication` conversion is not
+implemented by this continuation. The authorized contract is still a synthetic diagnostic, not a
+production user-media path. No second queue, tenant or approval authority, publisher, durable asset,
+or invented status URL is added. `X-NEXUS-Tenant`/body equality remains only a consistency check;
+`self_check_keyring()` uses reproducible public self-check material, not user approval or a
+production signing key; output digests do not establish durable publication.
+
+**R6 independent Wave 9 reproduction.** At the actual open PR #30 head
+`2eece394c485b90db751a94a1b44ff30ad429c79`, detached read-only reproduction of
+`PYTHONPATH=src python -m pytest -q tests/architecture/test_wave9_benchmark_evidence.py`
+returned **9 passed, 1 failed**. The single failure is
+`test_committed_artifacts_are_clean_tiered_and_head_bound`: the chain beginning at
+`wave9_real_media_slice_07254ab8e03a.json` never reaches head-bound evidence at PR #30's head.
+The checked chain is `07254ab8e03a → 237390ecded4 → e44fb40c6fce → 75eee324cd9c →
+7671b9874171`; `7671b9874171` is an ancestor of current main but not of PR #30's head.
+The failure is correct provenance enforcement; no test or artifact was weakened. The
+continuation then ran the canonical generator on the clean code commit
+`4d3d7194489194bd43ad7c27f29dacd49185e7c5` with
+`PATH="$PWD/.venv/bin:$PATH" PYTHONPATH=src python scripts/benchmark_wave9_real_media_slice.py --require-clean`.
+It wrote `wave9_real_media_slice_4d3d71944891.{json,md}` with `git.dirty=false`, 3 trials, two
+`REAL_MEDIA_FILE` rows (decode/trim/encode/verify median 0.131388 s; full vertical slice median
+0.305843 s) and two `SYNTHETIC` rows (portrait median 0.205501 s; scene median 0.315686 s).
+This is single-host diagnostic benchmark evidence, explicitly not production or L4 evidence. The
+prior terminal `7671b9874171` artifact now points to `4d3d7194489194bd43ad7c27f29dacd49185e7c5`,
+and the new pair is indexed in `docs/README.md`.
+
+A later Wave 9 architecture rerun at continuation head `af767ce772d2bb6e05cd1a8403de9e5f86ea7e00`
+correctly failed because the intervening `docs/DECISION_LOG.md` change is not classified as
+evidence-only by the architecture policy. To preserve that strict policy, the canonical clean
+benchmark was run again at that head: `wave9_real_media_slice_af767ce772d2.{json,md}` records new
+genuine N=3 measurements. The `4d3d7194` artifact now supersedes to `af767ce7`; all earlier links
+remain intact. Final validation must be rerun after committing these evidence-only changes.
+
+The old-head detached reproduction independently found the original PR #30 failure; the current
+branch was never switched. Full CI and repository-wide quality gates remain separate evidence
+classes.

@@ -8,6 +8,7 @@ in either one is a regression in the other.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Iterator
@@ -15,6 +16,7 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
+from nexus_ai_agent.api.studio_federation import FederationDiagnosticExecutor
 from nexus_ai_agent.creative.federation import self_check as self_check_module
 from nexus_ai_agent.creative.federation.self_check import (
     FederationSelfCheckReport,
@@ -33,8 +35,14 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     settings_module.get_settings.cache_clear()
     from nexus_ai_agent.api import app as app_module
 
-    yield TestClient(app_module.app, base_url="https://testserver")
-    settings_module.get_settings.cache_clear()
+    executor = FederationDiagnosticExecutor(max_workers=2, shutdown_grace_seconds=1.0)
+    app_module.app.state.federation_diagnostic_executor = executor
+    try:
+        yield TestClient(app_module.app, base_url="https://testserver")
+    finally:
+        asyncio.run(executor.shutdown())
+        del app_module.app.state.federation_diagnostic_executor
+        settings_module.get_settings.cache_clear()
 
 
 def _auth() -> dict[str, str]:

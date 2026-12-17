@@ -243,6 +243,31 @@ lacked:
 ownership must not recover or execute.** `_release_flock()` unlocks, closes the
 descriptor and is idempotent (safe after a failed acquisition, safe twice).
 
+### One queue graph per lifespan
+
+Ownership and runtime are two different lifetimes, and only the first one
+repeats:
+
+| After `shutdown()` | State | Consequence |
+|---|---|---|
+| the exclusive lock | released, and `acquire_ownership()` is re-entrant | the *same instance* can take the lock again |
+| publication (`_publishing_closed`, §4a) | **terminal** — never reopened | a shut-down instance can never publish an artifact again |
+| worker tasks, heartbeats, in-flight publication threads | stopped and drained | — |
+
+So `shutdown()` is terminal for the instance even though it is not terminal for
+the lock, and `shutdown_complete` exposes that fact. A repeated `shutdown()` on
+an already-shut instance therefore still releases the lock (returning early
+would leak it and make every later lifespan fail closed with
+`QueueOwnershipError`), but nothing may *reuse* the instance to serve work.
+
+The composition root satisfies this by building a **fresh queue graph** per
+lifespan: `get_creative_registry()` (`api/app.py`) discards a cached registry
+whose queue has `shutdown_complete` and constructs a new queue with its
+handlers and publications registered. Re-using the terminal instance would
+admit jobs that can never reach `COMPLETED` — the publication step refuses them
+with `shutdown_in_progress`. The recovery path for work is therefore *ownership*
+plus a fresh runtime, never a revived one.
+
 ### Startup sequence (every composition root)
 
 ```
@@ -906,6 +931,28 @@ Rules:
    proving `UNKNOWN → reconcile` never sends twice. Until then, the boundary is
    `adapters/effect/effect_delivery.py`'s semantic ladder, and §11 is the honest
    statement of it.
+
+### The Studio federation diagnostics are not a second execution lane
+
+Owner decision (2026-12-17, PR #34): `/api/studio/v2/federation/status` and
+`/api/studio/v2/federation/execute-golden-pipeline` are **diagnostics**, not an
+execution authority. They run synchronously on the bounded, lifespan-owned
+`FederationDiagnosticExecutor` (`api/studio_federation.py`) and return a
+response body: no queue row, no attempt, no fencing token, no durable artifact,
+no publication, and no recovery after a crash. A green diagnostic proves the
+engine graph ran *now*; it never proves that the durable lane ran.
+
+The canonical durable path remains §2 — `enqueue → claim/lease → handler →
+verification → publication → COMPLETED` — reached through
+`POST /api/studio/v2/federation/jobs` (job type
+`creative.federation.golden_media_execute`) and read back through
+`GET /api/studio/v2/federation/jobs/{job_id}`. Only a job that reaches
+`COMPLETED` with a published artifact is durability evidence.
+
+Rejected alternatives: routing the diagnostics through the queue (they answer
+"is the engine graph healthy *now*", which a queued answer cannot return without
+inventing a polling contract for a synchronous question), and reading a passing
+diagnostic as an L4 or durability claim (the overclaim this section forbids).
 
 ## 12. Known limitations (honest, task-283)
 

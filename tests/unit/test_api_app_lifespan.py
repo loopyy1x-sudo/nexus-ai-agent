@@ -70,8 +70,10 @@ async def test_lifespan_acquires_resumes_then_shuts_down_on_exit(
 
     async with api_app_module._api_lifespan(api_app_module.app):
         assert queue.calls == ["acquire", "resume"]
+        assert api_app_module.app.state.federation_diagnostic_executor.is_closing is False
 
     assert queue.calls == ["acquire", "resume", "shutdown"]
+    assert not hasattr(api_app_module.app.state, "federation_diagnostic_executor")
 
 
 async def test_ownership_conflict_is_fatal_and_recovers_nothing(
@@ -144,6 +146,43 @@ async def test_real_sidecar_second_owner_in_same_host_is_refused(
         assert first.owns_process_lock is True
     finally:
         await first.shutdown()
+
+
+async def test_a_shut_down_registry_is_rebuilt_for_the_next_lifespan(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Only ownership has a second cycle; the runtime does not.
+
+    A shut-down queue keeps its publication fence closed for good, so the
+    composition root must hand the next lifespan a fresh graph. Re-using the
+    terminal instance would admit jobs that can never reach ``COMPLETED``.
+    """
+    from nexus_ai_agent.config import settings as settings_module
+
+    monkeypatch.setenv("NEXUS_DB_PATH", str(tmp_path / "app.sqlite3"))
+    settings_module.get_settings.cache_clear()
+    monkeypatch.setattr(api_app_module, "_creative_registry", None)
+    try:
+        first = api_app_module.get_creative_registry()
+        assert api_app_module.get_creative_registry() is first, "a live registry is cached"
+
+        await first.queue.acquire_ownership()
+        await first.queue.shutdown()
+        assert first.queue.shutdown_complete is True
+        assert first.queue.owns_process_lock is False
+
+        second = api_app_module.get_creative_registry()
+        assert second is not first, "a shut-down queue must not be handed out again"
+        assert second.queue.db_path == first.queue.db_path
+        assert second.queue.shutdown_complete is False
+
+        await second.queue.acquire_ownership()
+        assert second.queue.owns_process_lock is True
+        await second.queue.shutdown()
+        assert second.queue.owns_process_lock is False
+    finally:
+        settings_module.get_settings.cache_clear()
 
 
 async def test_app_is_built_with_the_owning_lifespan(

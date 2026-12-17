@@ -3,10 +3,18 @@ from __future__ import annotations
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+# Bounds of the synthetic federation diagnostic executor. The API constructs the
+# executor from ``Settings`` and the executor itself re-checks the same numbers, so
+# a caller cannot configure a pool that the settings model would have rejected.
+FEDERATION_DIAGNOSTIC_WORKERS_MIN: Final[int] = 1
+FEDERATION_DIAGNOSTIC_WORKERS_MAX: Final[int] = 4
+FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MIN: Final[float] = 0.0
+FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MAX: Final[float] = 60.0
 
 
 class Settings(BaseSettings):
@@ -405,6 +413,21 @@ class Settings(BaseSettings):
     api_cors_origins: str = Field(
         default="",
         validation_alias="NEXUS_API_CORS_ORIGINS",
+    )
+    # The synthetic federation diagnostic uses a small dedicated worker pool:
+    # each admitted request creates its own temporary media workspace and does
+    # CPU-heavy verification. Admission is fail-fast (no pending request queue).
+    federation_diagnostic_workers: int = Field(
+        default=2,
+        ge=FEDERATION_DIAGNOSTIC_WORKERS_MIN,
+        le=FEDERATION_DIAGNOSTIC_WORKERS_MAX,
+        validation_alias="NEXUS_FEDERATION_DIAGNOSTIC_WORKERS",
+    )
+    federation_diagnostic_shutdown_grace_seconds: float = Field(
+        default=5.0,
+        ge=FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MIN,
+        le=FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_MAX,
+        validation_alias="NEXUS_FEDERATION_DIAGNOSTIC_SHUTDOWN_GRACE_SECONDS",
     )
     # Fail-closed: unset/empty disables mutating dashboard API endpoints
     # (currently POST /creative/video-edit answers 503 "Security
