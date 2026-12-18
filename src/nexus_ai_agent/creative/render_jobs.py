@@ -1172,6 +1172,15 @@ async def _run_render_branch(
     except Exception as exc:
         raise CreativeRenderError("invalid_request", f"unreadable media: {exc}") from exc
     duration_us = payload.media_duration_us or probed.duration_us
+    if not probed.has_audio:
+        # The render lane's filtergraph is audio-bearing by contract, so an
+        # audio-less container is refused HERE with the same typed code the
+        # audio lane already uses — before any FFmpeg process runs — never a
+        # raw filtergraph error surfacing as a generic render_failed, and
+        # never a half-written artifact.
+        raise CreativeRenderError(
+            "no_audio_stream", "the staged container carries no readable audio stream"
+        )
 
     sha256 = sha256_file(input_path)
     # A pinned job (task-282 Slice 1) executes the EXACT revision it was admitted
