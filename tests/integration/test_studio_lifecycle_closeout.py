@@ -30,6 +30,12 @@ Wave 11 (zero-defect lifecycle closure) appends two further contracts:
   durable state readback, a byte-identical download, and a production
   ``PassportBuilder`` reconstruction that must reach ``VERIFIED`` after the
   restart, all recorded in the exact Wave 11 evidence manifest.
+
+  Wave 12 (criterion 4 completion) adds the revision-bound passport envelope:
+  a real signed admission whose input AssetVersion is registered from the
+  MEASURED source bytes and declared in the payload, reconciled into the
+  durable provenance graph, then sealed by the existing keyring and verified
+  facet by facet against that graph — with typed refusals for every tamper.
 """
 
 from __future__ import annotations
@@ -938,6 +944,17 @@ async def main() -> None:
                     "job_row_count": int(job_rows),
                     "asset_version_count": len(version_rows),
                     "asset_version_ids": sorted(row[0] for row in version_rows),
+                    # The confirm phase's top-level result mutations are lost
+                    # to the queue's shallow copy; the nested binding is the
+                    # durable carrier (same rule as verification_proof_digest).
+                    "input_asset_version_ids": sorted(
+                        str(value)
+                        for value in (
+                            binding_row.get("input_asset_version_ids")
+                            or result.get("input_asset_version_ids")
+                            or []
+                        )
+                    ),
                     "head_revision_id": head[0] if head else None,
                     "outbox_events": outbox,
                     "passport_status": "VERIFIED",
@@ -1107,9 +1124,10 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
     assert facts_a["pid"] != os.getpid()
     assert facts_b["pid"] != os.getpid()
 
-    # One job, one revision, one AssetVersion — identical durable identity
-    # across the two processes (process B's head read proves the revision
-    # did not move underneath the restart).
+    # One job, one revision, the OUTPUT AssetVersion and the admitted INPUT
+    # AssetVersion — identical durable identity across the two processes
+    # (process B's head read proves the revision did not move underneath the
+    # restart).
     assert facts_a["job_id"] == facts_b["job_id"]
     assert facts_a["revision_id"] == facts_b["head_revision_id"]
     for key in (
@@ -1152,12 +1170,19 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
     assert facts_b["passport_record_count"] >= 4
 
     # No duplicate job or AssetVersion; the outbox chain is the same
-    # canonical set in both processes.
+    # canonical set in both processes.  Exactly two versions exist: the
+    # OUTPUT artifact and the INPUT source admitted with the submission
+    # (Wave 12 input lineage), identical in both processes.
     assert facts_a["job_row_count"] == 1
     assert facts_b["job_row_count"] == 1
-    assert facts_a["asset_version_count"] == 1
-    assert facts_b["asset_version_count"] == 1
+    assert facts_a["asset_version_count"] == 2
+    assert facts_b["asset_version_count"] == 2
     assert facts_a["asset_version_ids"] == facts_b["asset_version_ids"]
+    input_ids = facts_a["input_asset_version_ids"]
+    assert len(input_ids) == 1, input_ids
+    assert input_ids == facts_b["input_asset_version_ids"]
+    assert input_ids[0] in facts_a["asset_version_ids"]
+    assert input_ids[0] != facts_a["asset_version_id"]
     assert facts_a["outbox_events"] == facts_b["outbox_events"]
     for event in ("ATTEMPT_RESERVED", "ATTEMPT_VERIFIED", "JOB_COMPLETED"):
         assert event in facts_a["outbox_events"]
@@ -1174,7 +1199,9 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
             (facts_a["project_id"],),
         ).fetchone()
     assert job_ids == [facts_a["job_id"]]
-    assert version_ids == [facts_a["asset_version_id"]]
+    assert sorted(version_ids) == sorted(
+        [facts_a["asset_version_id"], *facts_a["input_asset_version_ids"]]
+    )
     assert head is not None and head[0] == facts_a["revision_id"]
 
     # The exact Wave 11 evidence manifest, field for field.
@@ -1192,6 +1219,7 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
         "attempt_id": facts_a["attempt_id"],
         "attempt_epoch": facts_a["attempt_epoch"],
         "asset_version_id": facts_a["asset_version_id"],
+        "input_asset_version_id": facts_a["input_asset_version_ids"][0],
         "passport_id": facts_a["passport_id"],
         "verification_proof_digest": facts_a["verification_proof_digest"],
         "artifact_sha256": facts_a["artifact_sha256"],
@@ -1216,6 +1244,7 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
         "attempt_id",
         "attempt_epoch",
         "asset_version_id",
+        "input_asset_version_id",
         "passport_id",
         "verification_proof_digest",
         "artifact_sha256",
@@ -1240,3 +1269,380 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     assert json.loads(manifest_path.read_text()) == manifest
     print(json.dumps(manifest, indent=2, sort_keys=True))
+
+
+# --------------------------------------------------------------------------- #
+# Wave 12 — criterion 4: the revision-bound envelope over a real admission
+# --------------------------------------------------------------------------- #
+ENVELOPE_PROJECT = "proj-envelope"
+ENVELOPE_HMAC = "closeout-envelope-hmac-key-0123456789abcdef"
+ENVELOPE_DASH = "closeout-envelope-dashboard-token"
+ENVELOPE_KEY_ID = "wave12-key"
+
+
+async def test_revision_bound_passport_envelope_seals_and_verifies_from_durable_facts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Criterion 4 completion: the envelope is reconstructed from durable facts.
+
+    A real signed admission (production composition root, real Worker, real
+    FFmpeg, independent verifier) registers the admitted INPUT AssetVersion
+    from the measured source bytes against the pinned revision's declared
+    asset, declares its id in the durable payload, and the queue-side outbox
+    materializes the matching graph asset node and ``ARTIFACT_DERIVED_FROM``
+    edge.  From those durable records alone the production ``PassportBuilder``
+    binding and the existing ``StaticKeyRing`` seal a
+    ``RevisionBoundPassportEnvelope`` whose graph verification passes — and
+    every tampered facet (unsigned, forged HMAC, wrong key, swapped artifact
+    digest, invented input id, altered base revision) is a typed
+    ``PassportRevisionLinkError`` against an unchanged graph.
+    """
+    import base64
+    from dataclasses import replace
+
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.creative.studio.models import (
+        AssetRecord,
+        Clip,
+        MediaRef,
+        TimeRangeUS,
+        Track,
+    )
+    from nexus_ai_agent.nagar.ibpc.approval_mac import StaticKeyRing
+    from nexus_ai_agent.provenance.graph import CreativeGraph, edge_identity, node_identity
+    from nexus_ai_agent.provenance.journal import CausalJournal
+    from nexus_ai_agent.provenance.passport import PassportBuilder, PassportStatus
+    from nexus_ai_agent.provenance.paths import causal_journal_db_path, creative_graph_db_path
+    from nexus_ai_agent.provenance.reconcile import reconcile_queue_provenance
+    from nexus_ai_agent.provenance.stage2b_closure import (
+        PassportRevisionLinkError,
+        RevisionBoundPassportEnvelope,
+        RevisionPassportLinker,
+    )
+
+    # The existing keyring, configured the way production reads it.
+    key_material = base64.b64encode(b"W" * 32).decode()
+    for key, value in {
+        "NEXUS_DB_PATH": str(tmp_path / "app.sqlite"),
+        "NEXUS_STUDIO_PROJECT_IDS": ENVELOPE_PROJECT,
+        "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "0",
+        "NEXUS_API_HMAC_KEY": ENVELOPE_HMAC,
+        "NEXUS_DASHBOARD_TOKEN": ENVELOPE_DASH,
+        "NEXUS_STUDIO_WORKSPACE": str(tmp_path / "studio-workspace"),
+        "NEXUS_STUDIO_SIGNING_KEY": "wave12-envelope-signing-key-" + "0" * 38,
+        "CREATIVE_TEMP_DIR": str(tmp_path),
+        "NEXUS_IBPC_APPROVAL_KEY_RING": json.dumps({ENVELOPE_KEY_ID: key_material}),
+        "NEXUS_IBPC_APPROVAL_ACTIVE_KEY_ID": ENVELOPE_KEY_ID,
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    settings_module.get_settings.cache_clear()
+    try:
+        await asyncio.to_thread(ensure_startup_schema)
+
+        # Canonical principal identity from the SQL directory, as production.
+        from nexus_ai_agent.adapters.sql_application_directory import (
+            SQLApplicationDirectory,
+            channel_binding_id,
+        )
+        from nexus_ai_agent.application.principal import ChannelBinding
+
+        directory = SQLApplicationDirectory()
+        binding = ChannelBinding("cli", "envelope-owner")
+        principal = directory.resolve_or_create(binding)
+        directory.ensure_project(ENVELOPE_PROJECT, principal)
+        monkeypatch.setenv("NEXUS_STUDIO_PRINCIPAL_ID", str(principal))
+        monkeypatch.setenv("NEXUS_STUDIO_CHANNEL_BINDING_ID", channel_binding_id(binding))
+        settings_module.get_settings.cache_clear()
+
+        # Real media bytes and a revision that DECLARES them (three-way
+        # registration: measured file == admitted digest == revision asset).
+        from nexus_ai_agent.creative.slideshow.ffmpeg import resolve_ffmpeg_bin
+
+        workspace = tmp_path / "creative_envelope"
+        workspace.mkdir()
+        source = workspace / "source.mp4"
+        subprocess.run(
+            [
+                resolve_ffmpeg_bin(),
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=160x96:rate=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                "1",
+                "-c:v",
+                "libx264",
+                str(source),
+            ],
+            check=True,
+            timeout=60,
+        )
+        source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        span = TimeRangeUS(start_us=0, end_us=1_000_000)
+        media = MediaRef(
+            asset_id="src",
+            media_kind="video",
+            content_sha256=source_digest,
+            duration_us=1_000_000,
+        )
+        await SqlProjectRevisionStore().commit(
+            Project(
+                project_id=ENVELOPE_PROJECT,
+                name="Envelope lifecycle",
+                timeline=Timeline(
+                    timeline_id="main",
+                    duration_us=1_000_000,
+                    tracks=[
+                        Track(
+                            track_id="main",
+                            name="Video",
+                            kind="video",
+                            clips=[
+                                Clip(
+                                    clip_id="clip",
+                                    media_ref=media,
+                                    source_range=span,
+                                    timeline_range=span,
+                                )
+                            ],
+                        )
+                    ],
+                ),
+                assets=[
+                    AssetRecord(
+                        asset_id="src",
+                        media_kind="video",
+                        content_sha256=source_digest,
+                        duration_us=1_000_000,
+                    )
+                ],
+            ),
+            authorized_project_id=ENVELOPE_PROJECT,
+            expected_parent_revision_id=None,
+        )
+
+        # One signed admission through the production composition root; the
+        # lifespan owns the real queue, handlers and artifact publication.
+        def signed(payload: bytes) -> dict[str, str]:
+            stamp = str(int(time.time()))
+            sig = hmac.new(
+                ENVELOPE_HMAC.encode(), f"{stamp}:".encode() + payload, hashlib.sha256
+            ).hexdigest()
+            return {
+                "Authorization": f"Bearer {ENVELOPE_DASH}",
+                "Content-Type": "application/json",
+                "X-NEXUS-Timestamp": stamp,
+                "X-NEXUS-Signature": sig,
+            }
+
+        body = json.dumps(
+            {
+                "operation": "trim",
+                "in_point_us": 0,
+                "out_point_us": 500_000,
+                "media_duration_us": 1_000_000,
+                "workspace_dir": str(workspace),
+                "input_path": str(source),
+                "idempotency_key": "envelope-k1",
+            }
+        ).encode()
+        transport = httpx.ASGITransport(app=app_module.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            async with app_module.app.router.lifespan_context(app_module.app):
+                queue = app_module.get_creative_registry().queue
+                response = await client.post(
+                    f"/api/studio/projects/{ENVELOPE_PROJECT}/renders",
+                    content=body,
+                    headers=signed(body),
+                )
+                assert response.status_code == 202, response.text
+                job_id = str(response.json()["job_id"])
+                terminal = {"completed", "failed_terminal", "failed_retryable"}
+                for _ in range(2400):
+                    status = (await queue.get_status(job_id)).value
+                    if status in terminal:
+                        break
+                    await asyncio.sleep(0.025)
+                assert status == "completed", status
+
+                facts = await queue.get_job_facts_async(job_id)
+                result = await queue.get_result(job_id)
+                binding_row = result["artifact_binding"]
+
+                # A. The DURABLE payload declares exactly the registered input.
+                with sqlite3.connect(queue.db_path) as conn:
+                    stored_payload = json.loads(
+                        str(
+                            conn.execute(
+                                "SELECT payload_json FROM nexus_job_queue WHERE id = ?",
+                                (job_id,),
+                            ).fetchone()[0]
+                        )
+                    )
+                input_ids = [
+                    str(value) for value in (stored_payload.get("input_asset_version_ids") or [])
+                ]
+                assert len(input_ids) == 1, input_ids
+                input_id = input_ids[0]
+                assert input_id.startswith("source_version_"), input_id
+
+                # B. The input rows and blob are durable and measured.
+                main_db = os.environ["NEXUS_DB_PATH"]
+                with sqlite3.connect(main_db) as conn:
+                    input_row = conn.execute(
+                        "SELECT content_sha256, size_bytes, blob_key "
+                        "FROM assetversion WHERE version_id = ?",
+                        (input_id,),
+                    ).fetchone()
+                    link_count = conn.execute(
+                        "SELECT COUNT(*) FROM projectassetlink WHERE version_id = ?",
+                        (input_id,),
+                    ).fetchone()[0]
+                assert input_row is not None, input_id
+                assert input_row[0] == source_digest
+                assert int(input_row[1]) == source.stat().st_size
+                assert int(link_count) == 1
+                blob_path = (
+                    Path(str(queue.db_path) + ".artifacts") / "asset-library" / str(input_row[2])
+                )
+                assert blob_path.is_file(), blob_path
+                assert hashlib.sha256(blob_path.read_bytes()).hexdigest() == source_digest
+
+                # C. Reconcile the queue outbox into the durable graph — the
+                # production bridge and its sidecar-convention graph path: the
+                # ARTIFACT node, the input asset node, and the derivation edge.
+                report = reconcile_queue_provenance(queue.db_path)
+                assert report.applied >= 3, report
+                assert report.failed == 0, report
+                graph_path = creative_graph_db_path(queue.db_path)
+                graph = CreativeGraph(graph_path)
+                # Top-level confirm mutations are lost to the queue's shallow
+                # copy; the nested binding is the durable carrier.
+                artifact_node_id = str(binding_row["provenance_node_id"])
+                asset_node_id = node_identity(
+                    "ARTIFACT",
+                    {"project_id": ENVELOPE_PROJECT, "asset_version_id": input_id},
+                )
+                assert graph.get_node(artifact_node_id) is not None
+                assert graph.get_node(asset_node_id) is not None
+                assert (
+                    graph.get_edge(
+                        edge_identity("ARTIFACT_DERIVED_FROM", asset_node_id, artifact_node_id)
+                    )
+                    is not None
+                )
+                ancestor_ids = {
+                    str(row["node"]["node_id"])
+                    for row in graph.ancestors(artifact_node_id, max_depth=8)
+                }
+                assert asset_node_id in ancestor_ids
+
+                # D. The production PassportBuilder and its durable binding.
+                journal = CausalJournal(causal_journal_db_path(queue.db_path))
+                built = PassportBuilder(journal, queue).build(job_id)
+                assert built.status is PassportStatus.VERIFIED, built.status
+                # mypy: private static reader is the single binding authority.
+                lineage = PassportBuilder._lineage_binding(facts)  # noqa: SLF001
+                assert lineage["input_asset_version_ids"] == [input_id]
+                assert lineage["provenance_node_id"] == artifact_node_id
+
+                # E. The envelope, built ONLY from durable facts, sealed with
+                # the existing keyring, and verified against the durable graph.
+                envelope = RevisionBoundPassportEnvelope(
+                    project_id=str(lineage["project_id"]),
+                    base_revision_id=str(lineage["base_revision_id"]),
+                    accepted_revision_id=str(lineage["accepted_revision_id"]),
+                    input_asset_version_ids=tuple(sorted(set(lineage["input_asset_version_ids"]))),
+                    job_id=str(lineage["job_id"]),
+                    attempt_id=str(lineage["attempt_id"]),
+                    attempt_epoch=int(lineage["attempt_epoch"]),
+                    verification_proof_digest=str(lineage["verification_proof_digest"]),
+                    provenance_node_id=str(lineage["provenance_node_id"]),
+                    artifact_sha256=str(binding_row["artifact_id"]),
+                    artifact_size_bytes=int(binding_row["size_bytes"]),
+                    key_id="",
+                )
+                key_ring = StaticKeyRing.from_environment()
+                linker = RevisionPassportLinker()
+                sealed = linker.seal_revision_passport(envelope, key_ring)
+                assert sealed.signed is True
+                assert sealed.key_id == ENVELOPE_KEY_ID
+                assert sealed.issued_at_ns > 0
+                assert (
+                    linker.verify_passport_revision_link(
+                        sealed, key_ring=key_ring, durable_graph=CreativeGraph(graph_path)
+                    )
+                    is True
+                )
+
+                # F. Every tampered facet is a typed refusal; the graph is
+                # never mutated by verification.
+                with pytest.raises(PassportRevisionLinkError, match="unsigned"):
+                    linker.verify_passport_revision_link(
+                        envelope, key_ring=key_ring, durable_graph=CreativeGraph(graph_path)
+                    )
+
+                forged = sealed.hmac_signature[:-1] + (
+                    "0" if sealed.hmac_signature[-1] != "0" else "1"
+                )
+                with pytest.raises(PassportRevisionLinkError, match="HMAC signature"):
+                    linker.verify_passport_revision_link(
+                        replace(sealed, hmac_signature=forged),
+                        key_ring=key_ring,
+                        durable_graph=CreativeGraph(graph_path),
+                    )
+
+                foreign_ring = StaticKeyRing({"other": b"z" * 32}, active_key_id="other")
+                with pytest.raises(PassportRevisionLinkError, match="unknown passport key id"):
+                    linker.verify_passport_revision_link(
+                        sealed, key_ring=foreign_ring, durable_graph=CreativeGraph(graph_path)
+                    )
+
+                swapped = linker.seal_revision_passport(
+                    replace(envelope, artifact_sha256="0" * 64), key_ring
+                )
+                with pytest.raises(PassportRevisionLinkError, match="artifact_sha256"):
+                    linker.verify_passport_revision_link(
+                        swapped, key_ring=key_ring, durable_graph=CreativeGraph(graph_path)
+                    )
+
+                invented = linker.seal_revision_passport(
+                    replace(
+                        envelope,
+                        input_asset_version_ids=("source_version_" + "0" * 64,),
+                    ),
+                    key_ring,
+                )
+                with pytest.raises(PassportRevisionLinkError, match="is not an input of"):
+                    linker.verify_passport_revision_link(
+                        invented, key_ring=key_ring, durable_graph=CreativeGraph(graph_path)
+                    )
+
+                altered = linker.seal_revision_passport(
+                    replace(envelope, base_revision_id="sha256:" + "e" * 64), key_ring
+                )
+                with pytest.raises(PassportRevisionLinkError, match="base_revision_id"):
+                    linker.verify_passport_revision_link(
+                        altered, key_ring=key_ring, durable_graph=CreativeGraph(graph_path)
+                    )
+
+                # G. The graph survived every refusal untouched.
+                assert graph.get_node(artifact_node_id) is not None
+                assert graph.get_node(asset_node_id) is not None
+                assert (
+                    graph.get_edge(
+                        edge_identity("ARTIFACT_DERIVED_FROM", asset_node_id, artifact_node_id)
+                    )
+                    is not None
+                )
+    finally:
+        settings_module.get_settings.cache_clear()

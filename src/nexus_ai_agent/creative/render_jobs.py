@@ -245,6 +245,14 @@ class CreativeRenderPayload(BaseModel):
     revision_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     revision_hash: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
+    # Declared input lineage (Wave 12): content-addressed AssetVersion ids of
+    # the admitted source bytes, registered by the submission surface from
+    # MEASURED files against the pinned revision's declared assets. Empty on
+    # rows written before the binding existed and on submissions whose input
+    # could not honestly be bound; the worker copies it into the result and
+    # the provenance outbox materializes the matching asset nodes and edges.
+    input_asset_version_ids: list[str] = Field(default_factory=list)
+
     @model_validator(mode="after")
     def _revision_pin_is_complete(self) -> CreativeRenderPayload:
         """A revision pin requires the project it belongs to and its hash."""

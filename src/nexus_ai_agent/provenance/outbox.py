@@ -30,6 +30,7 @@ from nexus_ai_agent.provenance.graph import (
     CreativeGraph,
     EpistemicProof,
     EpistemicStatus,
+    edge_identity,
     node_identity,
 )
 from nexus_ai_agent.provenance.models import canonical_json, digest_of
@@ -477,6 +478,10 @@ class OutboxReconciler:
                 ):
                     if payload.get(key) is not None:
                         art_payload[key] = payload[key]
+                # The envelope verifier compares the node's artifact digest to
+                # the envelope's bare-hex ``artifact_sha256``; record it in the
+                # payload (the raw event only carries the prefixed digest).
+                art_payload.setdefault("artifact_sha256", artifact_digest.removeprefix("sha256:"))
                 ev_digest = (
                     str(payload["verification_proof_digest"])
                     if isinstance(payload.get("verification_proof_digest"), str)
@@ -535,6 +540,51 @@ class OutboxReconciler:
                         verification_proof=parsed_proof,
                         evidence_digest=ev_digest,
                     )
+                # Materialize every declared input asset as its graph node and
+                # the derivation edge, the way the stage-2b reconciler does:
+                # the envelope verifier requires each input id to resolve to an
+                # ARTIFACT ancestor of this node (identity-matched, not payload
+                # scanned).  Events without input ids leave the graph untouched.
+                project_for_assets = str(payload.get("project_id") or "")
+                raw_inputs = payload.get("input_asset_version_ids")
+                input_ids = (
+                    sorted({str(value) for value in raw_inputs if str(value)})
+                    if isinstance(raw_inputs, (list, tuple))
+                    else []
+                )
+                if project_for_assets and input_ids:
+                    for input_id in input_ids:
+                        asset_identity = {
+                            "project_id": project_for_assets,
+                            "asset_version_id": input_id,
+                        }
+                        asset_node_id = node_identity("ARTIFACT", asset_identity)
+                        if self._graph.get_node(asset_node_id) is None:
+                            self._graph.put_node(
+                                kind="ARTIFACT",
+                                identity=asset_identity,
+                                payload={"asset_version_id": input_id},
+                                logical_entity_id=(
+                                    f"asset_version:{project_for_assets}:{input_id}"
+                                ),
+                                revision_id=input_id,
+                                content_digest="sha256:"
+                                + hashlib.sha256(
+                                    f"{project_for_assets}:{input_id}".encode()
+                                ).hexdigest(),
+                                source="outbox_reconciler",
+                            )
+                        expected_edge = edge_identity(
+                            "ARTIFACT_DERIVED_FROM", asset_node_id, art_res_id
+                        )
+                        if self._graph.get_edge(expected_edge) is None:
+                            self._graph.put_edge(
+                                relation="ARTIFACT_DERIVED_FROM",
+                                src=asset_node_id,
+                                dst=art_res_id,
+                                payload={"project_id": project_for_assets},
+                                source="outbox_reconciler",
+                            )
 
 
 # --------------------------------------------------------------------------- #

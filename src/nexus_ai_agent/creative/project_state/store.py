@@ -108,6 +108,15 @@ class VerifiedAssetRegistration:
 
 
 @dataclass(frozen=True)
+class InputAssetRegistration:
+    """Idempotent result of the admitted input asset/asset-version/link write."""
+
+    asset_id: str
+    asset_version_id: str
+    link_id: str
+
+
+@dataclass(frozen=True)
 class ArtifactBinding:
     """One durable artifact→revision binding as read back from storage."""
 
@@ -127,6 +136,25 @@ class ArtifactBinding:
     attempt_id: str | None = None
     verifier_digest: str | None = None
     derived_receipt_ref: str | None = None
+
+
+#: Magic-byte validators for the media types the register paths can name.
+_MEDIA_SIGNATURES: dict[str, Any] = {
+    "video/mp4": lambda value: len(value) >= 8 and value[4:8] == b"ftyp",
+    "image/png": lambda value: value.startswith(b"\x89PNG\r\n\x1a\n"),
+    "image/jpeg": lambda value: value.startswith(b"\xff\xd8\xff"),
+    "audio/wav": lambda value: len(value) >= 12 and value[:4] == b"RIFF" and value[8:12] == b"WAVE",
+    "audio/x-wav": lambda value: (
+        len(value) >= 12 and value[:4] == b"RIFF" and value[8:12] == b"WAVE"
+    ),
+    "video/webm": lambda value: value.startswith(b"\x1a\x45\xdf\xa3"),
+}
+
+
+def _media_signature_mismatch(media_type: str, header: bytes) -> bool:
+    """True when ``media_type`` has a known magic byte pattern the header misses."""
+    signature = _MEDIA_SIGNATURES.get(media_type)
+    return signature is not None and not signature(header)
 
 
 def _as_binding(row: orm.ProjectArtifactBinding) -> ArtifactBinding:
@@ -516,20 +544,7 @@ class SqlArtifactBindingStore:
             raise ArtifactRevisionMismatch("published asset digest or size does not match")
         with path.open("rb") as source:
             header = source.read(16)
-        signatures = {
-            "video/mp4": lambda value: len(value) >= 8 and value[4:8] == b"ftyp",
-            "image/png": lambda value: value.startswith(b"\x89PNG\r\n\x1a\n"),
-            "image/jpeg": lambda value: value.startswith(b"\xff\xd8\xff"),
-            "audio/wav": lambda value: (
-                len(value) >= 12 and value[:4] == b"RIFF" and value[8:12] == b"WAVE"
-            ),
-            "audio/x-wav": lambda value: (
-                len(value) >= 12 and value[:4] == b"RIFF" and value[8:12] == b"WAVE"
-            ),
-            "video/webm": lambda value: value.startswith(b"\x1a\x45\xdf\xa3"),
-        }
-        signature = signatures.get(media_type)
-        if signature is not None and not signature(header):
+        if _media_signature_mismatch(media_type, header):
             raise ArtifactRevisionMismatch("published bytes do not match the claimed media type")
         blob_store = self._blob_store or LocalContentAddressedBlobStore(
             path.parent / ".asset-library"
@@ -725,6 +740,139 @@ class SqlArtifactBindingStore:
                 version_id,
                 _derive_receipt(saved),
             )
+
+    async def register_input_asset_version(
+        self,
+        *,
+        project_id: str,
+        revision_id: str,
+        declared_media_kind: str,
+        content_sha256: str,
+        size_bytes: int,
+        media_type: str,
+        storage_uri: str,
+        blob_store: LocalContentAddressedBlobStore | None = None,
+    ) -> InputAssetRegistration:
+        """Atomically register the admitted INPUT bytes as a durable AssetVersion.
+
+        The source file is measured here (a caller digest is only a claim) and
+        the identities mirror the output registration's project+digest content
+        addressing under a ``source_`` prefix, so identical bytes can never
+        collide with a produced artifact.  The bytes are copied into the same
+        content-addressed blob store the outputs use.  Idempotent: re-reading
+        the same source under the same project is a no-op when every immutable
+        fact matches.  No fence, verifier, receipt or artifact binding applies
+        — an admitted input is not an execution's product.
+        """
+        if not project_id or not revision_id or not declared_media_kind:
+            raise ArtifactBindingError("input asset registration identity is incomplete")
+        if not media_type or not storage_uri:
+            raise ArtifactBindingError("input asset metadata is incomplete")
+        if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes <= 0:
+            raise ArtifactBindingError("input asset size must be a positive integer")
+        path = Path(storage_uri)
+        try:
+            digest = content_address_of_file(path)
+            size = path.stat().st_size
+        except OSError as exc:
+            raise ArtifactRevisionMismatch("admitted input is unavailable") from exc
+        normalized = (
+            content_sha256 if content_sha256.startswith("sha256:") else f"sha256:{content_sha256}"
+        )
+        if digest != normalized or size != size_bytes:
+            raise ArtifactRevisionMismatch("admitted input digest or size does not match")
+        with path.open("rb") as source:
+            header = source.read(16)
+        if _media_signature_mismatch(media_type, header):
+            raise ArtifactRevisionMismatch(
+                "admitted input bytes do not match the claimed media type"
+            )
+        blob = (
+            blob_store
+            or self._blob_store
+            or LocalContentAddressedBlobStore(path.parent / ".asset-library")
+        )
+        with path.open("rb") as source:
+            staging_key, staged_digest, staged_size = blob.stage(
+                source, max_bytes=max(size_bytes, 1)
+            )
+        if staged_digest != digest.removeprefix("sha256:") or staged_size != size:
+            blob.remove_staging(staging_key)
+            raise ArtifactRevisionMismatch("blob staging changed the admitted input bytes")
+        blob_key = blob.blob_key_for(staged_digest)
+        try:
+            stored_digest, stored_size, _ = blob.store(staging_key, blob_key)
+        except OSError as exc:
+            blob.remove_staging(staging_key)
+            raise ArtifactRevisionMismatch("canonical blob publication failed") from exc
+        if stored_digest != staged_digest or stored_size != size:
+            blob.remove_staging(staging_key)
+            raise ArtifactRevisionMismatch("canonical blob readback failed integrity verification")
+        if hashlib.sha256(blob.open(blob_key)).hexdigest() != staged_digest:
+            raise ArtifactRevisionMismatch("canonical blob readback failed integrity verification")
+        await self._load_validated_revision(project_id, revision_id)
+        content_identity = f"{project_id}\0{digest}".encode()
+        suffix = hashlib.sha256(content_identity).hexdigest()
+        asset_id = f"source_asset_{suffix}"
+        version_id = f"source_version_{suffix}"
+        link_id = f"source_link_{hashlib.sha256((project_id + version_id).encode()).hexdigest()}"
+
+        async with self._session_factory() as session:
+            asset = await session.get(orm.Asset, asset_id)
+            if asset is None:
+                session.add(orm.Asset(asset_id=asset_id, media_kind=declared_media_kind))
+                await session.flush()
+            elif asset.media_kind != declared_media_kind:
+                raise ArtifactBindingConflict(
+                    "deterministic input Asset identity has conflicting media kind"
+                )
+            version = await session.get(orm.AssetVersion, version_id)
+            if version is None:
+                session.add(
+                    orm.AssetVersion(
+                        version_id=version_id,
+                        asset_id=asset_id,
+                        content_sha256=digest.removeprefix("sha256:"),
+                        size_bytes=size,
+                        media_kind=declared_media_kind,
+                        media_type=media_type,
+                        blob_key=blob_key,
+                        original_filename=path.name,
+                    )
+                )
+                await session.flush()
+            elif (
+                version.asset_id != asset_id
+                or version.content_sha256 != digest.removeprefix("sha256:")
+                or version.size_bytes != size
+                or version.media_type != media_type
+            ):
+                raise ArtifactBindingConflict("deterministic input AssetVersion identity diverged")
+            link = await session.get(orm.ProjectAssetLink, link_id)
+            if link is None:
+                session.add(
+                    orm.ProjectAssetLink(
+                        link_id=link_id,
+                        project_id=project_id,
+                        asset_id=asset_id,
+                        version_id=version_id,
+                    )
+                )
+                await session.flush()
+            elif (
+                link.project_id != project_id
+                or link.asset_id != asset_id
+                or link.version_id != version_id
+            ):
+                raise CrossProjectAccess(
+                    "input AssetVersion is already linked to different project facts"
+                )
+            try:
+                await session.commit()
+            except IntegrityError as exc:
+                await session.rollback()
+                raise ArtifactBindingConflict("input AssetVersion transaction raced") from exc
+        return InputAssetRegistration(asset_id, version_id, link_id)
 
     async def bind(
         self,
