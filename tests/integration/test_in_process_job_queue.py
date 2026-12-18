@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import sqlite3
 import sys
 import types
@@ -12,10 +14,13 @@ from typing import Any
 import pytest
 
 from nexus_ai_agent.adapters.in_process_job_queue import (
+    ArtifactPublication,
     InProcessJobQueue,
     JobCompletion,
 )
 from nexus_ai_agent.application.ports.job_queue import JobStatus
+from nexus_ai_agent.jobs.creative_passport import attempt_id as creative_attempt_id
+from nexus_ai_agent.jobs.verification import VerificationOutcome
 from nexus_ai_agent.worker import (
     extract_pdf_text,
     generate_story_job,
@@ -655,3 +660,146 @@ async def test_legacy_inflight_row_without_started_at_remains_fail_closed(
         .fetchone()
     )
     assert row == ("processing", None, None)
+
+
+@pytest.mark.asyncio
+async def test_confirm_context_is_queue_minted_and_never_leaks(tmp_path: Path) -> None:
+    """Confirm sees queue-minted fencing identity; the context copy never
+    reaches the durable result, while mutations of shared nested objects
+    made during confirm DO persist (the durable binding carrier contract)."""
+    db_path = tmp_path / "confirm_identity.sqlite3"
+    queue = InProcessJobQueue(db_path)
+    artifact = tmp_path / "confirm-probe.bin"
+    artifact.write_bytes(b"confirm-identity-bytes")
+    digest = "sha256:" + hashlib.sha256(b"confirm-identity-bytes").hexdigest()
+    captured: dict[str, object] = {}
+
+    async def handler(payload: dict[str, object]) -> dict[str, object]:
+        return {
+            "artifact_path": str(artifact),
+            "sha256": digest,
+            "size_bytes": artifact.stat().st_size,
+            "artifact_binding": {
+                "artifact_id": digest,
+                "project_id": "confirm-probe-project",
+            },
+        }
+
+    def verifier(payload: dict[str, object], result: dict[str, object]) -> VerificationOutcome:
+        return VerificationOutcome(ok=True, reason_code=None, summary={"status": "verified"})
+
+    def publish(payload: dict[str, object], result: dict[str, object]) -> dict[str, object]:
+        # A publication returns a PATCH merged over the clean result; returning
+        # the queue-minted context would leak _queue_* bookkeeping (including
+        # the fence callable) into the durable result_json.
+        return {}
+
+    def retract(payload: dict[str, object], result: dict[str, object]) -> None:
+        return None
+
+    async def confirm(payload: dict[str, object], result: dict[str, object]) -> None:
+        captured["job_id"] = result.get("_queue_job_id")
+        captured["attempt"] = result.get("_queue_attempt")
+        captured["attempt_id"] = result.get("_queue_attempt_id")
+        fence = result.get("_queue_fence_check")
+        captured["fence_ok"] = bool(callable(fence) and fence())
+        binding = result.get("artifact_binding")
+        assert isinstance(binding, dict)
+        binding["confirmed_version"] = "ver-confirm-probe"
+        # Copy-local bookkeeping: must never reach the durable result.
+        result["_queue_forbidden"] = "leaked"
+        result["top_level_confirm_marker"] = "leaked"
+
+    queue.register_handler("confirm_probe", handler)
+    queue.register_artifact_verifier("confirm_probe", verifier)
+    queue.register_artifact_publication(
+        "confirm_probe",
+        ArtifactPublication(publish=publish, retract=retract, confirm=confirm),
+    )
+    job_id = await queue.enqueue(
+        job_type="confirm_probe",
+        idempotency_key="confirm-probe-1",
+        payload={"probe": True},
+    )
+    await _wait_for_status(queue, job_id, JobStatus.COMPLETED, timeout=10.0)
+
+    assert captured == {
+        "job_id": job_id,
+        "attempt": 1,
+        "attempt_id": creative_attempt_id(job_id, 1),
+        "fence_ok": True,
+    }
+    result = await queue.get_result(job_id)
+    assert result is not None
+    # Confirm ran BEFORE the terminal commit (its nested mutation is durable)
+    # and its context copy left no trace in the persisted result.
+    binding = result.get("artifact_binding")
+    assert isinstance(binding, dict)
+    assert binding["confirmed_version"] == "ver-confirm-probe"
+    assert "top_level_confirm_marker" not in result
+    assert "_queue_forbidden" not in result
+    assert not any(str(key).startswith("_queue_") for key in result)
+    with sqlite3.connect(db_path) as connection:
+        stored_row = connection.execute(
+            "SELECT result_json FROM nexus_job_queue WHERE id = ?", (job_id,)
+        ).fetchone()
+    assert stored_row is not None
+    stored = json.loads(str(stored_row[0]))
+    assert stored["artifact_binding"]["confirmed_version"] == "ver-confirm-probe"
+    assert "top_level_confirm_marker" not in stored
+    assert not any(str(key).startswith("_queue_") for key in stored)
+    await queue.shutdown()
+
+
+class _RefusingSyncConnection:
+    """A connection whose PRAGMA read never reports the upgraded level."""
+
+    def execute(self, sql: str) -> _RefusingSyncConnection:
+        return self
+
+    def fetchone(self) -> tuple[str]:
+        return ("2",)
+
+
+@pytest.mark.asyncio
+async def test_durable_sqlite_sync_witness_guards_every_write_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every queue write connection must pass the synchronous=EXTRA witness."""
+    db_path = tmp_path / "sync_witness.sqlite3"
+    queue = InProcessJobQueue(db_path)
+
+    upgrades: list[int] = []
+    original = queue._enable_durable_sqlite_sync
+
+    def _spy(connection: Any) -> None:
+        original(connection)
+        row = connection.execute("PRAGMA synchronous").fetchone()
+        upgrades.append(int(row[0]))
+
+    monkeypatch.setattr(queue, "_enable_durable_sqlite_sync", _spy)
+
+    # Direct witness: a plain connection is upgraded and verified.
+    plain = sqlite3.connect(tmp_path / "plain.sqlite3")
+    queue._enable_durable_sqlite_sync(plain)
+    assert int(plain.execute("PRAGMA synchronous").fetchone()[0]) == 3
+    plain.close()
+
+    # Fail-closed: a connection that cannot demonstrate the upgrade is refused.
+    with pytest.raises(RuntimeError, match="synchronous=EXTRA"):
+        queue._enable_durable_sqlite_sync(_RefusingSyncConnection())
+
+    # Write path: enqueue and completion connections all pass the witness.
+    async def handler(payload: dict[str, object]) -> dict[str, object]:
+        return {"ok": True}
+
+    queue.register_handler("sync_witness", handler)
+    job_id = await queue.enqueue(
+        job_type="sync_witness",
+        idempotency_key="sync-witness-1",
+        payload={"probe": True},
+    )
+    await _wait_for_status(queue, job_id, JobStatus.COMPLETED, timeout=10.0)
+    assert upgrades and all(value == 3 for value in upgrades)
+    assert len(upgrades) >= 3  # direct witness + enqueue + completion writes
+    await queue.shutdown()

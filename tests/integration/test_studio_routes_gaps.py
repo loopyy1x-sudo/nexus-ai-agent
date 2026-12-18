@@ -501,6 +501,51 @@ async def test_production_composition_pins_revision_and_reads_job_after_lifespan
                             (bound.artifact_version_id,),
                         ).fetchone()
                     assert persisted_version == (output_digest, artifact.stat().st_size)
+                    # The queue's durable outbox carries the same identity:
+                    # reserved -> verified -> completed on one attempt epoch,
+                    # enriched from the persisted binding facts (never from
+                    # confirm-context bookkeeping).
+                    from nexus_ai_agent.jobs.creative_passport import (
+                        attempt_id as creative_attempt_id,
+                    )
+
+                    with closing(sqlite3.connect(first_queue.db_path)) as conn:
+                        events = conn.execute(
+                            "SELECT event_type, attempt_epoch, attempt_id, payload_json"
+                            " FROM provenance_outbox WHERE job_id = ? ORDER BY rowid",
+                            (receipt["job_id"],),
+                        ).fetchall()
+                    assert [row[0] for row in events] == [
+                        "ATTEMPT_RESERVED",
+                        "ATTEMPT_VERIFIED",
+                        "JOB_COMPLETED",
+                    ]
+                    attempt_identifier = creative_attempt_id(receipt["job_id"], 1)
+                    assert all(row[1] == 1 for row in events)
+                    assert all(row[2] == attempt_identifier for row in events)
+                    reserved_payload = json.loads(events[0][3])
+                    verified_payload = json.loads(events[1][3])
+                    completed_payload = json.loads(events[2][3])
+                    assert reserved_payload["job_type"] == "creative_render"
+                    assert isinstance(reserved_payload["worker_id"], str)
+                    assert verified_payload["artifact_digest"] == f"sha256:{output_digest}"
+                    assert verified_payload["artifact_path"] == str(artifact)
+                    assert (
+                        verified_payload["verification_proof_digest"]
+                        == completed_payload["verification_proof_digest"]
+                    )
+                    assert completed_payload["job_type"] == "creative_render"
+                    assert completed_payload["worker_id"] == reserved_payload["worker_id"]
+                    assert completed_payload["project_id"] == PROJECT
+                    assert completed_payload["base_revision_id"] == revision.revision_id
+                    assert completed_payload["accepted_revision_id"] == revision.revision_id
+                    assert completed_payload["artifact_digest"] == f"sha256:{output_digest}"
+                    assert completed_payload["artifact_path"] == str(artifact)
+                    assert completed_payload["output_asset_version_id"] == (
+                        bound.artifact_version_id
+                    )
+                    # Queue-internal confirm bookkeeping never leaks durable.
+                    assert not any(str(key).startswith("_queue_") for key in result)
 
     finally:
         settings.get_settings.cache_clear()
