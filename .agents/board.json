@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-18T00:15:52Z",
+  "updated_at": "2026-12-18T15:20:26Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1579,6 +1579,35 @@
     }
   ],
   "claims": [
+    {
+      "task": "nagar-timeline-trim-studio-lifecycle",
+      "title": "Studio timeline.trim lifecycle: signed admission and durable replay",
+      "title_fa": "چرخهٔ timeline.trim استودیو: پذیرش امضاشده و بازپخش پایدار",
+      "zone": "pr-backlog-studio",
+      "priority": "P1",
+      "status": "active",
+      "scope": "First fence: existing signed Studio ingress and typed queue conflict translation only; no product edits until runtime baseline passes. Extend this same lease before any downstream change. Excludes PR #38 paths and all generated evidence.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "Real SQLite exact replay preserves one job; changed payload returns safe typed 409 without overwriting the original; distinct key creates a distinct job.",
+        "Signed authorization and cross-project non-enumeration remain intact. This fence alone is not lifecycle closure."
+      ],
+      "evidence_required": [
+        "Clean focused baseline and before/after HTTP regression with durable SQLite rows.",
+        "Exact-path Board referee, lint/types, and required truth/Wave 9 gate results before delivery."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/api/studio.py",
+        "src/nexus_ai_agent/product/studio_submit.py",
+        "tests/integration/test_studio_routes_gaps.py"
+      ],
+      "agent_branch": "arena/f11c6901-nexus-ai-agent",
+      "claimed_at": "2026-12-18T15:20:26Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": ""
+    },
     {
       "task": "feature-wiring-batch",
       "title": "PR#32 feature wiring batch",
