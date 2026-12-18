@@ -1618,7 +1618,8 @@
         "tests/integration/test_in_process_job_queue.py",
         "tests/integration/test_studio_lifecycle_closeout.py",
         "tests/unit/test_rendering_audioless.py",
-        "src/nexus_ai_agent/api/app.py"
+        "src/nexus_ai_agent/api/app.py",
+        "src/nexus_ai_agent/provenance/outbox.py"
       ],
       "agent_branch": "arena/f11c6901-nexus-ai-agent",
       "claimed_at": "2026-12-18T21:45:34Z",
