@@ -985,3 +985,45 @@ def test_a_validly_signed_passport_cannot_name_a_path_outside_the_cas_workspace(
     assert audit.valid is False
     assert audit.reason == "CAS_PATH_OUTSIDE_WORKSPACE"
     assert "CAS_ARTIFACT_CORRUPTED" not in audit.reasons
+
+
+def test_relative_cas_configuration_still_verifies_valid_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, input_media: Path
+) -> None:
+    """Regression (Greptile P1): a relative NEXUS_MEDIA_SLICE_CAS_DIR must work.
+
+    The writer stores ``str(cas_dir / name)`` exactly as configured, so with a
+    relative cas_dir the sealed path is CWD-anchored and already carries the
+    root prefix.  Re-rooting that string under the workspace again would
+    double-join and refuse a valid artifact as corrupted.
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", "proj-a,proj-b")
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    orchestrator = RealMediaVerticalSliceOrchestrator(
+        db_path=tmp_path / "slice.db", cas_dir=Path("cas")
+    )
+    try:
+        orchestrator.register_actor("renderer-1", "studio_admin")
+        result = orchestrator.execute_vertical_slice(_request(input_media), _actor())
+        sealed = str(result.passport.cas_path)  # type: ignore[attr-defined]
+        assert not Path(sealed).is_absolute()
+        assert (tmp_path / sealed).is_file()
+        audit = orchestrator.verify_full_media_passport("proj-a", "k1")
+        assert audit.valid is True, audit.reasons
+
+        # Containment is intact for the same relative configuration: a sealed
+        # path with traversal parts is refused before any read.
+        outside = tmp_path / "outside.bin"
+        outside.write_bytes(b"other bytes")
+
+        def relabel(data: dict[str, object]) -> None:
+            data["cas_path"] = "cas/../outside.bin"
+
+        _rewrite_passport_signed((orchestrator, tmp_path / "slice.db", tmp_path / "cas"), relabel)
+        refused = orchestrator.verify_full_media_passport("proj-a", "k1")
+        assert refused.valid is False
+        assert refused.reason == "CAS_PATH_OUTSIDE_WORKSPACE"
+    finally:
+        orchestrator.close()
