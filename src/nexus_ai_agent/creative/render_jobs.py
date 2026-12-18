@@ -1231,6 +1231,11 @@ async def _run_render_branch(
         "artifact_path": str(out_path),
         "artifact_kind": "video",
         "sha256": sha256_file(out_path),
+        # The digest of the SOURCE media this artifact was measured from —
+        # the same value the pinned revision's assets were reconciled onto
+        # above, and the provenance identity the studio projection seals into
+        # the download passport.
+        "source_sha256": sha256,
         "size_bytes": out_path.stat().st_size,
         "duration_us": measured.duration_us,
         "height": measured.height,

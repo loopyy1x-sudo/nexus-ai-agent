@@ -296,12 +296,17 @@ async def test_production_composition_pins_revision_and_reads_job_after_lifespan
 
     for key, value in {
         "NEXUS_DB_PATH": str(tmp_path / "app.sqlite"),
-        "NEXUS_STUDIO_PROJECT_IDS": PROJECT,
+        "NEXUS_STUDIO_PROJECT_IDS": f"{PROJECT},proj-ghost",
         "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "0",
         "NEXUS_API_HMAC_KEY": HMAC_KEY,
         "NEXUS_DASHBOARD_TOKEN": DASHBOARD_TOKEN,
         "NEXUS_STUDIO_PRINCIPAL_ID": "admission-principal",
         "NEXUS_STUDIO_CHANNEL_BINDING_ID": "admission-binding",
+        # Studio projection for the authorized download (Wave 7): the
+        # completed artifact is copied into this workspace and sealed with a
+        # v3 passport under the same key the download gate verifies with.
+        "NEXUS_STUDIO_WORKSPACE": str(tmp_path / "studio-workspace"),
+        "NEXUS_STUDIO_SIGNING_KEY": "wave7-signing-key-" + "0" * 47,
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
@@ -546,6 +551,58 @@ async def test_production_composition_pins_revision_and_reads_job_after_lifespan
                     )
                     # Queue-internal confirm bookkeeping never leaks durable.
                     assert not any(str(key).startswith("_queue_") for key in result)
+
+                    # --- Wave 7: authorized download of the real artifact ---
+                    artifact_headers = {"Authorization": f"Bearer {DASHBOARD_TOKEN}"}
+                    artifact_url = (
+                        f"/api/studio/projects/{PROJECT}/jobs/{receipt['job_id']}/artifact"
+                    )
+                    original_bytes = artifact.read_bytes()
+                    downloaded = await client.get(artifact_url, headers=artifact_headers)
+                    assert downloaded.status_code == 200, downloaded.text
+                    # BytesVerified == BytesStreamed: the body is byte-identical
+                    # to the artifact the queue verified, and the headers carry
+                    # the digest recomputed from the opened descriptor.
+                    assert downloaded.content == original_bytes
+                    assert downloaded.headers["content-length"] == str(len(original_bytes))
+                    assert downloaded.headers["x-artifact-sha256"] == output_digest
+                    assert downloaded.headers["content-type"] == "video/mp4"
+                    assert "attachment" in downloaded.headers["content-disposition"]
+
+                    # Auth matrix: an authenticated caller still gets no oracle
+                    # for jobs outside its project, and unknown ids stay
+                    # indistinguishable from foreign ones.
+                    foreign = await client.get(
+                        f"/api/studio/projects/proj-ghost/jobs/{receipt['job_id']}/artifact",
+                        headers=artifact_headers,
+                    )
+                    assert foreign.status_code == 404, foreign.text
+                    unknown_job = await client.get(
+                        f"/api/studio/projects/{PROJECT}/jobs/does-not-exist/artifact",
+                        headers=artifact_headers,
+                    )
+                    assert unknown_job.status_code == 404, unknown_job.text
+                    bad_project = await client.get(
+                        f"/api/studio/projects/bad project!/jobs/{receipt['job_id']}/artifact",
+                        headers=artifact_headers,
+                    )
+                    assert bad_project.status_code == 400, bad_project.text
+                    unauthenticated = await client.get(artifact_url)
+                    assert unauthenticated.status_code == 401, unauthenticated.text
+
+                    # The served digest is recomputed from the OPENED fd:
+                    # bytes changed under the projected path are refused with a
+                    # typed 409 and never streamed.
+                    projected_rel = result.get("output_rel_path")
+                    assert isinstance(projected_rel, str) and projected_rel
+                    projected = tmp_path / "studio-workspace" / projected_rel
+                    assert projected.exists(), f"missing studio projection at {projected}"
+                    tampered_bytes = bytearray(projected.read_bytes())
+                    tampered_bytes[len(tampered_bytes) // 2] ^= 0xFF
+                    projected.write_bytes(bytes(tampered_bytes))
+                    tampered = await client.get(artifact_url, headers=artifact_headers)
+                    assert tampered.status_code == 409, tampered.text
+                    assert str(tampered.json()["detail"]).startswith("passport_")
 
     finally:
         settings.get_settings.cache_clear()
