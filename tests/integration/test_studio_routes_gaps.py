@@ -703,3 +703,281 @@ async def test_submission_refusal_envelopes_are_typed_and_enqueue_nothing(
                 assert rows is not None and rows[0] == 0
     finally:
         settings.get_settings.cache_clear()
+
+
+async def test_principal_rbac_matrix_guards_signed_admission_and_durable_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wave 8 — the principal RBAC matrix over the production Studio routes.
+
+    Signed vs non-signed callers, project scope, and the principal scopes:
+    OWNER (full), EDITOR (member-equivalent: submit + read), VIEWER
+    (watcher-equivalent: read-only), and unknown principals. Every refusal
+    asserts its typed HTTP status AND that zero durable queue rows exist;
+    the allowed paths then prove durable submission and read facts.
+    """
+    from nexus_ai_agent.adapters.studio_principal_auth import StudioPrincipalAuthStore
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.config import settings
+    from nexus_ai_agent.nagar.ibpc.authority import StudioRole
+    from nexus_ai_agent.storage.migrations import ensure_startup_schema
+
+    auth_db = tmp_path / "studio_auth.sqlite3"
+    owner_id = "prn_" + "a" * 32
+    editor_id = "prn_" + "b" * 32
+    viewer_id = "prn_" + "c" * 32
+    stranger_id = "prn_" + "d" * 32
+    tokens = {
+        owner_id: "tok-owner-secret-1",
+        editor_id: "tok-editor-secret-1",
+        viewer_id: "tok-viewer-secret-1",
+        stranger_id: "tok-stranger-secret",
+    }
+    store = StudioPrincipalAuthStore(auth_db)
+    store.ensure_project(PROJECT, tenant_id="ten-rbac", active_revision_id="0")
+    store.ensure_project("proj-rbac-other", tenant_id="ten-other", active_revision_id="0")
+    for principal_id, raw_token in tokens.items():
+        store.register_principal(
+            principal_id, tenant_id="ten-rbac", raw_token=raw_token, allow_system_bootstrap=True
+        )
+    for principal_id, role in (
+        (owner_id, StudioRole.OWNER),
+        (editor_id, StudioRole.EDITOR),
+        (viewer_id, StudioRole.VIEWER),
+    ):
+        store.grant_membership(
+            PROJECT, principal_id, role=role, granted_by="system", allow_system_bootstrap=True
+        )
+    # The stranger is a real, active principal with NO membership in PROJECT.
+    store.close()
+
+    for key, value in {
+        "NEXUS_DB_PATH": str(tmp_path / "app.sqlite"),
+        "NEXUS_STUDIO_PROJECT_IDS": f"{PROJECT},proj-rbac-other",
+        "NEXUS_API_HMAC_KEY": HMAC_KEY,
+        "NEXUS_DASHBOARD_TOKEN": DASHBOARD_TOKEN,
+        "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "1",
+        "NEXUS_STUDIO_AUTH_DB": str(auth_db),
+    }.items():
+        monkeypatch.setenv(key, value)
+    for gone in (
+        "NEXUS_ENV",
+        "NEXUS_STUDIO_ALLOW_UNAUTHENTICATED_PRINCIPAL",
+        "NEXUS_STUDIO_RBAC_OPT_OUT",
+        "NEXUS_DATABASE_URL",
+        "DATABASE_URL",
+    ):
+        monkeypatch.delenv(gone, raising=False)
+    settings.get_settings.cache_clear()
+    try:
+        await asyncio.to_thread(ensure_startup_schema)
+        # The canonical (server-bound) identity the admission facts resolve
+        # against — the same deployment binding the composition test pins.
+        from nexus_ai_agent.adapters.sql_application_directory import (
+            SQLApplicationDirectory,
+            channel_binding_id,
+        )
+        from nexus_ai_agent.application.principal import ChannelBinding
+
+        directory = SQLApplicationDirectory()
+        binding = ChannelBinding("cli", "studio-rbac-owner")
+        principal = directory.resolve_or_create(binding)
+        directory.ensure_project(PROJECT, principal)
+        monkeypatch.setenv("NEXUS_STUDIO_PRINCIPAL_ID", str(principal))
+        monkeypatch.setenv("NEXUS_STUDIO_CHANNEL_BINDING_ID", channel_binding_id(binding))
+        settings.get_settings.cache_clear()
+        # Admission pins the project's committed revision — commit one.
+        from nexus_ai_agent.creative.project_state.store import SqlProjectRevisionStore
+        from nexus_ai_agent.creative.studio.models import (
+            AssetRecord,
+            Clip,
+            MediaRef,
+            Timeline,
+            TimeRangeUS,
+            Track,
+        )
+        from nexus_ai_agent.creative.studio.models import Project as StudioProject
+
+        span = TimeRangeUS(start_us=0, end_us=1_000_000)
+        tracks = [
+            Track(
+                track_id="main",
+                name="Video",
+                kind="video",
+                clips=[
+                    Clip(
+                        clip_id="clip",
+                        media_ref=MediaRef(
+                            asset_id="src",
+                            media_kind="video",
+                            content_sha256="0" * 64,
+                            duration_us=1_000_000,
+                        ),
+                        source_range=span,
+                        timeline_range=span,
+                    )
+                ],
+            )
+        ]
+        assets = [
+            AssetRecord(
+                asset_id="src",
+                media_kind="video",
+                content_sha256="0" * 64,
+                duration_us=1_000_000,
+            )
+        ]
+        await SqlProjectRevisionStore().commit(
+            StudioProject(
+                project_id=PROJECT,
+                name="RBAC project",
+                timeline=Timeline(timeline_id="main", duration_us=1_000_000, tracks=tracks),
+                assets=assets,
+            ),
+            authorized_project_id=PROJECT,
+            expected_parent_revision_id=None,
+        )
+        route = f"/api/studio/projects/{PROJECT}/renders"
+        state_base = f"/api/studio/projects/{PROJECT}/jobs"
+
+        def rbac_body(key: str) -> bytes:
+            return json.dumps(
+                {
+                    "operation": "trim",
+                    "in_point_us": 0,
+                    "out_point_us": 500_000,
+                    "media_duration_us": 1_000_000,
+                    "workspace_dir": str(tmp_path),
+                    "input_path": str(tmp_path / "missing.mp4"),
+                    "input_sha256": "0" * 64,
+                    "idempotency_key": key,
+                }
+            ).encode()
+
+        def signed(
+            body: bytes, principal_token: str | None, *, signature: str | None = None
+        ) -> dict[str, str]:
+            headers = _signed(body)
+            if signature is not None:
+                headers["X-NEXUS-Signature"] = signature
+            if principal_token is not None:
+                headers["x-nexus-principal-token"] = principal_token
+            return headers
+
+        transport = httpx.ASGITransport(app=app_module.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            async with app_module.app.router.lifespan_context(app_module.app):
+                queue = app_module.get_creative_registry().queue
+                body = rbac_body("rbac-owner-k1")
+
+                # 1) Non-signed caller: bearer + principal pass, the HMAC
+                #    envelope gate refuses before the body is parsed.
+                unsigned = await client.post(
+                    route,
+                    content=body,
+                    headers={
+                        "Authorization": f"Bearer {DASHBOARD_TOKEN}",
+                        "x-nexus-principal-token": tokens[owner_id],
+                    },
+                )
+                assert unsigned.status_code == 401, unsigned.text
+                assert "missing signature headers" in str(unsigned.json()["detail"])
+
+                # 2) A forged signature never reaches admission.
+                forged = await client.post(
+                    route, content=body, headers=signed(body, tokens[owner_id], signature="dead")
+                )
+                assert forged.status_code == 401, forged.text
+                assert forged.json()["detail"] == "invalid signature"
+
+                # 3) Missing principal token under REQUIRE_PRINCIPAL=1.
+                no_principal = await client.post(route, content=body, headers=signed(body, None))
+                assert no_principal.status_code == 401, no_principal.text
+                assert "missing_principal_token" in str(no_principal.json()["detail"])
+
+                # 4) An unknown principal token.
+                unknown_principal = await client.post(
+                    route, content=body, headers=signed(body, "tok-not-registered")
+                )
+                assert unknown_principal.status_code == 401, unknown_principal.text
+                assert "invalid_principal_token" in str(unknown_principal.json()["detail"])
+
+                # 5) A real principal with no membership in this project.
+                stranger = await client.post(
+                    route, content=body, headers=signed(body, tokens[stranger_id])
+                )
+                assert stranger.status_code == 403, stranger.text
+                assert "not_a_project_member" in str(stranger.json()["detail"])
+
+                # 6) The watcher scope (VIEWER) may read but never submit.
+                watcher_submit = await client.post(
+                    route, content=body, headers=signed(body, tokens[viewer_id])
+                )
+                assert watcher_submit.status_code == 403, watcher_submit.text
+                assert "insufficient_role" in str(watcher_submit.json()["detail"])
+
+                # 7) A project outside the allowlist is invisible (404, not 403).
+                foreign_allowlist = await client.post(
+                    "/api/studio/projects/proj-rbac-nope/renders",
+                    content=body,
+                    headers=signed(body, tokens[owner_id]),
+                )
+                assert foreign_allowlist.status_code == 404, foreign_allowlist.text
+
+                # 8) An allowlisted project in ANOTHER tenant: the membership
+                #    store refuses the cross-tenant decision.
+                cross_tenant = await client.post(
+                    "/api/studio/projects/proj-rbac-other/renders",
+                    content=body,
+                    headers=signed(body, tokens[owner_id]),
+                )
+                assert cross_tenant.status_code == 403, cross_tenant.text
+                assert "cross_tenant_denied" in str(cross_tenant.json()["detail"])
+
+                # No refusal may leave durable state behind.
+                with closing(sqlite3.connect(queue.db_path)) as conn:
+                    rows = conn.execute("SELECT COUNT(*) FROM nexus_job_queue").fetchone()
+                assert rows is not None and rows[0] == 0
+
+                # The allowed paths: owner submits, owner and watcher read.
+                owner_submit = await client.post(
+                    route, content=body, headers=signed(body, tokens[owner_id])
+                )
+                assert owner_submit.status_code == 202, owner_submit.text
+                owner_job = owner_submit.json()["job_id"]
+
+                owner_state = await client.get(
+                    f"{state_base}/{owner_job}/state",
+                    headers={
+                        "Authorization": f"Bearer {DASHBOARD_TOKEN}",
+                        "x-nexus-principal-token": tokens[owner_id],
+                    },
+                )
+                assert owner_state.status_code == 200, owner_state.text
+                assert owner_state.json()["execution"]["job_id"] == owner_job
+
+                editor_body = rbac_body("rbac-editor-k1")
+                editor_submit = await client.post(
+                    route, content=editor_body, headers=signed(editor_body, tokens[editor_id])
+                )
+                assert editor_submit.status_code == 202, editor_submit.text
+
+                watcher_state = await client.get(
+                    f"{state_base}/{owner_job}/state",
+                    headers={
+                        "Authorization": f"Bearer {DASHBOARD_TOKEN}",
+                        "x-nexus-principal-token": tokens[viewer_id],
+                    },
+                )
+                assert watcher_state.status_code == 200, watcher_state.text
+                assert watcher_state.json()["execution"]["job_id"] == owner_job
+
+                # Exactly the two authorized submissions are durable.
+                with closing(sqlite3.connect(queue.db_path)) as conn:
+                    rows = conn.execute("SELECT id FROM nexus_job_queue ORDER BY id").fetchall()
+                assert {row[0] for row in rows} == {
+                    owner_submit.json()["job_id"],
+                    editor_submit.json()["job_id"],
+                }
+    finally:
+        settings.get_settings.cache_clear()
