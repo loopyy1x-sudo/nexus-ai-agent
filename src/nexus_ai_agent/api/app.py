@@ -111,7 +111,22 @@ def get_creative_registry() -> QueueJobReadAdapter:
         # fresh graph rather than an instance that admits jobs it can never
         # publish.  Ownership — not runtime state — is what a repeat cycle
         # recovers; the old instance is dropped, never reopened.
-        queue = InProcessJobQueue(db_path)
+        # Evidence degrades, execution never dies for the ledger (D-0024) —
+        # the same causal-observer wiring the bot and the CLI drain use.  The
+        # API composition root must journal its durable transitions too:
+        # without it, HTTP-admitted jobs have zero ledger records and the
+        # production PassportBuilder can only reach INCOMPLETE
+        # (missing_transition_record) instead of reconstructing the verified
+        # causal account from durable records.
+        from nexus_ai_agent.provenance import QueueLedgerObserver
+        from nexus_ai_agent.provenance.paths import (
+            causal_journal_db_path,
+            try_open_causal_journal,
+        )
+
+        journal = try_open_causal_journal(causal_journal_db_path(db_path))
+        causal_observer = QueueLedgerObserver(journal) if journal is not None else None
+        queue = InProcessJobQueue(db_path, causal_observer=causal_observer)
         handlers = default_job_handlers()
         handlers["video_edit"] = _video_edit_job_handler
         for job_type, handler in handlers.items():

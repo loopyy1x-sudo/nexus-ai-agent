@@ -19,15 +19,33 @@ The database is the real one (SQLite via ``NEXUS_DB_PATH``) and the artifact is
 a real file on disk.  The content-addressed blob store is append-only and
 reconciler-owned, so "no partial durable state" is asserted on the five
 lineage tables — the durable contract under test.
+
+Wave 11 (zero-defect lifecycle closure) appends two further contracts:
+
+* an 11-case HTTP adversarial matrix — every case a typed refusal that leaves
+  zero durable queue rows, each case followed by a control submission on the
+  same rig proving the harness itself still admits a signed trim;
+* a two-process restart harness — two genuinely independent Python
+  subprocesses over ONE database and ONE storage root: idempotent replay,
+  durable state readback, a byte-identical download, and a production
+  ``PassportBuilder`` reconstruction that must reach ``VERIFIED`` after the
+  restart, all recorded in the exact Wave 11 evidence manifest.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
+import json
+import os
 import sqlite3
+import subprocess
+import sys
+import time
 from pathlib import Path
 
+import httpx
 import pytest
 from sqlalchemy import func, select
 
@@ -436,3 +454,789 @@ def test_explicit_acceptance_is_a_durable_cas_transition_with_refusal_matrix(
     finally:
         reset_cached_orchestrators()
         get_settings.cache_clear()
+
+
+# --------------------------------------------------------------------------- #
+# Wave 11 — adversarial HTTP matrix (criterion 6): typed refusals, durable-empty
+# --------------------------------------------------------------------------- #
+
+MATRIX_PROJECT = "proj-matrix"
+MATRIX_HMAC = "closeout-matrix-hmac-key-0123456789abcdef"
+MATRIX_DASH = "closeout-matrix-dashboard-token"
+RESTART_PROJECT = "proj-restart"
+RESTART_HMAC = "closeout-restart-hmac-key-0123456789abcdef"
+RESTART_DASH = "closeout-restart-dashboard-token"
+
+#: The eleven adversarial cases of the Wave 11 HTTP matrix.  Each case is one
+#: parametrized item: the exact typed refusal, zero durable queue rows, no
+#: traceback leakage, and a control submission proving the same rig admits.
+_MATRIX_CASES = (
+    "state-without-bearer",
+    "traversal-job-id",
+    "malformed-project-id",
+    "unconfigured-project",
+    "unknown-job",
+    "submission-without-signature-headers",
+    "forged-signature",
+    "stale-signature-timestamp",
+    "signed-non-json-body",
+    "signed-json-list-body",
+    "audio-submission-without-input-sha256",
+)
+
+
+@pytest.mark.parametrize("case", _MATRIX_CASES)
+async def test_adversarial_http_matrix_is_typed_and_durable_empty(
+    case: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One adversarial HTTP case: the typed refusal and a durable-empty queue.
+
+    Wave 11, criterion 6 — every adversarial case asserts the HTTP status,
+    the typed error the contract names, and that the durable queue holds ZERO
+    rows afterwards.  A control submission on the identical rig (same env,
+    same signed admission) then lands exactly one row, so an empty count
+    proves the refusal, not a broken harness.  All responses are checked for
+    traceback leakage before the control runs.
+    """
+    from nexus_ai_agent.api import app as app_module
+
+    for key, value in {
+        "NEXUS_DB_PATH": str(tmp_path / "app.sqlite"),
+        "NEXUS_STUDIO_PROJECT_IDS": MATRIX_PROJECT,
+        "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "0",
+        "NEXUS_API_HMAC_KEY": MATRIX_HMAC,
+        "NEXUS_DASHBOARD_TOKEN": MATRIX_DASH,
+        "NEXUS_STUDIO_PRINCIPAL_ID": "matrix-principal",
+        "NEXUS_STUDIO_CHANNEL_BINDING_ID": "matrix-binding",
+        "CREATIVE_TEMP_DIR": str(tmp_path),
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    settings_module.get_settings.cache_clear()
+    try:
+        await asyncio.to_thread(ensure_startup_schema)
+
+        # A committed revision (admission pins the head) and real input bytes
+        # on disk (the canonical handoff measures them itself).
+        workspace = tmp_path / "creative_matrix"
+        workspace.mkdir()
+        (workspace / "source.mp4").write_bytes(
+            b"\x00\x00\x00\x18ftypmp42" + b"matrix-source-bytes" * 8
+        )
+        await SqlProjectRevisionStore().commit(
+            Project(
+                project_id=MATRIX_PROJECT,
+                name="Matrix",
+                timeline=Timeline(timeline_id="main", duration_us=1_000_000, tracks=[]),
+                assets=[],
+            ),
+            authorized_project_id=MATRIX_PROJECT,
+            expected_parent_revision_id=None,
+        )
+
+        def signed(body: bytes, *, timestamp: int | None = None) -> dict[str, str]:
+            stamp = str(int(time.time()) if timestamp is None else timestamp)
+            sig = hmac.new(
+                MATRIX_HMAC.encode(), f"{stamp}:".encode() + body, hashlib.sha256
+            ).hexdigest()
+            return {
+                "Authorization": f"Bearer {MATRIX_DASH}",
+                "Content-Type": "application/json",
+                "X-NEXUS-Timestamp": stamp,
+                "X-NEXUS-Signature": sig,
+            }
+
+        def queue_count() -> int:
+            sidecar = str(tmp_path / "app.sqlite") + ".jobs.sqlite3"
+            with sqlite3.connect(sidecar) as conn:
+                row = conn.execute("SELECT COUNT(*) FROM nexus_job_queue").fetchone()
+            return int(row[0])
+
+        state_url = f"/api/studio/projects/{MATRIX_PROJECT}/jobs/{{job_id}}/state"
+        submit_url = f"/api/studio/projects/{MATRIX_PROJECT}/renders"
+        bearer = {"Authorization": f"Bearer {MATRIX_DASH}"}
+        trim = json.dumps(
+            {
+                "operation": "trim",
+                "in_point_us": 0,
+                "out_point_us": 500_000,
+                "media_duration_us": 1_000_000,
+                "workspace_dir": str(workspace),
+                "input_path": str(workspace / "source.mp4"),
+                "idempotency_key": "matrix-control",
+            }
+        ).encode()
+
+        responses: list[httpx.Response] = []
+        transport = httpx.ASGITransport(app=app_module.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            async with app_module.app.router.lifespan_context(app_module.app):
+
+                async def get(url: str, headers: dict[str, str]) -> httpx.Response:
+                    response = await client.get(url, headers=headers)
+                    responses.append(response)
+                    return response
+
+                async def post(body: bytes, headers: dict[str, str]) -> httpx.Response:
+                    response = await client.post(submit_url, content=body, headers=headers)
+                    responses.append(response)
+                    return response
+
+                if case == "state-without-bearer":
+                    # 1) A state read without the dashboard bearer is a 401.
+                    response = await get(state_url.format(job_id="any-job"), headers={})
+                    assert response.status_code == 401, response.text
+                    assert response.json()["detail"] == "authentication required"
+                elif case == "traversal-job-id":
+                    # 2) A traversal-shaped job id is a typed 400 pre-lookup.
+                    response = await get(state_url.format(job_id="a..b"), headers=bearer)
+                    assert response.status_code == 400, response.text
+                    assert response.json()["detail"] == "invalid job id"
+                elif case == "malformed-project-id":
+                    # 3) The project-scope validator refuses malformed ids.
+                    response = await get(
+                        "/api/studio/projects/bad!/jobs/probe/state", headers=bearer
+                    )
+                    assert response.status_code == 400, response.text
+                    assert response.json()["detail"] == "invalid project id"
+                elif case == "unconfigured-project":
+                    # 4) An unconfigured project is a non-enumerating 404.
+                    response = await get(
+                        "/api/studio/projects/proj-ghost/jobs/probe/state", headers=bearer
+                    )
+                    assert response.status_code == 404, response.text
+                    assert response.json()["detail"] == "studio project not found"
+                elif case == "unknown-job":
+                    # 5) An unknown job of an authorized project is a 404.
+                    response = await get(state_url.format(job_id="no-such-job"), headers=bearer)
+                    assert response.status_code == 404, response.text
+                    assert response.json()["detail"] == "studio state not found"
+                elif case == "submission-without-signature-headers":
+                    # 6) A submission without signature headers is a typed 401.
+                    response = await post(trim, headers=bearer)
+                    assert response.status_code == 401, response.text
+                    assert response.json()["detail"] == "missing signature headers"
+                elif case == "forged-signature":
+                    # 7) A forged signature never reaches the body parser.
+                    forged = signed(trim)
+                    forged["X-NEXUS-Signature"] = "00" * 32
+                    response = await post(trim, headers=forged)
+                    assert response.status_code == 401, response.text
+                    assert response.json()["detail"] == "invalid signature"
+                elif case == "stale-signature-timestamp":
+                    # 8) A stale signing timestamp is refused, unverified.
+                    response = await post(trim, headers=signed(trim, timestamp=1))
+                    assert response.status_code == 401, response.text
+                    assert response.json()["detail"] == "stale signature timestamp"
+                elif case == "signed-non-json-body":
+                    # 9) A signed body that is not JSON is a typed 400.
+                    not_json = b"this is not json"
+                    response = await post(not_json, headers=signed(not_json))
+                    assert response.status_code == 400, response.text
+                    assert response.json()["detail"] == "invalid_request: body is not JSON"
+                elif case == "signed-json-list-body":
+                    # 10) A signed JSON list is a typed 400 (object required).
+                    as_list = b'["not", "an", "object"]'
+                    response = await post(as_list, headers=signed(as_list))
+                    assert response.status_code == 400, response.text
+                    assert response.json()["detail"] == ("invalid_request: body must be an object")
+                elif case == "audio-submission-without-input-sha256":
+                    # 11) An audio submission without the admitted bytes digest
+                    #     is refused by the typed submission contract.
+                    audio = json.dumps(
+                        {
+                            "operation": "beats",
+                            "workspace_dir": str(workspace),
+                            "input_path": str(workspace / "source.mp4"),
+                            "media_duration_us": 1_000_000,
+                        }
+                    ).encode()
+                    response = await post(audio, headers=signed(audio))
+                    assert response.status_code == 400, response.text
+                    detail = str(response.json()["detail"])
+                    assert detail.startswith("invalid_request:")
+                    assert "audio operations require input_sha256" in detail
+                else:  # pragma: no cover - the parametrize tuple is closed
+                    raise AssertionError(f"unknown matrix case {case!r}")
+
+                # The refusal itself must leave no durable queue row, and no
+                # response may leak internals.
+                assert queue_count() == 0, case
+                for response in responses:
+                    assert "Traceback" not in response.text
+                    assert 'File "' not in response.text
+
+                # Control: the same rig admits a signed trim — exactly one row.
+                control = await post(trim, headers=signed(trim))
+                assert control.status_code == 202, control.text
+                assert isinstance(control.json().get("job_id"), str)
+                assert queue_count() == 1
+    finally:
+        settings_module.get_settings.cache_clear()
+
+
+# --------------------------------------------------------------------------- #
+# Wave 11 — two-process restart with the exact evidence manifest (criterion 6)
+# --------------------------------------------------------------------------- #
+
+_RESTART_HARNESS = '''\
+"""One phase of the Wave 11 two-process restart harness.
+
+The parent runs this file as two genuinely independent Python subprocesses
+(phase "a", then phase "b") against ONE database and ONE storage root.  No
+mocks anywhere: production composition root, real Worker, canonical
+CommandBus, real FFmpeg, independent verifier, production PassportBuilder.
+Each phase writes its durable facts to the given facts file and exits non-zero
+on the first contract violation.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+PROJECT = "proj-restart"
+TERMINAL = {"completed", "failed_terminal", "failed_retryable"}
+
+
+def _signed(body: bytes) -> dict[str, str]:
+    stamp = str(int(time.time()))
+    sig = hmac.new(
+        os.environ["NEXUS_API_HMAC_KEY"].encode(),
+        f"{stamp}:".encode() + body,
+        hashlib.sha256,
+    ).hexdigest()
+    return {
+        "Authorization": "Bearer " + os.environ["NEXUS_DASHBOARD_TOKEN"],
+        "Content-Type": "application/json",
+        "X-NEXUS-Timestamp": stamp,
+        "X-NEXUS-Signature": sig,
+    }
+
+
+def _identity(path: str) -> str:
+    stat = os.stat(path)
+    return f"{Path(path).resolve()}|{stat.st_ino}"
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+async def main() -> None:
+    phase, facts_path, body_path = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+    from nexus_ai_agent.config.settings import get_settings
+
+    get_settings.cache_clear()
+    from nexus_ai_agent.storage.migrations import ensure_startup_schema
+
+    await asyncio.to_thread(ensure_startup_schema)
+
+    # Canonical identity from the SQL directory — the production composition
+    # pattern (resolve_or_create + ensure_project), idempotent in both phases.
+    from nexus_ai_agent.adapters.sql_application_directory import (
+        SQLApplicationDirectory,
+        channel_binding_id,
+    )
+    from nexus_ai_agent.application.principal import ChannelBinding
+
+    directory = SQLApplicationDirectory()
+    binding = ChannelBinding("cli", "restart-owner")
+    principal = directory.resolve_or_create(binding)
+    directory.ensure_project(PROJECT, principal)
+    os.environ["NEXUS_STUDIO_PRINCIPAL_ID"] = str(principal)
+    os.environ["NEXUS_STUDIO_CHANNEL_BINDING_ID"] = channel_binding_id(binding)
+    get_settings.cache_clear()
+
+    import httpx
+
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.creative.project_state.store import SqlProjectRevisionStore
+    from nexus_ai_agent.creative.studio.models import (
+        AssetRecord,
+        Clip,
+        MediaRef,
+        Project,
+        Timeline,
+        TimeRangeUS,
+        Track,
+    )
+
+    body = body_path.read_bytes()
+    facts: dict[str, object] = {"pid": os.getpid(), "phase": phase, "project_id": PROJECT}
+
+    if phase == "a":
+        # Process A owns the durable genesis: one immutable revision.
+        payload = json.loads(body)
+        source_digest = str(payload["input_sha256"])
+        media = MediaRef(
+            asset_id="src",
+            media_kind="video",
+            content_sha256=source_digest,
+            duration_us=1_000_000,
+        )
+        span = TimeRangeUS(start_us=0, end_us=1_000_000)
+        revision = await SqlProjectRevisionStore().commit(
+            Project(
+                project_id=PROJECT,
+                name="Restart lifecycle",
+                timeline=Timeline(
+                    timeline_id="main",
+                    duration_us=1_000_000,
+                    tracks=[
+                        Track(
+                            track_id="main",
+                            name="Video",
+                            kind="video",
+                            clips=[
+                                Clip(
+                                    clip_id="clip",
+                                    media_ref=media,
+                                    source_range=span,
+                                    timeline_range=span,
+                                )
+                            ],
+                        )
+                    ],
+                ),
+                assets=[
+                    AssetRecord(
+                        asset_id="src",
+                        media_kind="video",
+                        content_sha256=source_digest,
+                        duration_us=1_000_000,
+                    )
+                ],
+            ),
+            authorized_project_id=PROJECT,
+            expected_parent_revision_id=None,
+        )
+        facts["revision_id"] = revision.revision_id
+
+    transport = httpx.ASGITransport(app=app_module.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with app_module.app.router.lifespan_context(app_module.app):
+            queue = app_module.get_creative_registry().queue
+            bearer = {"Authorization": "Bearer " + os.environ["NEXUS_DASHBOARD_TOKEN"]}
+            submit_url = f"/api/studio/projects/{PROJECT}/renders"
+
+            # Phase A admits; phase B re-submits the identical signed body —
+            # a durable idempotent replay that must land on the SAME job.
+            response = await client.post(submit_url, content=body, headers=_signed(body))
+            assert response.status_code == 202, response.text
+            job_id = str(response.json()["job_id"])
+            if phase == "a":
+                for _ in range(2400):
+                    status = (await queue.get_status(job_id)).value
+                    if status in TERMINAL:
+                        break
+                    await asyncio.sleep(0.025)
+                assert status == "completed", status
+
+            # Durable Studio readback of the same job, in both processes.
+            state = await client.get(
+                f"/api/studio/projects/{PROJECT}/jobs/{job_id}/state", headers=bearer
+            )
+            assert state.status_code == 200, state.text
+            state_payload = state.json()
+            assert state_payload["job_id"] == job_id
+            assert state_payload["project_id"] == PROJECT
+            # The read port projects the canonical status through the legacy
+            # spelling map (queue_job_read: completed -> "done").
+            assert state_payload["execution"]["status"] == "done"
+
+            result = await queue.get_result(job_id)
+            identity = await queue.get_request_identity(job_id)
+            binding_row = result["artifact_binding"]
+            passport = await queue.get_artifact_passport(job_id)
+            artifact_path = Path(str(result["artifact_path"]))
+            measured = _digest(artifact_path)
+            recorded = str(result["sha256"])
+            if recorded.startswith("sha256:"):
+                recorded = recorded[len("sha256:") :]
+            # Both digest calculations over the published bytes must agree.
+            assert measured == recorded
+
+            if phase == "b":
+                # Authorized download after the restart: the bytes on disk,
+                # the sealed header, and the content hash must be identical.
+                download = await client.get(
+                    f"/api/studio/projects/{PROJECT}/jobs/{job_id}/artifact",
+                    headers=bearer,
+                )
+                assert download.status_code == 200, download.text
+                downloaded = download.content
+                header_digest = download.headers["x-artifact-sha256"]
+                if header_digest.startswith("sha256:"):
+                    header_digest = header_digest[len("sha256:") :]
+                computed = hashlib.sha256(downloaded).hexdigest()
+                assert header_digest == computed == recorded
+                assert int(download.headers["content-length"]) == len(downloaded)
+                assert download.headers["content-type"] == "video/mp4"
+                # The streamed bytes are the published bytes, not a re-encode.
+                assert downloaded == artifact_path.read_bytes()
+                facts["downloaded_sha256"] = computed
+                facts["download_header_sha256"] = header_digest
+                facts["downloaded_size_bytes"] = len(downloaded)
+
+            # Production PassportBuilder over the durable journal: the
+            # restarted process must reconstruct a VERIFIED causal account.
+            from nexus_ai_agent.provenance.journal import CausalJournal
+            from nexus_ai_agent.provenance.passport import (
+                PassportBuilder,
+                PassportStatus,
+            )
+            from nexus_ai_agent.provenance.paths import causal_journal_db_path
+
+            journal = CausalJournal(causal_journal_db_path(queue.db_path))
+            built = PassportBuilder(journal, queue).build(job_id)
+            assert built.status is PassportStatus.VERIFIED, built.status
+            record_count = int(built.content["predicate"]["chain"]["record_count_for_job"])
+            assert record_count >= 4
+
+            with sqlite3.connect(queue.db_path) as conn:
+                job_rows = conn.execute(
+                    "SELECT COUNT(*) FROM nexus_job_queue"
+                ).fetchone()[0]
+                outbox = [
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT event_type FROM provenance_outbox ORDER BY rowid"
+                    )
+                ]
+            main_db = os.environ["NEXUS_DB_PATH"]
+            with sqlite3.connect(main_db) as conn:
+                version_rows = conn.execute("SELECT version_id FROM assetversion").fetchall()
+                head = conn.execute(
+                    "SELECT revision_id FROM projectrevisionhead WHERE project_id=?",
+                    (PROJECT,),
+                ).fetchone()
+
+            facts.update(
+                {
+                    "job_id": job_id,
+                    "state": (await queue.get_status(job_id)).value,
+                    "request_id": identity["request_id"],
+                    "request_fingerprint": identity["request_fingerprint"],
+                    "transaction_id": identity["transaction_id"],
+                    "attempt_id": result["attempt_id"],
+                    "attempt_epoch": int(result["attempt_epoch"]),
+                    "asset_version_id": binding_row["artifact_version_id"],
+                    "passport_id": passport["passport_id"],
+                    "verification_proof_digest": binding_row["verification_proof_digest"],
+                    "artifact_sha256": recorded,
+                    "artifact_file_sha256": measured,
+                    "artifact_size_bytes": artifact_path.stat().st_size,
+                    "result_size_bytes": int(result["size_bytes"]),
+                    "job_row_count": int(job_rows),
+                    "asset_version_count": len(version_rows),
+                    "asset_version_ids": sorted(row[0] for row in version_rows),
+                    "head_revision_id": head[0] if head else None,
+                    "outbox_events": outbox,
+                    "passport_status": "VERIFIED",
+                    "passport_record_count": record_count,
+                    "database_identity": _identity(main_db),
+                    "storage_identity": _identity(str(queue.db_path) + ".artifacts"),
+                    "artifact_file_identity": _identity(str(artifact_path)),
+                }
+            )
+
+    facts_path.write_text(json.dumps(facts, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+'''
+
+
+def test_two_process_restart_preserves_the_full_durable_lifecycle(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Two independent OS processes over one durable lifecycle (Wave 11).
+
+    Process A is the production composition root end to end — startup schema,
+    canonical directory identity, one immutable revision, lifespan, signed
+    admission, real Worker, canonical CommandBus, real FFmpeg, independent
+    verifier — and writes its facts before exiting.  Process B is a separate
+    Python interpreter on the SAME database and the SAME storage: it replays
+    the identical signed body (one job, never two), reads the durable state
+    back, downloads the artifact byte-identically, and reconstructs the
+    production PassportBuilder account, which must be VERIFIED over the
+    journal process A wrote.
+
+    The parent asserts the exact Wave 11 evidence manifest — distinct pids,
+    cross-process identity equality, both digest calculations agreeing, an
+    unchanged revision/AssetVersion, exactly one job — and re-reads the
+    durable files itself so the harness's assertions are not the only
+    witness.  A silent swap of the database or storage to a temp/in-memory
+    copy fails the identity checks.
+    """
+    repo_root = Path(__file__).resolve().parents[2]
+
+    for key, value in {
+        "NEXUS_DB_PATH": str(tmp_path / "app.sqlite"),
+        "NEXUS_STUDIO_PROJECT_IDS": RESTART_PROJECT,
+        "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "0",
+        "NEXUS_API_HMAC_KEY": RESTART_HMAC,
+        "NEXUS_DASHBOARD_TOKEN": RESTART_DASH,
+        "NEXUS_STUDIO_WORKSPACE": str(tmp_path / "studio-workspace"),
+        "NEXUS_STUDIO_SIGNING_KEY": "wave11-restart-signing-key-" + "0" * 42,
+        "CREATIVE_TEMP_DIR": str(tmp_path),
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("NEXUS_STUDIO_PRINCIPAL_ID", raising=False)
+    monkeypatch.delenv("NEXUS_STUDIO_CHANNEL_BINDING_ID", raising=False)
+    monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    # Real media, staged once by the parent; both processes run on these bytes.
+    from nexus_ai_agent.creative.slideshow.ffmpeg import resolve_ffmpeg_bin
+
+    workspace = tmp_path / "creative_fixture"
+    workspace.mkdir()
+    source = workspace / "source.mp4"
+    subprocess.run(
+        [
+            resolve_ffmpeg_bin(),
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x96:rate=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000",
+            "-t",
+            "1",
+            "-c:v",
+            "libx264",
+            str(source),
+        ],
+        check=True,
+        timeout=60,
+    )
+    source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    body = json.dumps(
+        {
+            "operation": "trim",
+            "in_point_us": 0,
+            "out_point_us": 500_000,
+            "media_duration_us": 1_000_000,
+            "workspace_dir": str(workspace),
+            "input_path": str(source),
+            "input_sha256": source_digest,
+            "idempotency_key": "restart-lifecycle-k1",
+        }
+    ).encode()
+    body_path = tmp_path / "submit_body.json"
+    body_path.write_bytes(body)
+    harness_path = tmp_path / "restart_harness.py"
+    harness_path.write_text(_RESTART_HARNESS)
+
+    def run_phase(phase: str, facts_path: Path) -> subprocess.CompletedProcess[str]:
+        process = subprocess.run(
+            [
+                sys.executable,
+                str(harness_path),
+                phase,
+                str(facts_path),
+                str(body_path),
+            ],
+            cwd=str(tmp_path),
+            env=dict(os.environ),
+            capture_output=True,
+            text=True,
+            timeout=240,
+        )
+        if process.returncode != 0:
+            pytest.fail(
+                f"restart phase {phase} exited {process.returncode}\n"
+                f"--- stdout ---\n{process.stdout}\n--- stderr ---\n{process.stderr}"
+            )
+        return process
+
+    proc_a = run_phase("a", tmp_path / "facts_a.json")
+    proc_b = run_phase("b", tmp_path / "facts_b.json")
+    facts_a = json.loads((tmp_path / "facts_a.json").read_text())
+    facts_b = json.loads((tmp_path / "facts_b.json").read_text())
+
+    def git(*args: str) -> str:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return completed.stdout.strip()
+
+    def resolve_main_sha() -> str:
+        for args in (("rev-parse", "origin/main"), ("rev-parse", "main")):
+            try:
+                return git(*args)
+            except subprocess.CalledProcessError:
+                continue
+        # A shallow pull_request checkout has no origin/main ref, but HEAD is
+        # the synthetic merge commit: its first parent is the base tip.
+        parents = git("log", "-1", "--format=%P", "HEAD").split()
+        if len(parents) >= 2:
+            return parents[0]
+        return "unavailable"
+
+    def is_sha(value: str) -> bool:
+        return len(value) == 40 and all(char in "0123456789abcdef" for char in value)
+
+    tested_sha = git("rev-parse", "HEAD")
+    main_sha = resolve_main_sha()
+    assert is_sha(tested_sha)
+    assert main_sha == "unavailable" or is_sha(main_sha)
+
+    # Two genuinely independent processes, both distinct from the parent.
+    assert isinstance(facts_a["pid"], int) and isinstance(facts_b["pid"], int)
+    assert facts_a["pid"] != facts_b["pid"]
+    assert facts_a["pid"] != os.getpid()
+    assert facts_b["pid"] != os.getpid()
+
+    # One job, one revision, one AssetVersion — identical durable identity
+    # across the two processes (process B's head read proves the revision
+    # did not move underneath the restart).
+    assert facts_a["job_id"] == facts_b["job_id"]
+    assert facts_a["revision_id"] == facts_b["head_revision_id"]
+    for key in (
+        "request_id",
+        "request_fingerprint",
+        "transaction_id",
+        "attempt_id",
+        "attempt_epoch",
+        "asset_version_id",
+        "passport_id",
+        "verification_proof_digest",
+        "artifact_sha256",
+        "artifact_size_bytes",
+        "database_identity",
+        "storage_identity",
+        "artifact_file_identity",
+    ):
+        assert facts_a[key] == facts_b[key], key
+
+    # The database and storage identities name real files, never a temp or
+    # in-memory substitute — a silent swap cannot satisfy cross-process
+    # path+inode equality.
+    assert "app.sqlite" in str(facts_a["database_identity"])
+    assert ":memory:" not in str(facts_a["database_identity"])
+    assert str(facts_a["database_identity"]).endswith("|0") is False
+
+    # Both digest calculations agree: process A measured the published bytes,
+    # process B re-measured the download (header and content) after restart.
+    assert facts_a["artifact_sha256"] == facts_a["artifact_file_sha256"]
+    assert facts_b["downloaded_sha256"] == facts_b["download_header_sha256"]
+    assert facts_a["artifact_sha256"] == facts_b["downloaded_sha256"]
+    assert facts_b["downloaded_size_bytes"] == facts_a["artifact_size_bytes"]
+    assert facts_a["result_size_bytes"] == facts_a["artifact_size_bytes"]
+
+    # The restarted PassportBuilder reconstruction verifies over the journal
+    # process A wrote, in both processes.
+    assert facts_a["passport_status"] == "VERIFIED"
+    assert facts_b["passport_status"] == "VERIFIED"
+    assert facts_a["passport_record_count"] >= 4
+    assert facts_b["passport_record_count"] >= 4
+
+    # No duplicate job or AssetVersion; the outbox chain is the same
+    # canonical set in both processes.
+    assert facts_a["job_row_count"] == 1
+    assert facts_b["job_row_count"] == 1
+    assert facts_a["asset_version_count"] == 1
+    assert facts_b["asset_version_count"] == 1
+    assert facts_a["asset_version_ids"] == facts_b["asset_version_ids"]
+    assert facts_a["outbox_events"] == facts_b["outbox_events"]
+    for event in ("ATTEMPT_RESERVED", "ATTEMPT_VERIFIED", "JOB_COMPLETED"):
+        assert event in facts_a["outbox_events"]
+
+    # The parent re-reads the durable files itself — an independent witness
+    # for the exact-one-row claims.
+    queue_db = str(tmp_path / "app.sqlite") + ".jobs.sqlite3"
+    with sqlite3.connect(queue_db) as conn:
+        job_ids = [row[0] for row in conn.execute("SELECT id FROM nexus_job_queue")]
+    with sqlite3.connect(str(tmp_path / "app.sqlite")) as conn:
+        version_ids = [row[0] for row in conn.execute("SELECT version_id FROM assetversion")]
+        head = conn.execute(
+            "SELECT revision_id FROM projectrevisionhead WHERE project_id=?",
+            (facts_a["project_id"],),
+        ).fetchone()
+    assert job_ids == [facts_a["job_id"]]
+    assert version_ids == [facts_a["asset_version_id"]]
+    assert head is not None and head[0] == facts_a["revision_id"]
+
+    # The exact Wave 11 evidence manifest, field for field.
+    manifest: dict[str, object] = {
+        "process_a_pid": facts_a["pid"],
+        "process_b_pid": facts_b["pid"],
+        "main_sha": main_sha,
+        "tested_sha": tested_sha,
+        "project_id": facts_a["project_id"],
+        "revision_id": facts_a["revision_id"],
+        "job_id": facts_a["job_id"],
+        "request_id": facts_a["request_id"],
+        "request_fingerprint": facts_a["request_fingerprint"],
+        "transaction_id": facts_a["transaction_id"],
+        "attempt_id": facts_a["attempt_id"],
+        "attempt_epoch": facts_a["attempt_epoch"],
+        "asset_version_id": facts_a["asset_version_id"],
+        "passport_id": facts_a["passport_id"],
+        "verification_proof_digest": facts_a["verification_proof_digest"],
+        "artifact_sha256": facts_a["artifact_sha256"],
+        "downloaded_sha256": facts_b["downloaded_sha256"],
+        "artifact_size_bytes": facts_a["artifact_size_bytes"],
+        "storage_identity": facts_a["storage_identity"],
+        "database_identity": facts_a["database_identity"],
+        "process_a_exit_code": proc_a.returncode,
+        "process_b_exit_code": proc_b.returncode,
+    }
+    assert set(manifest) == {
+        "process_a_pid",
+        "process_b_pid",
+        "main_sha",
+        "tested_sha",
+        "project_id",
+        "revision_id",
+        "job_id",
+        "request_id",
+        "request_fingerprint",
+        "transaction_id",
+        "attempt_id",
+        "attempt_epoch",
+        "asset_version_id",
+        "passport_id",
+        "verification_proof_digest",
+        "artifact_sha256",
+        "downloaded_sha256",
+        "artifact_size_bytes",
+        "storage_identity",
+        "database_identity",
+        "process_a_exit_code",
+        "process_b_exit_code",
+    }
+    for key, value in manifest.items():
+        if key in {"process_a_exit_code", "process_b_exit_code"}:
+            assert value == 0, key
+        elif key in {"process_a_pid", "process_b_pid", "attempt_epoch"}:
+            assert isinstance(value, int) and value >= 1, key
+        elif key == "artifact_size_bytes":
+            assert isinstance(value, int) and value > 0, key
+        else:
+            assert isinstance(value, str) and value, key
+
+    manifest_path = tmp_path / "restart_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    assert json.loads(manifest_path.read_text()) == manifest
+    print(json.dumps(manifest, indent=2, sort_keys=True))
