@@ -433,9 +433,7 @@ def test_denials_return_no_bytes_and_perform_no_state_mutation(slice_env) -> Non
 def _async_client(app):
     import httpx
 
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-    )
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
 
 
 def _blocking_authorize(monkeypatch, started, release, captured):
@@ -622,3 +620,87 @@ def test_oversized_artifact_is_refused_with_413_before_hashing(slice_env) -> Non
         assert b"AVI" not in response.content
     finally:
         shutdown_download_verification()
+
+
+def test_unconfigured_verification_lane_is_a_fixed_503(slice_env) -> None:
+    from nexus_ai_agent.api.download_verification import shutdown_download_verification
+
+    _accept(slice_env)
+    slice_env["monkeypatch"].setenv("NEXUS_DOWNLOAD_VERIFY_MAX_CONCURRENCY", "not-a-number")
+    shutdown_download_verification()
+    try:
+        response = _get(slice_env)
+        assert response.status_code == 503
+        assert response.json()["detail"] == "verification_not_configured"
+        assert b"AVI" not in response.content
+    finally:
+        shutdown_download_verification()
+
+
+def test_grant_http_exceptions_pass_through_the_route_unchanged(slice_env) -> None:
+    from fastapi import HTTPException
+
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        RealMediaVerticalSliceOrchestrator,
+    )
+
+    def raise_forbidden(self: object, *args: object, **kwargs: object) -> object:
+        raise HTTPException(status_code=403, detail="artifact_not_verified")
+
+    slice_env["monkeypatch"].setattr(
+        RealMediaVerticalSliceOrchestrator, "authorize_artifact_download", raise_forbidden
+    )
+    response = _get(slice_env)
+    assert response.status_code == 403
+    assert response.json()["detail"] == "artifact_not_verified"
+
+
+def test_structurally_invalid_passport_refuses_the_download_lane(slice_env) -> None:
+    """The lane's own guard: an audit-invalid record must never reach bytes."""
+    import json
+    import os
+    import sqlite3
+
+    _accept(slice_env)
+    db_path = os.environ["NEXUS_MEDIA_SLICE_DB_PATH"]
+    connection = sqlite3.connect(db_path)
+    try:
+        row = connection.execute(
+            "SELECT passport_json FROM media_slice_passports WHERE project_id=?",
+            (PROJECT,),
+        ).fetchone()
+        data = json.loads(row[0])
+        data["merkle_root_hex"] = "f" * 64  # breaks the signature
+        connection.execute(
+            "UPDATE media_slice_passports SET passport_json=? WHERE project_id=?",
+            (json.dumps(data, sort_keys=True), PROJECT),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    response = _get(slice_env)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "artifact_not_verified"
+    assert b"AVI" not in response.content
+
+
+def test_grant_passport_binding_drift_is_refused_before_streaming(slice_env) -> None:
+    """The grant row and the sealed passport must agree before any bytes."""
+    import os
+    import sqlite3
+
+    _accept(slice_env)
+    db_path = os.environ["NEXUS_MEDIA_SLICE_DB_PATH"]
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute(
+            "UPDATE media_slice_passports SET cas_sha256=? WHERE project_id=?",
+            ("0" * 64, PROJECT),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    response = _get(slice_env)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "artifact_binding_mismatch"
+    assert b"AVI" not in response.content

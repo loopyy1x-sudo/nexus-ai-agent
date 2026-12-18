@@ -207,9 +207,10 @@ class BoundedVerificationExecutor:
                 f"max_concurrency must be an int in "
                 f"[{MAX_CONCURRENCY_FLOOR}, {MAX_CONCURRENCY_CEILING}]"
             )
-        if not isinstance(grace_seconds, (int, float)) or not 0 <= float(
-            grace_seconds
-        ) <= GRACE_SECONDS_CEILING:
+        if (
+            not isinstance(grace_seconds, (int, float))
+            or not 0 <= float(grace_seconds) <= GRACE_SECONDS_CEILING
+        ):
             raise VerificationMisconfigured(
                 f"grace_seconds must be in [0, {GRACE_SECONDS_CEILING}]"
             )
@@ -394,9 +395,7 @@ class DownloadRateLimiter:
             actor.tokens -= 1.0
             project.tokens -= 1.0
 
-    def _bucket(
-        self, table: dict[str, _Bucket], key: str, capacity: float, now: float
-    ) -> _Bucket:
+    def _bucket(self, table: dict[str, _Bucket], key: str, capacity: float, now: float) -> _Bucket:
         bucket = table.get(key)
         if bucket is None:
             if len(table) >= self._max_keys:
@@ -437,9 +436,7 @@ class DownloadVerificationConfig:
     max_verify_bytes: int
 
 
-def _env_number(
-    env: Any, name: str, default: float, *, integer: bool = False
-) -> float | int:
+def _env_number(env: Any, name: str, default: float, *, integer: bool = False) -> float | int:
     raw = env.get(name)
     if raw is None or raw == "":
         return default
@@ -474,9 +471,7 @@ def download_verification_config(env: Any = os.environ) -> DownloadVerificationC
         _env_number(env, "NEXUS_DOWNLOAD_VERIFY_GRACE_SECONDS", DEFAULT_GRACE_SECONDS)
     )
     max_verify_bytes = int(
-        _env_number(
-            env, "NEXUS_DOWNLOAD_VERIFY_MAX_BYTES", DEFAULT_MAX_VERIFY_BYTES, integer=True
-        )
+        _env_number(env, "NEXUS_DOWNLOAD_VERIFY_MAX_BYTES", DEFAULT_MAX_VERIFY_BYTES, integer=True)
     )
     if max_verify_bytes <= 0:
         raise VerificationMisconfigured("NEXUS_DOWNLOAD_VERIFY_MAX_BYTES must be positive")

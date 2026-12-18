@@ -329,3 +329,168 @@ def test_runtime_pairs_executor_and_limiter_over_one_config() -> None:
         runtime.rate_limiter.check("actor", "proj")
     report = runtime.shutdown(0.5)
     assert report.all_workers_finished
+
+
+def test_handoff_edges_are_symmetric_and_never_double_close() -> None:
+    from nexus_ai_agent.api.download_verification import _Handoff
+
+    class Closable:
+        def __init__(self) -> None:
+            self.closed = 0
+
+        def close(self) -> None:
+            self.closed += 1
+
+    handoff: _Handoff[Closable] = _Handoff()
+    with pytest.raises(VerificationMisconfigured):
+        handoff.take()  # nothing delivered yet
+    result = Closable()
+    handoff.deliver(result)
+    handoff.abandon()  # closes the stored result exactly once
+    assert result.closed == 1
+    handoff.abandon()  # second abandon: no-op
+    assert result.closed == 1
+    handoff2: _Handoff[Closable] = _Handoff()
+    taken = Closable()
+    handoff2.deliver(taken)
+    assert handoff2.take() is taken
+    handoff2.abandon()  # abandon-after-take never closes the taken result
+    assert taken.closed == 0
+
+    loud = Closable()
+    loud.close = lambda: (_ for _ in ()).throw(RuntimeError("close exploded"))  # type: ignore[method-assign]
+    handoff3: _Handoff[Closable] = _Handoff()
+    handoff3.deliver(loud)
+    handoff3.abandon()  # a raising closer must never mask the outcome
+
+
+def test_pool_rejection_releases_the_permit_and_stays_fail_fast() -> None:
+    executor = BoundedVerificationExecutor(1, grace_seconds=1)
+
+    def boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("pool is gone")
+
+    executor._pool.submit = boom  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        with pytest.raises(VerificationCapacitySaturated):
+            await executor.run(lambda: "never")
+        assert executor.in_flight == 0  # the permit came back
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        executor.shutdown(1.0)
+
+
+def test_limiter_rejects_malformed_configuration_and_empty_keys() -> None:
+    base: dict[str, object] = {
+        "per_actor_capacity": 600.0,
+        "per_actor_refill_per_minute": 600.0,
+        "per_project_capacity": 2400.0,
+        "per_project_refill_per_minute": 2400.0,
+    }
+    for override in (
+        {"per_actor_capacity": "600"},
+        {"per_project_capacity": True},
+        {"per_project_refill_per_minute": 0},
+        {"per_actor_refill_per_minute": 1e9},
+        {"max_keys": 1},
+        {"max_keys": "2"},
+    ):
+        with pytest.raises(VerificationMisconfigured):
+            DownloadRateLimiter(**{**base, **override})  # type: ignore[arg-type]
+    limiter = DownloadRateLimiter(**base)  # type: ignore[arg-type]
+    for actor, project in (("", "proj-a"), ("actor-a", "")):
+        with pytest.raises(VerificationMisconfigured):
+            limiter.check(actor, project)
+
+
+def test_limiter_evicts_stale_buckets_beyond_the_key_cap() -> None:
+    clock = [0.0]
+
+    def tick() -> float:
+        clock[0] += 1.0
+        return clock[0]
+
+    limiter = DownloadRateLimiter(
+        per_actor_capacity=600.0,
+        per_actor_refill_per_minute=600.0,
+        per_project_capacity=2400.0,
+        per_project_refill_per_minute=2400.0,
+        max_keys=2,
+        clock=tick,
+    )
+    for actor in ("a1", "a2", "a3", "a4"):
+        limiter.check(actor, "proj-x")  # churns the actor map past its cap
+        clock[0] += 3600.0  # old buckets become refillably stale
+    assert len(limiter._actors) <= 2
+    assert len(limiter._projects) <= 2
+
+
+def test_executor_property_surface_tracks_lifecycle() -> None:
+    executor = BoundedVerificationExecutor(1, grace_seconds=0.2)
+    assert executor.max_concurrency == 1
+    assert executor.grace_seconds == 0.2
+    assert executor.is_closing is False
+    assert executor.in_flight == 0
+
+    async def scenario() -> None:
+        release = threading.Event()
+        started = threading.Event()
+
+        def blocked() -> str:
+            started.set()
+            release.wait()
+            return "done"
+
+        future = asyncio.ensure_future(executor.run(blocked))
+        while not started.is_set():
+            await asyncio.sleep(0)
+        assert executor.in_flight == 1
+        release.set()
+        assert await future == "done"
+
+    asyncio.run(scenario())
+    report = executor.shutdown(1.0)
+    assert report.all_workers_finished is True
+    assert executor.is_closing is True
+    with pytest.raises(VerificationCapacitySaturated):
+        asyncio.run(executor.run(lambda: "never"))
+
+
+def test_shutdown_raced_into_admission_refuses_without_leaking_a_permit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executor = BoundedVerificationExecutor(1, grace_seconds=1)
+    answers = iter([False, True])  # closed flips between the two admission checks
+    monkeypatch.setattr(executor, "_closing", lambda: next(answers))
+
+    async def scenario() -> None:
+        with pytest.raises(VerificationCapacitySaturated):
+            await executor.run(lambda: "never")
+        assert executor.in_flight == 0
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        executor.shutdown(1.0)
+
+
+def test_unexpected_submit_failure_releases_the_permit_and_propagates() -> None:
+    executor = BoundedVerificationExecutor(1, grace_seconds=1)
+
+    def boom(*_args: object, **_kwargs: object) -> object:
+        raise ValueError("unexpected")
+
+    executor._pool.submit = boom  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        with pytest.raises(ValueError):
+            await executor.run(lambda: "never")
+        assert executor.in_flight == 0
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        executor.shutdown(1.0)
