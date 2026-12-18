@@ -81,11 +81,13 @@ def slice_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # environment and temporary paths are established, through the documented
     # lifecycle hooks (``cache_clear`` / ``reset_cached_orchestrators``) that
     # ``tests/unit/api/test_studio_real_media_slice_api.py`` already uses.
+    from nexus_ai_agent.api.download_verification import shutdown_download_verification
     from nexus_ai_agent.api.studio_real_media_slice_api import reset_cached_orchestrators
     from nexus_ai_agent.config.settings import get_settings
 
     get_settings.cache_clear()
     reset_cached_orchestrators()
+    shutdown_download_verification()
 
     from fastapi.testclient import TestClient
 
@@ -132,6 +134,7 @@ def slice_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         orchestrator.close()
         reset_cached_orchestrators()
         get_settings.cache_clear()
+        shutdown_download_verification()
 
 
 def _get(
@@ -422,3 +425,200 @@ def test_denials_return_no_bytes_and_perform_no_state_mutation(slice_env) -> Non
             for table in ("media_slice_decisions", "media_slice_passports")
         }
     assert before == after
+
+
+# -- event-loop safety, backpressure and admission control ------------------- #
+
+
+def _async_client(app):
+    import httpx
+
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    )
+
+
+def _blocking_authorize(monkeypatch, started, release, captured):
+    """Patch the descriptor authorization so the worker blocks deterministically."""
+    import threading  # noqa: F401 - documentation anchor
+
+    from nexus_ai_agent.creative import artifact_download
+
+    real = artifact_download.authorize_verified_descriptor
+
+    def blocked(*args, **kwargs):
+        result = real(*args, **kwargs)
+        captured.append(result)
+        started.set()
+        release.wait()
+        return result
+
+    monkeypatch.setattr(artifact_download, "authorize_verified_descriptor", blocked)
+    return real
+
+
+def test_verification_runs_off_the_event_loop_and_routes_stay_responsive(slice_env) -> None:
+    """While one request hashes, independent application routes must respond."""
+    import asyncio
+    import threading
+
+    from nexus_ai_agent.api.app import app
+
+    _accept(slice_env)
+    started = threading.Event()
+    release = threading.Event()
+    captured: list = []
+    _blocking_authorize(slice_env["monkeypatch"], started, release, captured)
+    url = ROUTE.format(key=slice_env["key"], project=PROJECT)
+
+    async def scenario() -> None:
+        async with _async_client(app) as ac:
+            download = asyncio.ensure_future(ac.get(url, headers=slice_env["headers"]))
+            while not started.is_set():
+                await asyncio.sleep(0)
+            # The verification worker is blocked mid-hash right now: an
+            # independent route must still be served by the event loop.
+            ops = await asyncio.wait_for(
+                ac.get(
+                    "/api/v1/studio/real-media-slice/operations",
+                    headers=slice_env["headers"],
+                ),
+                timeout=5,
+            )
+            assert ops.status_code == 200
+            release.set()
+            response = await asyncio.wait_for(download, timeout=5)
+            assert response.status_code == 200
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+
+
+def test_capacity_saturation_is_an_immediate_fixed_503(slice_env) -> None:
+    """A full verification lane refuses immediately — never with a backlog."""
+    import asyncio
+    import threading
+
+    from nexus_ai_agent.api.app import app
+    from nexus_ai_agent.api.download_verification import shutdown_download_verification
+
+    _accept(slice_env)
+    slice_env["monkeypatch"].setenv("NEXUS_DOWNLOAD_VERIFY_MAX_CONCURRENCY", "1")
+    shutdown_download_verification()
+    started = threading.Event()
+    release = threading.Event()
+    captured: list = []
+    _blocking_authorize(slice_env["monkeypatch"], started, release, captured)
+    url = ROUTE.format(key=slice_env["key"], project=PROJECT)
+
+    async def scenario() -> None:
+        async with _async_client(app) as ac:
+            first = asyncio.ensure_future(ac.get(url, headers=slice_env["headers"]))
+            while not started.is_set():
+                await asyncio.sleep(0)
+            # The single permit is owned by the blocked worker: the next
+            # request is refused at admission with a fixed, sanitized 503.
+            second = await asyncio.wait_for(ac.get(url, headers=slice_env["headers"]), timeout=5)
+            assert second.status_code == 503
+            assert second.json()["detail"] == "verification_capacity_saturated"
+            assert b"AVI" not in second.content
+            release.set()
+            response = await asyncio.wait_for(first, timeout=5)
+            assert response.status_code == 200
+            # Capacity returned exactly when the worker completed.
+            third = await asyncio.wait_for(ac.get(url, headers=slice_env["headers"]), timeout=5)
+            assert third.status_code == 200
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+        shutdown_download_verification()
+
+
+def test_cancelled_download_frees_capacity_only_after_the_worker_finishes(slice_env) -> None:
+    import asyncio
+    import threading
+
+    from nexus_ai_agent.api.app import app
+
+    _accept(slice_env)
+    started = threading.Event()
+    release = threading.Event()
+    captured: list = []
+    _blocking_authorize(slice_env["monkeypatch"], started, release, captured)
+    url = ROUTE.format(key=slice_env["key"], project=PROJECT)
+
+    async def scenario() -> None:
+        async with _async_client(app) as ac:
+            doomed = asyncio.ensure_future(ac.get(url, headers=slice_env["headers"]))
+            while not started.is_set():
+                await asyncio.sleep(0)
+            doomed.cancel()
+            try:
+                await doomed
+            except asyncio.CancelledError:
+                pass
+            release.set()
+            # Worker completion — not the cancellation — releases capacity,
+            # and the verified descriptor delivered into the cancelled request
+            # is closed (its fd is gone), never leaked.
+            while not captured or captured[0].fd is not None:
+                await asyncio.sleep(0)
+                if captured and captured[0].fd is None:
+                    break
+            response = await asyncio.wait_for(ac.get(url, headers=slice_env["headers"]), timeout=5)
+            assert response.status_code == 200
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+
+
+def test_rate_limit_exhaustion_is_429_with_retry_after(slice_env) -> None:
+    """Per-actor admission budget: deterministic 429, distinct from 503."""
+    from nexus_ai_agent.api.download_verification import shutdown_download_verification
+
+    _accept(slice_env)
+    monkeypatch = slice_env["monkeypatch"]
+    monkeypatch.setenv("NEXUS_DOWNLOAD_RATE_ACTOR_CAPACITY", "2")
+    monkeypatch.setenv("NEXUS_DOWNLOAD_RATE_ACTOR_PER_MINUTE", "1")
+    monkeypatch.setenv("NEXUS_DOWNLOAD_RATE_PROJECT_CAPACITY", "100")
+    monkeypatch.setenv("NEXUS_DOWNLOAD_RATE_PROJECT_PER_MINUTE", "100")
+    shutdown_download_verification()
+    try:
+        first = _get(slice_env)
+        assert first.status_code == 200
+        second = _get(slice_env)
+        assert second.status_code == 200
+        refused = _get(slice_env)
+        assert refused.status_code == 429
+        assert refused.json()["detail"] == "rate_limit_exceeded"
+        assert int(refused.headers["Retry-After"]) >= 1
+        assert b"AVI" not in refused.content
+        # Refusal consumed nothing: the answer is deterministic.
+        again = _get(slice_env)
+        assert again.status_code == 429
+        # Identity isolation: a different server-resolved actor keeps its own budget.
+        other = _get(slice_env, actor="actor-renderer")
+        assert other.status_code == 200
+    finally:
+        shutdown_download_verification()
+
+
+def test_oversized_artifact_is_refused_with_413_before_hashing(slice_env) -> None:
+    from nexus_ai_agent.api.download_verification import shutdown_download_verification
+
+    _accept(slice_env)
+    slice_env["monkeypatch"].setenv("NEXUS_DOWNLOAD_VERIFY_MAX_BYTES", "1")
+    shutdown_download_verification()
+    try:
+        response = _get(slice_env)
+        assert response.status_code == 413
+        assert response.json()["detail"] == "artifact_too_large"
+        assert b"AVI" not in response.content
+    finally:
+        shutdown_download_verification()

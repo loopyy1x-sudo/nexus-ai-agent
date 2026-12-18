@@ -191,6 +191,20 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await diagnostic_executor.shutdown()
         except Exception:  # noqa: BLE001 — shutdown must not mask the exit path
             logger.exception("api_federation_diagnostic_shutdown_failed")
+        try:
+            from nexus_ai_agent.api.download_verification import (
+                shutdown_download_verification,
+            )
+
+            report = await asyncio.to_thread(shutdown_download_verification)
+            if report is not None and not report.all_workers_finished:
+                logger.error(
+                    "api_download_verification_shutdown_grace_expired "
+                    "workers_still_running=%d; Python threads were not terminated",
+                    report.unfinished,
+                )
+        except Exception:  # noqa: BLE001 — shutdown must not mask the exit path
+            logger.exception("api_download_verification_shutdown_failed")
         if queue_owned and queue is not None:
             try:
                 await queue.shutdown()

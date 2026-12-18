@@ -56,6 +56,7 @@ from nexus_ai_agent.creative.audio_engine.spine_lineage import (
     merkle_leaf_hash,
     merkle_root,
 )
+from nexus_ai_agent.creative.materializer import MaterializationError, resolve_within
 from nexus_ai_agent.creative.real_media_vertical_slice.media_container_io import (
     DEFAULT_LIMITS,
     IndependentDecodeProbeReport,
@@ -1464,9 +1465,24 @@ class RealMediaVerticalSliceOrchestrator:
         return RealMediaArtifactPassport.from_dict(json.loads(str(row["passport_json"])))
 
     def verify_full_media_passport(
-        self, project_id: str, idempotency_key: str
+        self, project_id: str, idempotency_key: str, *, verify_bytes: bool = True
     ) -> FullMediaPassportAudit:
-        """Audit schema, HMAC, Merkle root, chain link, CAS bytes and decode header."""
+        """Audit schema, HMAC, Merkle root, chain link, CAS bytes and decode header.
+
+        ``verify_bytes=False`` performs the *structural* audit only (schema,
+        HMAC signature, Merkle root, record hash, chain links) and never touches
+        the filesystem path the unauthenticated record names.  The download
+        route uses that mode and binds the CAS bytes through the descriptor-level
+        verification instead (:func:`authorize_verified_descriptor`), whose
+        digest pass runs on the very descriptor that is streamed.  Every other
+        caller keeps the full audit.
+
+        Filesystem ordering is fail-closed: the CAS path is used **only** after
+        every structural and cryptographic check has passed, and only after the
+        path has been proven to live inside the configured CAS workspace
+        (containment + symlink-chain refusal), so a malformed or corrupted
+        passport record can never direct a read outside that workspace.
+        """
         with self._transaction() as connection:
             row = connection.execute(
                 "SELECT passport_json, passport_sha256, sequence, prev_passport_sha256 "
@@ -1511,30 +1527,36 @@ class RealMediaVerticalSliceOrchestrator:
                 reasons.append("PREDECESSOR_MISSING")
         elif passport.prev_passport_sha256 != ZERO_SHA256:
             reasons.append("GENESIS_LINK_MISMATCH")
-        cas_path = Path(passport.cas_path)
-        try:
-            info = os.lstat(cas_path)
-            if (
-                not _is_regular_file(info)
-                or int(info.st_size) != passport.cas_byte_size
-                or sha256_file(cas_path) != passport.cas_sha256
-            ):
-                reasons.append("CAS_ARTIFACT_CORRUPTED")
-        except OSError:
-            reasons.append("CAS_ARTIFACT_CORRUPTED")
-        if not reasons:
+        if not reasons and verify_bytes:
+            cas_path = Path(passport.cas_path)
             try:
-                decoded = decode_media(cas_path, limits=self._limits)
-            except MediaSliceError:
-                reasons.append("CAS_ARTIFACT_UNREADABLE")
+                contained = resolve_within(Path(self._cas_dir), cas_path)
+            except (MaterializationError, OSError, ValueError):
+                reasons.append("CAS_PATH_OUTSIDE_WORKSPACE")
             else:
-                if (
-                    decoded.width != passport.width
-                    or decoded.height != passport.height
-                    or decoded.frame_count != passport.frame_count
-                    or decoded.frame_rate != Fraction(passport.frame_rate)
-                ):
-                    reasons.append("DECODE_HEADER_MISMATCH")
+                try:
+                    info = os.lstat(contained)
+                    if (
+                        not _is_regular_file(info)
+                        or int(info.st_size) != passport.cas_byte_size
+                        or sha256_file(contained) != passport.cas_sha256
+                    ):
+                        reasons.append("CAS_ARTIFACT_CORRUPTED")
+                except OSError:
+                    reasons.append("CAS_ARTIFACT_CORRUPTED")
+                if not reasons:
+                    try:
+                        decoded = decode_media(contained, limits=self._limits)
+                    except MediaSliceError:
+                        reasons.append("CAS_ARTIFACT_UNREADABLE")
+                    else:
+                        if (
+                            decoded.width != passport.width
+                            or decoded.height != passport.height
+                            or decoded.frame_count != passport.frame_count
+                            or decoded.frame_rate != Fraction(passport.frame_rate)
+                        ):
+                            reasons.append("DECODE_HEADER_MISMATCH")
         return FullMediaPassportAudit(
             valid=not reasons,
             reason=reasons[0] if reasons else None,

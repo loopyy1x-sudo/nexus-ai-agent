@@ -116,3 +116,82 @@ def test_artifact_route_requires_authentication() -> None:
     client = TestClient(app)
     response = client.get("/api/v1/studio/real-media-slice/artifacts/some-key?project_id=proj-a")
     assert response.status_code in (401, 503)
+
+
+def _counting_read(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Spy on the module's descriptor reads (the hashing loop's only I/O)."""
+    reads: list[int] = []
+    real_read = os.read
+
+    def counting(fd: int, n: int) -> bytes:
+        reads.append(fd)
+        return real_read(fd, n)
+
+    monkeypatch.setattr("nexus_ai_agent.creative.artifact_download.os.read", counting)
+    return reads
+
+
+def test_sealed_size_binding_is_enforced_before_any_hashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifact, digest = _sealed(tmp_path)
+    reads = _counting_read(monkeypatch)
+    with pytest.raises(DownloadRefused) as excinfo:
+        authorize_verified_descriptor(
+            artifact,
+            workspace_root=tmp_path,
+            expected_sha256=digest,
+            expected_size_bytes=artifact.stat().st_size + 1,
+        )
+    assert excinfo.value.status_code == 409
+    assert excinfo.value.reason == "artifact_changed"
+    assert reads == [], "the size refusal must cost O(1) descriptor reads"
+
+
+def test_the_size_ceiling_refuses_before_any_hashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifact, digest = _sealed(tmp_path)  # 19 bytes
+    reads = _counting_read(monkeypatch)
+    with pytest.raises(DownloadRefused) as excinfo:
+        authorize_verified_descriptor(
+            artifact,
+            workspace_root=tmp_path,
+            expected_sha256=digest,
+            expected_size_bytes=artifact.stat().st_size,
+            max_verify_bytes=4,
+        )
+    assert excinfo.value.status_code == 413
+    assert excinfo.value.reason == "artifact_too_large"
+    assert reads == [], "an oversized object must never be hashed"
+
+
+def test_exact_seal_size_and_ceiling_both_pass(tmp_path: Path) -> None:
+    artifact, digest = _sealed(tmp_path)
+    authorized = authorize_verified_descriptor(
+        artifact,
+        workspace_root=tmp_path,
+        expected_sha256=digest,
+        expected_size_bytes=artifact.stat().st_size,
+        max_verify_bytes=artifact.stat().st_size,
+    )
+    try:
+        assert authorized.sha256 == digest
+    finally:
+        authorized.close()
+
+
+def test_malformed_size_parameters_fail_closed(tmp_path: Path) -> None:
+    artifact, digest = _sealed(tmp_path)
+    for kwargs in (
+        {"expected_size_bytes": -1},
+        {"expected_size_bytes": "19"},
+        {"max_verify_bytes": 0},
+        {"max_verify_bytes": "4"},
+    ):
+        with pytest.raises(DownloadRefused) as excinfo:
+            authorize_verified_descriptor(
+                artifact, workspace_root=tmp_path, expected_sha256=digest, **kwargs
+            )
+        assert excinfo.value.status_code == 409
+        assert excinfo.value.reason == "passport_digest_malformed"

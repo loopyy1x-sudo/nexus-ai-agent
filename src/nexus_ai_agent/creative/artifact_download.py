@@ -409,11 +409,20 @@ def iter_authorized_chunks(
     return _AuthorizedChunkIterator(lease)
 
 
+#: Defensible ceiling on the bytes one inline verification pass will read.
+#: Artifacts are produced from sources bounded by ``MediaLimits.max_file_bytes``
+#: (256 MiB); 1 GiB leaves headroom for lossless re-encodes while bounding the
+#: hashing work a planted or corrupted object can demand before it is refused.
+DEFAULT_MAX_VERIFY_BYTES: int = 1 << 30
+
+
 def authorize_verified_descriptor(
     path: Path | str,
     *,
     workspace_root: Path | str,
     expected_sha256: str,
+    expected_size_bytes: int | None = None,
+    max_verify_bytes: int | None = None,
 ) -> AuthorizedDownload:
     """Authorize an artifact whose trust authority is a sealed passport elsewhere.
 
@@ -431,8 +440,23 @@ def authorize_verified_descriptor(
     sealed, independently verified passport for this exact digest, and this
     function re-proves the bytes on disk still match it. Bytes verified are the
     bytes streamed.
+
+    ``expected_size_bytes`` (the size the sealed passport binds) and
+    ``max_verify_bytes`` are enforced from the ``fstat`` of the opened
+    descriptor **before** any hashing: a size mismatch is refused as
+    ``artifact_changed`` and an oversized object as ``artifact_too_large``,
+    so an unbounded amount of hash work can never be demanded by the state of
+    the file on disk.
     """
     if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
+        raise DownloadRefused(409, "passport_digest_malformed")
+    if expected_size_bytes is not None and (
+        not isinstance(expected_size_bytes, int) or expected_size_bytes < 0
+    ):
+        raise DownloadRefused(409, "passport_digest_malformed")
+    if max_verify_bytes is not None and (
+        not isinstance(max_verify_bytes, int) or max_verify_bytes <= 0
+    ):
         raise DownloadRefused(409, "passport_digest_malformed")
     name = Path(path).name
     if not name or len(name) > MAX_REL_PATH_CHARS or "\x00" in name or "\\" in name:
@@ -466,6 +490,11 @@ def authorize_verified_descriptor(
         if not stat.S_ISREG(opened.st_mode):
             raise DownloadRefused(404, "artifact_not_found")
         if (opened.st_ino, opened.st_dev) != (st.st_ino, st.st_dev):
+            raise DownloadRefused(409, "artifact_changed")
+        if max_verify_bytes is not None and int(opened.st_size) > max_verify_bytes:
+            # Enforced before any hashing: the refusal costs O(1), never O(n).
+            raise DownloadRefused(413, "artifact_too_large")
+        if expected_size_bytes is not None and int(opened.st_size) != expected_size_bytes:
             raise DownloadRefused(409, "artifact_changed")
         digest = hashlib.sha256()
         while True:
