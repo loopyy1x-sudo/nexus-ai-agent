@@ -322,6 +322,8 @@ async def submit_studio_render(project_id: str, request: Request) -> JSONRespons
     try:
         result = await service.submit(project_id=project_id, submission=submission)
     except StudioSubmissionRefused as exc:
+        if exc.reason == "idempotency_conflict":
+            raise HTTPException(status_code=409, detail="idempotency_conflict") from None
         status = 503 if exc.reason == "identity_unavailable" else 400
         raise HTTPException(status_code=status, detail=str(exc)) from None
     return JSONResponse(result, status_code=202)

@@ -7,11 +7,18 @@ request reaches the parser), and the submission-service composition.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
+import json
+import sqlite3
+import subprocess
 import time
 from collections.abc import Iterator, Mapping
+from contextlib import closing
+from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -55,8 +62,8 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
         settings_module.get_settings.cache_clear()
 
 
-def _signed(body: bytes) -> dict[str, str]:
-    stamp = str(int(time.time()))
+def _signed(body: bytes, *, timestamp: int | None = None) -> dict[str, str]:
+    stamp = str(int(time.time()) if timestamp is None else timestamp)
     sig = hmac.new(HMAC_KEY.encode(), f"{stamp}:".encode() + body, hashlib.sha256).hexdigest()
     return {
         "Authorization": f"Bearer {DASHBOARD_TOKEN}",
@@ -106,3 +113,394 @@ def test_the_submission_service_is_composed_over_the_single_queue(
     monkeypatch.setattr("nexus_ai_agent.api.app.get_creative_registry", lambda: FakeRegistry({}))
     service = studio_api.get_studio_submission_service()
     assert isinstance(service, StudioRenderSubmissionService)
+
+
+async def test_signed_trim_conflict_preserves_the_sqlite_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from nexus_ai_agent.adapters.in_process_job_queue import InProcessJobQueue
+    from nexus_ai_agent.config import settings
+    from nexus_ai_agent.product.studio_submit import StudioCanonicalFacts
+
+    monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", PROJECT)
+    monkeypatch.setenv("NEXUS_STUDIO_REQUIRE_PRINCIPAL", "0")
+    monkeypatch.setenv("NEXUS_API_HMAC_KEY", HMAC_KEY)
+    monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", DASHBOARD_TOKEN)
+    settings.get_settings.cache_clear()
+    db = tmp_path / "queue.sqlite3"
+    queue = InProcessJobQueue(db)
+    service = StudioRenderSubmissionService(queue, StudioCanonicalFacts("principal", "binding"))
+    # Exercise admission only: inject real service and queue, not a rendering worker.
+    monkeypatch.setattr(studio_api, "get_studio_submission_service", lambda: service)
+    app = FastAPI()
+    app.include_router(studio_api.router)
+    route = f"/api/studio/projects/{PROJECT}/renders"
+    payload = {
+        "operation": "trim",
+        "in_point_us": 0,
+        "out_point_us": 500_000,
+        "media_duration_us": 1_000_000,
+        "workspace_dir": str(tmp_path),
+        "input_path": "source.mp4",
+        "idempotency_key": "one",
+    }
+
+    def rows() -> list[tuple[object, ...]]:
+        with closing(sqlite3.connect(db)) as conn:
+            return conn.execute(
+                "SELECT id, payload_json, request_id, request_fingerprint, transaction_id "
+                "FROM nexus_job_queue ORDER BY id"
+            ).fetchall()
+
+    try:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            body = json.dumps(payload).encode()
+            first = await client.post(route, content=body, headers=_signed(body))
+            assert first.status_code == 202, first.text
+            original = rows()
+            assert len(original) == 1
+            replay = await client.post(route, content=body, headers=_signed(body))
+            assert replay.status_code == 202
+            assert replay.json()["job_id"] == first.json()["job_id"] == original[0][0]
+            changed = json.dumps({**payload, "out_point_us": 700_000}).encode()
+            denied = _signed(changed)
+            del denied["Authorization"]
+            assert (await client.post(route, content=changed, headers=denied)).status_code == 401
+            invalid_hmac = {**_signed(changed), "X-NEXUS-Signature": "0" * 64}
+            assert (
+                await client.post(route, content=changed, headers=invalid_hmac)
+            ).status_code in {401, 403}
+            foreign = route.replace(PROJECT, "foreign-project")
+            unknown = json.dumps({**payload, "idempotency_key": "unknown"}).encode()
+            for denied_route, expected_status in ((foreign, 404), (route, 401)):
+                results = []
+                for request in (changed, unknown):
+                    headers = _signed(request)
+                    if denied_route == route:
+                        del headers["Authorization"]
+                    response = await client.post(denied_route, content=request, headers=headers)
+                    results.append((response.status_code, response.json()))
+                assert results[0] == results[1]
+                assert results[0][0] == expected_status
+            conflict = await client.post(route, content=changed, headers=_signed(changed))
+            assert rows() == original
+            assert conflict.status_code == 409, conflict.text
+            assert conflict.json() == {"detail": "idempotency_conflict"}
+            independent = json.dumps({**payload, "idempotency_key": "two"}).encode()
+            second = await client.post(route, content=independent, headers=_signed(independent))
+            assert second.status_code == 202
+            assert second.json()["job_id"] != original[0][0]
+            assert len(rows()) == 2
+            before_restart = rows()
+            expired = _signed(changed, timestamp=1)
+            assert (await client.post(route, content=changed, headers=expired)).status_code in {
+                401,
+                403,
+            }
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute(
+                    "CREATE TRIGGER refuse_insert BEFORE INSERT ON nexus_job_queue "
+                    "BEGIN SELECT RAISE(ABORT, 'test storage refusal'); END"
+                )
+            failure = await client.post(route, content=unknown, headers=_signed(unknown))
+            assert failure.status_code == 500
+            assert "test storage refusal" not in failure.text
+            assert rows() == before_restart
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("DROP TRIGGER refuse_insert")
+
+            await queue.shutdown()
+            queue = InProcessJobQueue(db)
+            service = StudioRenderSubmissionService(
+                queue, StudioCanonicalFacts("principal", "binding")
+            )
+            reopened = await client.post(route, content=body, headers=_signed(body))
+            assert reopened.status_code == 202
+            assert reopened.json()["job_id"] == original[0][0]
+            conflict = await client.post(route, content=changed, headers=_signed(changed))
+            assert conflict.status_code == 409
+            assert rows() == before_restart
+
+            async def race(*requests: bytes) -> list[httpx.Response]:
+                ready = 0
+                start = asyncio.Event()
+
+                async def submit(request: bytes) -> httpx.Response:
+                    nonlocal ready
+                    ready += 1
+                    if ready == len(requests):
+                        start.set()
+                    await start.wait()
+                    return await client.post(route, content=request, headers=_signed(request))
+
+                return await asyncio.wait_for(asyncio.gather(*(submit(r) for r in requests)), 10)
+
+            for trial in range(3):
+                for mode in ("exact", "conflict", "distinct"):
+                    key = f"race-{trial}-{mode}"
+                    left = json.dumps({**payload, "idempotency_key": key}).encode()
+                    right = json.dumps(
+                        {
+                            **payload,
+                            "idempotency_key": key + "-other" if mode == "distinct" else key,
+                            "out_point_us": 700_000 if mode == "conflict" else 500_000,
+                        }
+                    ).encode()
+                    before = rows()
+                    pair = await race(left, right)
+                    after = rows()
+                    assert set(before) <= set(after)
+                    assert len(after) - len(before) == (2 if mode == "distinct" else 1)
+                    assert sorted(r.status_code for r in pair) == [
+                        202,
+                        409 if mode == "conflict" else 202,
+                    ]
+                    if mode == "exact":
+                        assert pair[0].json()["job_id"] == pair[1].json()["job_id"]
+                    elif mode == "distinct":
+                        assert pair[0].json()["job_id"] != pair[1].json()["job_id"]
+                    else:
+                        winner = left if pair[0].status_code == 202 else right
+                        receipt = await client.post(route, content=winner, headers=_signed(winner))
+                        assert receipt.status_code == 202
+                        assert receipt.json()["job_id"] == next(
+                            r.json()["job_id"] for r in pair if r.status_code == 202
+                        )
+                        assert rows() == after
+    finally:
+        await queue.shutdown()
+        settings.get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("render", [False, True], ids=["admission-only", "real-media"])
+async def test_production_composition_pins_revision_and_reads_job_after_lifespan_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, render: bool
+) -> None:
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.config import settings
+    from nexus_ai_agent.creative.project_state.store import (
+        SqlArtifactBindingStore,
+        SqlProjectRevisionStore,
+    )
+    from nexus_ai_agent.creative.studio.models import (
+        AssetRecord,
+        Clip,
+        MediaRef,
+        Project,
+        Timeline,
+        TimeRangeUS,
+        Track,
+    )
+    from nexus_ai_agent.storage.migrations import ensure_startup_schema
+
+    for key, value in {
+        "NEXUS_DB_PATH": str(tmp_path / "app.sqlite"),
+        "NEXUS_STUDIO_PROJECT_IDS": PROJECT,
+        "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "0",
+        "NEXUS_API_HMAC_KEY": HMAC_KEY,
+        "NEXUS_DASHBOARD_TOKEN": DASHBOARD_TOKEN,
+        "NEXUS_STUDIO_PRINCIPAL_ID": "admission-principal",
+        "NEXUS_STUDIO_CHANNEL_BINDING_ID": "admission-binding",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    settings.get_settings.cache_clear()
+    try:
+        await asyncio.to_thread(ensure_startup_schema)
+        workspace = tmp_path
+        source_digest = None
+        tracks: list[Track] = []
+        assets: list[AssetRecord] = []
+        if render:
+            from nexus_ai_agent.adapters.sql_application_directory import (
+                SQLApplicationDirectory,
+                channel_binding_id,
+            )
+            from nexus_ai_agent.application.principal import ChannelBinding
+            from nexus_ai_agent.creative.slideshow.ffmpeg import resolve_ffmpeg_bin
+
+            workspace = tmp_path / "creative_fixture"
+            workspace.mkdir()
+            monkeypatch.setenv("CREATIVE_TEMP_DIR", str(tmp_path))
+            settings.get_settings.cache_clear()
+            source = workspace / "source.mp4"
+            subprocess.run(
+                [
+                    resolve_ffmpeg_bin(),
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=160x96:rate=25",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:sample_rate=48000",
+                    "-t",
+                    "1",
+                    "-c:v",
+                    "libx264",
+                    str(source),
+                ],
+                check=True,
+                timeout=20,
+            )
+            source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            directory = SQLApplicationDirectory()
+            binding = ChannelBinding("cli", "studio-test-owner")
+            principal = directory.resolve_or_create(binding)
+            directory.ensure_project(PROJECT, principal)
+            monkeypatch.setenv("NEXUS_STUDIO_PRINCIPAL_ID", str(principal))
+            monkeypatch.setenv("NEXUS_STUDIO_CHANNEL_BINDING_ID", channel_binding_id(binding))
+            media = MediaRef(
+                asset_id="src",
+                media_kind="video",
+                content_sha256=source_digest,
+                duration_us=1_000_000,
+            )
+            span = TimeRangeUS(start_us=0, end_us=1_000_000)
+            tracks = [
+                Track(
+                    track_id="main",
+                    name="Video",
+                    kind="video",
+                    clips=[
+                        Clip(
+                            clip_id="clip", media_ref=media, source_range=span, timeline_range=span
+                        ),
+                    ],
+                )
+            ]
+            assets = [
+                AssetRecord(
+                    **media.model_dump(
+                        include={"asset_id", "media_kind", "content_sha256", "duration_us"}
+                    )
+                )
+            ]
+        revision = await SqlProjectRevisionStore().commit(
+            Project(
+                project_id=PROJECT,
+                name="Admission project",
+                timeline=Timeline(timeline_id="main", duration_us=1_000_000, tracks=tracks),
+                assets=assets,
+            ),
+            authorized_project_id=PROJECT,
+            expected_parent_revision_id=None,
+        )
+        # The admission-only case deliberately has no renderable source or worker grant.
+        body = json.dumps(
+            {
+                "operation": "trim",
+                "in_point_us": 0,
+                "out_point_us": 500_000,
+                "media_duration_us": 1_000_000,
+                "workspace_dir": str(workspace),
+                "input_path": str(workspace / "source.mp4") if render else "missing.mp4",
+                "input_sha256": source_digest,
+                "idempotency_key": "composition-replay",
+            }
+        ).encode()
+        route = f"/api/studio/projects/{PROJECT}/renders"
+        transport = httpx.ASGITransport(app=app_module.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            async with app_module.app.router.lifespan_context(app_module.app):
+                first_queue = app_module.get_creative_registry().queue
+                response = await client.post(route, content=body, headers=_signed(body))
+                assert response.status_code == 202, response.text
+                receipt = response.json()
+                assert receipt["revision_id"] == revision.revision_id
+                with closing(sqlite3.connect(first_queue.db_path)) as conn:
+                    row = conn.execute("SELECT id, payload_json FROM nexus_job_queue").fetchall()
+                assert len(row) == 1 and row[0][0] == receipt["job_id"]
+                persisted = json.loads(row[0][1])
+                assert persisted["revision_id"] == revision.revision_id
+                assert persisted["revision_hash"] == revision.state_hash
+                if render:
+
+                    async def wait_for_result() -> None:
+                        while (await first_queue.get_status(receipt["job_id"])).value not in {
+                            "completed",
+                            "failed_terminal",
+                            "failed_retryable",
+                        }:
+                            await asyncio.sleep(0.05)
+
+                    await asyncio.wait_for(wait_for_result(), timeout=20)
+                    result = await first_queue.get_result(receipt["job_id"])
+                    assert (await first_queue.get_status(receipt["job_id"])).value == "completed", (
+                        result
+                    )
+                    from nexus_ai_agent.creative.slideshow.ffmpeg import probe_video
+
+                    assert result and result["operation"] == "timeline.trim"
+                    verification = result["artifact_verification"]
+                    assert verification["status"] == "verified"
+                    artifact = Path(str(result["artifact_path"]))
+                    output_digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+                    assert result["sha256"] == f"sha256:{output_digest}"
+                    assert result["size_bytes"] == artifact.stat().st_size
+                    assert (
+                        abs(
+                            probe_video(artifact, binary=resolve_ffmpeg_bin()).duration_us - 500_000
+                        )
+                        <= 50_000
+                    )
+                    attempts = await first_queue.get_attempt_history(receipt["job_id"])
+                    assert len(attempts) == 1
+                    passport = await first_queue.get_artifact_passport(receipt["job_id"])
+                    assert passport
+                    canonical = result["canonical_execution"]
+                    assert (
+                        passport["transaction"]["canonical_commandbus_transaction_id"]
+                        == (canonical["command_result"]["transaction_id"])
+                    )
+
+            async with app_module.app.router.lifespan_context(app_module.app):
+                assert app_module.get_creative_registry().queue is not first_queue
+                replay = await client.post(route, content=body, headers=_signed(body))
+                assert replay.status_code == 202
+                assert replay.json()["job_id"] == receipt["job_id"]
+                state = await client.get(
+                    receipt["state_url"], headers={"Authorization": f"Bearer {DASHBOARD_TOKEN}"}
+                )
+                assert state.status_code == 200, state.text
+                assert state.json()["execution"]["job_id"] == receipt["job_id"]
+                assert bool(state.json()["evidence"]) is render
+                if render:
+                    reopened_queue = app_module.get_creative_registry().queue
+                    assert await reopened_queue.get_artifact_passport(receipt["job_id"]) == passport
+                    assert await reopened_queue.get_attempt_history(receipt["job_id"]) == attempts
+                    assert hashlib.sha256(artifact.read_bytes()).hexdigest() == output_digest
+                    bindings = await SqlArtifactBindingStore().list_for_revision(
+                        PROJECT, revision.revision_id
+                    )
+                    assert len(bindings) == 1
+                    bound = bindings[0]
+                    assert bound.job_id == receipt["job_id"]
+                    assert bound.artifact_id == f"sha256:{output_digest}"
+                    assert bound.attempt == 1
+                    assert bound.artifact_version_id
+                    # The durable result's identity IS the persisted record:
+                    # same ID in the queue result's binding block, the binding
+                    # row, and the assetversion row (measured facts, not claims).
+                    # The confirm hook mutates the shared nested binding dict;
+                    # top-level confirm-context keys never reach result_json.
+                    assert (
+                        bound.artifact_version_id
+                        == result["artifact_binding"]["artifact_version_id"]
+                    )
+                    with closing(sqlite3.connect(tmp_path / "app.sqlite")) as conn:
+                        persisted_version = conn.execute(
+                            "SELECT content_sha256, size_bytes FROM assetversion"
+                            " WHERE version_id = ?",
+                            (bound.artifact_version_id,),
+                        ).fetchone()
+                    assert persisted_version == (output_digest, artifact.stat().st_size)
+
+    finally:
+        settings.get_settings.cache_clear()

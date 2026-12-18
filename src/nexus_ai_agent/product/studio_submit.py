@@ -43,6 +43,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nexus_ai_agent.creative.studio.models import ActorIdentity
+from nexus_ai_agent.jobs.creative_passport import CreativeRequestConflictError
 from nexus_ai_agent.nagar.creative.handoff import (
     AUDIO_BEATS_SURFACE_OPERATION,
     AUDIO_DENOISE_SURFACE_OPERATION,
@@ -361,11 +362,14 @@ class StudioRenderSubmissionService:
         except Exception as exc:  # noqa: BLE001 - a refusal is a typed answer, never a 500
             raise StudioSubmissionRefused("refused", f"{type(exc).__name__}: {exc}") from exc
 
-        job_id = await self._queue.enqueue(
-            job_type=CREATIVE_RENDER_JOB_TYPE,
-            idempotency_key=str(payload["idempotency_key"]),
-            payload=payload,
-        )
+        try:
+            job_id = await self._queue.enqueue(
+                job_type=CREATIVE_RENDER_JOB_TYPE,
+                idempotency_key=str(payload["idempotency_key"]),
+                payload=payload,
+            )
+        except CreativeRequestConflictError:
+            raise StudioSubmissionRefused("idempotency_conflict") from None
         facts_row = await self._queue.get_job_facts_async(job_id)
         attempt = int(getattr(facts_row, "attempt", 0) or 0)
         status = str(getattr(facts_row, "status", "pending") or "pending")
