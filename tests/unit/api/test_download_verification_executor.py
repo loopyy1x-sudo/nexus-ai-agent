@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from typing import Any
 
 import pytest
 
@@ -489,6 +490,71 @@ def test_unexpected_submit_failure_releases_the_permit_and_propagates() -> None:
         with pytest.raises(ValueError):
             await executor.run(lambda: "never")
         assert executor.in_flight == 0
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        executor.shutdown(1.0)
+
+
+def test_cancelling_the_request_never_cancels_the_submitted_worker() -> None:
+    """A queued-but-unstarted worker must still run.
+
+    Regression (Greptile P1): an unshielded ``asyncio.wrap_future`` passes the
+    request's cancellation into the pending worker future, the worker is
+    skipped, and its ``finally`` can never release the permit — one cancelled
+    request would consume lane capacity forever.  The request cancellation may
+    abandon the claim on the result, never the worker itself.
+    """
+    import concurrent.futures
+
+    executor = BoundedVerificationExecutor(1, grace_seconds=1)
+    captured: dict[str, object] = {}
+    real_submit = executor._pool.submit
+
+    class Closable:
+        def __init__(self) -> None:
+            self.closed = 0
+
+        def close(self) -> None:
+            self.closed += 1
+
+    deliverable = Closable()
+
+    def gated_submit(fn: object, *args: object) -> concurrent.futures.Future[Any]:
+        future: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        captured["future"] = future
+
+        def launch() -> None:
+            if not future.set_running_or_notify_cancel():
+                return
+            try:
+                future.set_result(fn(*args))  # type: ignore[operator]
+            except BaseException as exc:  # noqa: BLE001 - emulate the pool
+                future.set_exception(exc)
+
+        captured["launch"] = launch
+        return future
+
+    executor._pool.submit = gated_submit  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        task = asyncio.ensure_future(executor.run(lambda: deliverable))
+        while "launch" not in captured:
+            await asyncio.sleep(0)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        worker_future = captured["future"]
+        assert worker_future.cancelled() is False  # the request cannot cancel the worker
+        assert executor.in_flight == 1  # capacity stays owned: no worker has completed
+        captured["launch"]()  # the queued worker runs now — late, but it runs
+        assert executor.in_flight == 0  # freed only by actual worker completion
+        assert deliverable.closed == 1  # the abandoned handoff closed the late result
+        executor._pool.submit = real_submit  # type: ignore[method-assign]
+        assert await executor.run(lambda: "after") == "after"
 
     try:
         asyncio.run(scenario())
