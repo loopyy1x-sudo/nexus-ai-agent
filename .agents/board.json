@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-16T21:48:04Z",
+  "updated_at": "2026-12-17T19:12:24Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10372,6 +10372,57 @@
       "note": "PR #33 opened against main @ 54786348c3cf0eadd7638708ceb32ee0b96041e0. Local focused slice, docs integrity, Ruff, scoped strict Mypy and nagar truth check passed at source/test SHA 40006748a197482c6eb67d3ffd45f3034d89d077; full make test/parity/type limitations are documented in PR. Awaiting CI on final PR head.",
       "pr": 33,
       "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/33"
+    },
+    {
+      "task": "pr31-federation-repair-20261217",
+      "title": "Repair PR #31 (federation diagnostics): audit, forward-merge main, fix the 3 red tests, green CI, merge vehicle",
+      "title_fa": "تعمیر PR #31 (مجری تشخیصی فدراسیون): ممیزی مستقل، ادغام forward با main، رفع ۳ تست قرمز، CI سبز، وسیلهٔ ادغام نهایی",
+      "zone": "pr-repair-campaign",
+      "priority": "P1",
+      "status": "active",
+      "scope": "Authorized repair of open PR #31 (head arena/c361e00c-nexus-ai-agent @ 62da44f) which is CONFLICTING against main and red on run 50109393335 (test + python-parity 3.10/3.11/3.12 + merge-gate). The PR head branch is another session's lease and is NOT pushed to from here; this session's branch arena/16dd1a86-nexus-ai-agent (same base commit) carries the repair: independent audit/review of the PR diff, forward-merge of current main (PR #34 repair content) with the five textual conflicts resolved deliberately, root-cause and fix of the red tests, Wave 9 head-bound evidence rebind, full local gates, then a superseding PR from this branch merged with all required checks green; PR #31 closed with a pointer.",
+      "scope_fa": "تعمیر مجاز PR #31 (head 62da44f) که با main تعارض دارد و در اجرای 50109393335 قرمز است. شاخهٔ head PR متعلق به سشن دیگری است و از اینجا push نمی‌شود؛ این سشن (arena/16dd1a86، همان base) تعمیر را حمل می‌کند: ممیزی مستقل دیف، ادغام forward با main (محتوای تعمیر PR #34) با حل پنج تعارض متنی، ریشه‌یابی و رفع تست‌های قرمز، بازبندگی شواهد head-bound موج ۹، گیت‌های محلی کامل، سپس PR جایگزین از همین شاخه و ادغام با چک‌های سبز؛ بستن PR #31 با ارجاع.",
+      "acceptance_criteria": [
+        "An audit/review record of PR #31 vs main exists under docs/audits/forensic/ covering the diff, the two execution-authority designs (inline diagnostic executor vs canonical queue lane), the Greptile/CodeRabbit findings, and the merge-resolution decisions.",
+        "The three failing tests of run 50109393335 are named, root-caused, and green on the final merge head; `pytest -m \"not slow\"` is green there with no gate, threshold, skip or timeout relaxed.",
+        "`make lint`, `make types`, `make truth-check`, `make board-check` and `make version-check` are green at the final head, with the exact commands and results recorded.",
+        "Wave 9 evidence is re-measured at the final head by scripts/benchmark_wave9_real_media_slice.py with the supersession chain intact and docs/README.md indexing consistent (docs integrity green).",
+        "`python scripts/agent_board.py check --files <files-differing-from-origin/main> --branch arena/16dd1a86-nexus-ai-agent` exits 0 before the push.",
+        "The superseding PR from arena/16dd1a86-nexus-ai-agent merges with all required checks green, and PR #31 is closed with a comment pointing at it."
+      ],
+      "evidence_required": [
+        "Exact command + observed result + SHA for every gate (AGENTS.md §2); 'tests pass' without a command is not evidence.",
+        "CI run URLs for the superseding PR (test, python-parity 3.10/3.11/3.12, merge-gate all green).",
+        "agent_board.py check exit 0 output before push; board claim/release lifecycle recorded on this record."
+      ],
+      "exclusive_paths": [
+        ".agents/board.json",
+        "src/nexus_ai_agent/api/app.py",
+        "src/nexus_ai_agent/api/studio_federation.py",
+        "src/nexus_ai_agent/config/settings.py",
+        "src/nexus_ai_agent/creative/federation/self_check.py",
+        "tests/integration/test_error_bodies_carry_no_exception_text.py",
+        "tests/unit/api/test_studio_federation_execution_lifecycle.py",
+        "tests/unit/api/test_studio_federation_inline_offload.py",
+        "tests/unit/api/test_studio_federation_validation_branches.py",
+        "tests/unit/test_api_app_lifespan.py",
+        "tests/unit/test_nagar_federation_surface.py",
+        "docs/README.md",
+        "docs/DECISION_LOG.md",
+        "docs/architecture/ENGINE_FEDERATION.md",
+        "docs/architecture/MODULE_MAP.md",
+        "docs/audits/forensic/PROGRESS.md",
+        "docs/audits/forensic/2026-12-16-pr29-federation-baseline.md",
+        "docs/audits/benchmarks/",
+        "docs/audits/forensic/2026-12-17-pr31-federation-repair.md"
+      ],
+      "owner_hint": "Registered by arena/16dd1a86-nexus-ai-agent for the authorized repair/merge vehicle of PR #31; the PR head branch arena/c361e00c-nexus-ai-agent remains another session's lease and is never pushed to from this session.",
+      "agent_branch": "arena/16dd1a86-nexus-ai-agent",
+      "claimed_at": "2026-12-17T19:12:24Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "note": "",
+      "generation": 1
     }
   ],
   "deferred_log": [
