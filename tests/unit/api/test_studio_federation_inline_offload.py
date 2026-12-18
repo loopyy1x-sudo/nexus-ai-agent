@@ -13,10 +13,15 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
-from nexus_ai_agent.api.studio_federation import execute_golden_pipeline
+from nexus_ai_agent.api.studio_federation import (
+    FederationDiagnosticExecutor,
+    execute_golden_pipeline,
+)
 
 
 class _ThreadProbe(Exception):
@@ -24,8 +29,9 @@ class _ThreadProbe(Exception):
 
 
 class _FakeRequest:
-    def __init__(self, tenant: str | None) -> None:
+    def __init__(self, tenant: str | None, executor: FederationDiagnosticExecutor) -> None:
         self._headers = {"x-nexus-tenant": tenant} if tenant is not None else {}
+        self.app = SimpleNamespace(state=SimpleNamespace(federation_diagnostic_executor=executor))
 
     @property
     def headers(self):  # type: ignore[override]
@@ -45,17 +51,23 @@ def test_pipeline_runs_off_the_event_loop_thread(monkeypatch: pytest.MonkeyPatch
         _probe,
     )
 
-    with pytest.raises(_ThreadProbe):
-        asyncio.run(
-            execute_golden_pipeline(
-                _FakeRequest("tenant-nexus"),  # type: ignore[arg-type]
-                {
-                    "pipeline": "NAGAR-GOLDEN-MEDIA-PIPELINE-V1",
-                    "project_id": "proj-a",
-                    "tenant_id": "tenant-nexus",
-                },
-            )
-        )
+    async def _invoke() -> None:
+        executor = FederationDiagnosticExecutor(max_workers=1, shutdown_grace_seconds=1.0)
+        try:
+            with pytest.raises(HTTPException) as error:
+                await execute_golden_pipeline(
+                    _FakeRequest("tenant-nexus", executor),  # type: ignore[arg-type]
+                    {
+                        "pipeline": "NAGAR-GOLDEN-MEDIA-PIPELINE-V1",
+                        "project_id": "proj-a",
+                        "tenant_id": "tenant-nexus",
+                    },
+                )
+            assert error.value.status_code == 500
+        finally:
+            await executor.shutdown()
+
+    asyncio.run(_invoke())
 
     assert "thread" in seen, "the pipeline was never invoked"
     assert seen["thread"] != loop_thread, (

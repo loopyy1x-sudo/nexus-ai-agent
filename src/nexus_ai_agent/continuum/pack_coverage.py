@@ -153,6 +153,8 @@ PACK_TEST_TARGETS: Mapping[str, tuple[str, ...]] = {
         "tests/unit/test_slideshow_upscale.py",
         "tests/architecture/test_slideshow_adapter_boundary.py",
     ),
+    "vision_portrait": ("tests/unit/test_vision_portrait_pack.py",),
+    "vision_scene": ("tests/unit/test_vision_scene_pack.py",),
 }
 
 #: Test modules that import a pack package but are evidence for a *host* layer,

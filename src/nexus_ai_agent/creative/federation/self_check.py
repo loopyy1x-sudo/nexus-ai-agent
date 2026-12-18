@@ -1,10 +1,10 @@
-"""A production self-check of the whole federation, runnable from a CLI or a route.
+"""A deterministic federation diagnostic, runnable from a CLI or an HTTP route.
 
-The federation shipped with a very large test suite but no production caller,
-which is exactly the state an audit calls "implemented, not reachable". This
-module is the smallest honest consumer: it exercises the registry preflight, the
-DAG compiler, the three-tier verifier and ``NAGAR-GOLDEN-MEDIA-PIPELINE-V1`` on
-a throwaway workspace and returns a JSON-projectable report.
+This module is a synthetic diagnostic consumer, not a production user-media
+execution or publication path. It exercises registry preflight, DAG compilation,
+the three-tier verifier and ``NAGAR-GOLDEN-MEDIA-PIPELINE-V1`` on a disposable
+workspace, then returns a JSON-projectable report. Its deterministic signing
+material is self-check evidence, not user approval or a production key.
 
 It writes only inside the workspace it is given (a temporary directory by
 default) and never touches repository state, so ``--check``/``--docs`` remain

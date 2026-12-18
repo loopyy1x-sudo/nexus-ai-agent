@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import shutil
 
 import pytest
 
@@ -93,6 +94,19 @@ def test_raw_input_reference_is_consumed_so_a_reused_label_is_a_plain_pad() -> N
     assert ";[v0]scale=" in graph.filter_complex
 
 
+def _ffmpeg_exe() -> str | None:
+    """Locate a usable FFmpeg: PATH first, else the declared imageio-ffmpeg bundle."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg  # type: ignore[import-untyped]
+
+        return str(imageio_ffmpeg.get_ffmpeg_exe())
+    except Exception:  # pragma: no cover - environment without any FFmpeg
+        return None
+
+
 def test_raw_input_mapped_straight_to_an_output_is_refused() -> None:
     # ``-map [v0]`` has no meaning for a raw ``-i`` stream; it must be refused at compile time.
     with pytest.raises(InvalidFilterGraphError, match="raw input"):
@@ -102,12 +116,11 @@ def test_raw_input_mapped_straight_to_an_output_is_refused() -> None:
 def test_compiled_graph_runs_on_real_ffmpeg_and_emits_the_expected_frames() -> None:
     # Behavioural proof, not a string check: a real ffmpeg must accept the graph and
     # produce exactly the trimmed frame count from a raw rgb24 stdin pipe.
-    import shutil
     import subprocess
 
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = _ffmpeg_exe()
     if ffmpeg is None:
-        pytest.skip("no FFmpeg available")
+        pytest.skip("no FFmpeg available: neither PATH nor the imageio-ffmpeg bundle")
     width, height, total_frames, kept = 8, 8, 4, 2
     graph = FFmpegFilterGraphCompiler().compile(
         [video_input("v0")],
