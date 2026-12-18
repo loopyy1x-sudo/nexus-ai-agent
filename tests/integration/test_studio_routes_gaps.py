@@ -549,3 +549,100 @@ async def test_production_composition_pins_revision_and_reads_job_after_lifespan
 
     finally:
         settings.get_settings.cache_clear()
+
+
+async def test_submission_refusal_envelopes_are_typed_and_enqueue_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Every pre-enqueue refusal is a typed envelope and durable-empty.
+
+    Three real-service refusals through the production composition root, each
+    asserting the exact HTTP status, the typed ``reason: detail`` envelope,
+    no traceback leakage, and ZERO durable queue rows — a refusal before
+    enqueue must never leave partial durable state.
+    """
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.config import settings
+    from nexus_ai_agent.storage.migrations import ensure_startup_schema
+
+    for key, value in {
+        "NEXUS_DB_PATH": str(tmp_path / "app.sqlite"),
+        "NEXUS_STUDIO_PROJECT_IDS": PROJECT,
+        "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "0",
+        "NEXUS_API_HMAC_KEY": HMAC_KEY,
+        "NEXUS_DASHBOARD_TOKEN": DASHBOARD_TOKEN,
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("NEXUS_STUDIO_PRINCIPAL_ID", raising=False)
+    monkeypatch.delenv("NEXUS_STUDIO_CHANNEL_BINDING_ID", raising=False)
+    monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    settings.get_settings.cache_clear()
+    try:
+        await asyncio.to_thread(ensure_startup_schema)
+        route = f"/api/studio/projects/{PROJECT}/renders"
+        trim_body = json.dumps(
+            {
+                "operation": "trim",
+                "in_point_us": 0,
+                "out_point_us": 500_000,
+                "media_duration_us": 1_000_000,
+                "workspace_dir": str(tmp_path),
+                "input_path": "source.mp4",
+                "idempotency_key": "envelope-probe",
+            }
+        ).encode()
+        transport = httpx.ASGITransport(app=app_module.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            async with app_module.app.router.lifespan_context(app_module.app):
+                queue = app_module.get_creative_registry().queue
+
+                # 1) Unconfigured canonical identity: typed 503, nothing enqueued.
+                unavailable = await client.post(
+                    route, content=trim_body, headers=_signed(trim_body)
+                )
+                assert unavailable.status_code == 503, unavailable.text
+                assert unavailable.json() == {
+                    "detail": (
+                        "identity_unavailable: "
+                        "the deployment has no Studio canonical identity configured"
+                    )
+                }
+
+                # 2) Identity configured but the project has no committed
+                #    revision to pin: typed 400, still nothing enqueued.
+                monkeypatch.setenv("NEXUS_STUDIO_PRINCIPAL_ID", "envelope-principal")
+                monkeypatch.setenv("NEXUS_STUDIO_CHANNEL_BINDING_ID", "envelope-binding")
+                unpinned = await client.post(route, content=trim_body, headers=_signed(trim_body))
+                assert unpinned.status_code == 400, unpinned.text
+                detail = str(unpinned.json()["detail"])
+                assert detail.startswith("revision_unavailable:")
+                assert "no committed revision" in detail
+
+                # 3) A malformed audio submission fails pydantic validation in
+                #    the route with the typed invalid_request envelope.
+                normalize_body = json.dumps(
+                    {
+                        "operation": "normalize",
+                        "workspace_dir": str(tmp_path),
+                        "input_path": "source.wav",
+                        "media_duration_us": 1_000_000,
+                        "input_sha256": "a" * 64,
+                    }
+                ).encode()
+                invalid = await client.post(
+                    route, content=normalize_body, headers=_signed(normalize_body)
+                )
+                assert invalid.status_code == 400, invalid.text
+                assert str(invalid.json()["detail"]).startswith("invalid_request:")
+
+                # No refusal may leak internals, and none may enqueue a row.
+                for response in (unavailable, unpinned, invalid):
+                    text = response.text
+                    assert "Traceback" not in text
+                    assert "File &quot;" not in text and 'File "' not in text
+                with closing(sqlite3.connect(queue.db_path)) as conn:
+                    rows = conn.execute("SELECT COUNT(*) FROM nexus_job_queue").fetchone()
+                assert rows is not None and rows[0] == 0
+    finally:
+        settings.get_settings.cache_clear()

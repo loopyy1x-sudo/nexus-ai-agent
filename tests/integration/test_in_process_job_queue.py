@@ -803,3 +803,84 @@ async def test_durable_sqlite_sync_witness_guards_every_write_connection(
     assert upgrades and all(value == 3 for value in upgrades)
     assert len(upgrades) >= 3  # direct witness + enqueue + completion writes
     await queue.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expected_code", "expected_status"),
+    [
+        (
+            {"success": False, "error_code": "invalid_request", "error_detail": "bad input"},
+            "invalid_request",
+            JobStatus.FAILED_TERMINAL,
+        ),
+        (
+            {"success": False, "error_code": "ffmpeg_unavailable"},
+            "ffmpeg_unavailable",
+            JobStatus.FAILED_RETRYABLE,
+        ),
+        (
+            {"success": False, "error_code": "no_such_code_anywhere"},
+            "no_such_code_anywhere",
+            JobStatus.FAILED_TERMINAL,
+        ),
+        ({"success": False}, "unspecified", JobStatus.FAILED_TERMINAL),
+    ],
+    ids=["known-terminal", "known-retryable", "unknown-terminal", "bare-unspecified"],
+)
+@pytest.mark.asyncio
+async def test_typed_failure_dialect_persists_code_and_durable_state(
+    tmp_path: Path,
+    dialect: dict[str, object],
+    expected_code: str,
+    expected_status: JobStatus,
+) -> None:
+    """A handler's success=False dialect survives durably and typed.
+
+    The queue never completes a result that declares failure: the status is
+    classified from the code (unknown codes are terminal, fail-closed), the
+    persisted ``error`` column carries the ``typed_failure:<code>`` envelope,
+    the result payload itself is preserved for the notifier/audit chain, and
+    the outbox records JOB_FAILED — never JOB_COMPLETED — with no partial
+    success state.
+    """
+    db_path = tmp_path / "typed_failure.sqlite3"
+    queue = InProcessJobQueue(db_path)
+
+    async def handler(payload: dict[str, object]) -> dict[str, object]:
+        return dict(dialect)
+
+    queue.register_handler("typed_failure_probe", handler)
+    job_id = await queue.enqueue(
+        job_type="typed_failure_probe",
+        idempotency_key=f"typed-failure-{expected_code}",
+        payload={"probe": True},
+    )
+    await _wait_for_status(queue, job_id, expected_status, timeout=10.0)
+
+    # Typed envelope in the durable error column.
+    with sqlite3.connect(db_path) as connection:
+        row = connection.execute(
+            "SELECT status, error, result_json FROM nexus_job_queue WHERE id = ?",
+            (job_id,),
+        ).fetchone()
+        events = connection.execute(
+            "SELECT event_type, payload_json FROM provenance_outbox"
+            " WHERE job_id = ? ORDER BY rowid",
+            (job_id,),
+        ).fetchall()
+    assert row is not None
+    status_value, error_value, result_json_value = row
+    assert status_value == expected_status.value
+    assert error_value == f"typed_failure:{expected_code}"
+    # The result payload is preserved verbatim for the notifier and audit chain.
+    assert json.loads(str(result_json_value)) == dialect
+    assert await queue.get_result(job_id) == dialect
+
+    # Outbox: reserved then FAILED — never a completed success.
+    assert [event[0] for event in events] == ["ATTEMPT_RESERVED", "JOB_FAILED"]
+    failed_payload = json.loads(str(events[1][1]))
+    assert failed_payload == {
+        "error": f"typed_failure:{expected_code}",
+        "status": expected_status.value,
+    }
+    await queue.shutdown()
