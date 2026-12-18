@@ -290,12 +290,27 @@ class BoundedVerificationExecutor:
             raise
         wrapped = asyncio.wrap_future(future)
         try:
-            await wrapped
+            # shield(): cancelling the *request* must never cancel the
+            # submitted worker future.  An unshielded ``wrap_future`` passes
+            # the cancellation on, and a queued-but-unstarted worker would be
+            # skipped entirely — ``_run``'s finally could never release its
+            # permit, so one cancelled request would consume lane capacity
+            # forever.  The worker always runs; only its completion frees the
+            # permit.
+            await asyncio.shield(wrapped)
         except asyncio.CancelledError:
-            # The awaiter is gone.  The worker may still be running: its permit
-            # stays owned until it completes, and any result it later delivers
-            # is closed by this abandon instead of being dropped on the floor.
+            # The awaiter is gone; the worker is not.  Its permit stays owned
+            # until it completes, and any result it later delivers is closed
+            # by this abandon instead of being dropped on the floor.
             handoff.abandon()
+
+            def _consume_late(settled: asyncio.Future[Any]) -> None:
+                # Nobody awaits the worker's future now; retrieve a late
+                # exception so it is never reported as unretrieved.
+                if not settled.cancelled():
+                    settled.exception()
+
+            wrapped.add_done_callback(_consume_late)
             raise
         return handoff.take()
 

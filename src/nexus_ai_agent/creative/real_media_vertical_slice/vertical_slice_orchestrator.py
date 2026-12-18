@@ -1530,7 +1530,13 @@ class RealMediaVerticalSliceOrchestrator:
         if not reasons and verify_bytes:
             cas_path = Path(passport.cas_path)
             try:
-                contained = resolve_within(Path(self._cas_dir), cas_path)
+                # The writer stores str(cas_dir / name) exactly as configured,
+                # so a relative sealed path is anchored at the process CWD —
+                # the same base the writer used when it created the file.
+                # ``Path.cwd() / cas_path`` keeps an absolute path absolute
+                # (pathlib replaces the anchor) while a relative one keeps its
+                # ``..`` parts for the traversal refusal below.
+                contained = resolve_within(Path(self._cas_dir), Path.cwd() / cas_path)
             except (MaterializationError, OSError, ValueError):
                 reasons.append("CAS_PATH_OUTSIDE_WORKSPACE")
             else:
