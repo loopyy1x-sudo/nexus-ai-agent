@@ -56,6 +56,7 @@ from nexus_ai_agent.creative.audio_engine.spine_lineage import (
     merkle_leaf_hash,
     merkle_root,
 )
+from nexus_ai_agent.creative.materializer import MaterializationError, resolve_within
 from nexus_ai_agent.creative.real_media_vertical_slice.media_container_io import (
     DEFAULT_LIMITS,
     IndependentDecodeProbeReport,
@@ -377,6 +378,25 @@ class FullMediaPassportAudit:
     @property
     def ok(self) -> bool:
         return self.valid
+
+
+@dataclass(frozen=True)
+class ArtifactDownloadGrant:
+    """A read-only grant to stream one accepted artifact.
+
+    Every field comes from a single ``BEGIN IMMEDIATE`` read, so the actor, the
+    project, the key, the sealed digest and the accepting actor cannot drift
+    apart between authorization and delivery.
+    """
+
+    project_id: str
+    idempotency_key: str
+    actor_id: str
+    actor_role: str
+    accepted_by_actor_id: str
+    passport_sha256: str
+    cas_path: str
+    cas_sha256: str
 
 
 @dataclass(frozen=True)
@@ -893,6 +913,59 @@ class RealMediaVerticalSliceOrchestrator:
             )
         return db_role
 
+    def authorize_artifact_download(
+        self, project_id: str, idempotency_key: str, actor: SliceActor
+    ) -> ArtifactDownloadGrant:
+        """Authorize one actor to download one accepted artifact (read-only).
+
+        Reuses the canonical Law R31 actor authority (``_require_actor``) rather
+        than inventing a second ACL: the durable ``media_slice_actors`` row is
+        the authority for the role and the ACTIVE status, exactly as it is for
+        execute/verify/decision.
+
+        Policy: any *currently* ACTIVE media-slice actor with an allowed render
+        role may download an artifact accepted by any actor in an allowlisted
+        project. The downloader is deliberately **not** required to equal the
+        accepting actor, because that would forbid legitimate collaboration; and
+        because the role and status are read *now*, a revoked or deactivated
+        actor is refused even though the acceptance predates the revocation.
+
+        Raises ``ActorNotAuthorizedError`` (403) for an unknown, inactive or
+        role-less actor, and ``SliceRevisionDecisionError`` (409) when there is
+        no sealed passport or no durable ACCEPT for this exact revision.
+        """
+        with self._transaction() as connection:
+            role = self._require_actor(connection, actor)
+            passport_row = connection.execute(
+                "SELECT project_id, idempotency_key, passport_sha256, cas_path, cas_sha256 "
+                "FROM media_slice_passports WHERE project_id = ? AND idempotency_key = ?",
+                (project_id, idempotency_key),
+            ).fetchone()
+            if passport_row is None:
+                raise SliceRevisionDecisionError("no sealed passport for this revision")
+            decision_row = connection.execute(
+                "SELECT decision, actor_id FROM media_slice_decisions "
+                "WHERE project_id = ? AND idempotency_key = ?",
+                (project_id, idempotency_key),
+            ).fetchone()
+            if decision_row is None or str(decision_row["decision"]) != "ACCEPT":
+                raise SliceRevisionDecisionError("revision is not ACCEPTED")
+            if (
+                str(passport_row["project_id"]) != project_id
+                or str(passport_row["idempotency_key"]) != idempotency_key
+            ):
+                raise SliceRevisionDecisionError("passport is bound to another resource")
+            return ArtifactDownloadGrant(
+                project_id=project_id,
+                idempotency_key=idempotency_key,
+                actor_id=actor.actor_id,
+                actor_role=role,
+                accepted_by_actor_id=str(decision_row["actor_id"]),
+                passport_sha256=str(passport_row["passport_sha256"]),
+                cas_path=str(passport_row["cas_path"]),
+                cas_sha256=str(passport_row["cas_sha256"]),
+            )
+
     def _transaction(self) -> _ImmediateTransaction:
         return _ImmediateTransaction(self)
 
@@ -1392,9 +1465,24 @@ class RealMediaVerticalSliceOrchestrator:
         return RealMediaArtifactPassport.from_dict(json.loads(str(row["passport_json"])))
 
     def verify_full_media_passport(
-        self, project_id: str, idempotency_key: str
+        self, project_id: str, idempotency_key: str, *, verify_bytes: bool = True
     ) -> FullMediaPassportAudit:
-        """Audit schema, HMAC, Merkle root, chain link, CAS bytes and decode header."""
+        """Audit schema, HMAC, Merkle root, chain link, CAS bytes and decode header.
+
+        ``verify_bytes=False`` performs the *structural* audit only (schema,
+        HMAC signature, Merkle root, record hash, chain links) and never touches
+        the filesystem path the unauthenticated record names.  The download
+        route uses that mode and binds the CAS bytes through the descriptor-level
+        verification instead (:func:`authorize_verified_descriptor`), whose
+        digest pass runs on the very descriptor that is streamed.  Every other
+        caller keeps the full audit.
+
+        Filesystem ordering is fail-closed: the CAS path is used **only** after
+        every structural and cryptographic check has passed, and only after the
+        path has been proven to live inside the configured CAS workspace
+        (containment + symlink-chain refusal), so a malformed or corrupted
+        passport record can never direct a read outside that workspace.
+        """
         with self._transaction() as connection:
             row = connection.execute(
                 "SELECT passport_json, passport_sha256, sequence, prev_passport_sha256 "
@@ -1439,30 +1527,36 @@ class RealMediaVerticalSliceOrchestrator:
                 reasons.append("PREDECESSOR_MISSING")
         elif passport.prev_passport_sha256 != ZERO_SHA256:
             reasons.append("GENESIS_LINK_MISMATCH")
-        cas_path = Path(passport.cas_path)
-        try:
-            info = os.lstat(cas_path)
-            if (
-                not _is_regular_file(info)
-                or int(info.st_size) != passport.cas_byte_size
-                or sha256_file(cas_path) != passport.cas_sha256
-            ):
-                reasons.append("CAS_ARTIFACT_CORRUPTED")
-        except OSError:
-            reasons.append("CAS_ARTIFACT_CORRUPTED")
-        if not reasons:
+        if not reasons and verify_bytes:
+            cas_path = Path(passport.cas_path)
             try:
-                decoded = decode_media(cas_path, limits=self._limits)
-            except MediaSliceError:
-                reasons.append("CAS_ARTIFACT_UNREADABLE")
+                contained = resolve_within(Path(self._cas_dir), cas_path)
+            except (MaterializationError, OSError, ValueError):
+                reasons.append("CAS_PATH_OUTSIDE_WORKSPACE")
             else:
-                if (
-                    decoded.width != passport.width
-                    or decoded.height != passport.height
-                    or decoded.frame_count != passport.frame_count
-                    or decoded.frame_rate != Fraction(passport.frame_rate)
-                ):
-                    reasons.append("DECODE_HEADER_MISMATCH")
+                try:
+                    info = os.lstat(contained)
+                    if (
+                        not _is_regular_file(info)
+                        or int(info.st_size) != passport.cas_byte_size
+                        or sha256_file(contained) != passport.cas_sha256
+                    ):
+                        reasons.append("CAS_ARTIFACT_CORRUPTED")
+                except OSError:
+                    reasons.append("CAS_ARTIFACT_CORRUPTED")
+                if not reasons:
+                    try:
+                        decoded = decode_media(contained, limits=self._limits)
+                    except MediaSliceError:
+                        reasons.append("CAS_ARTIFACT_UNREADABLE")
+                    else:
+                        if (
+                            decoded.width != passport.width
+                            or decoded.height != passport.height
+                            or decoded.frame_count != passport.frame_count
+                            or decoded.frame_rate != Fraction(passport.frame_rate)
+                        ):
+                            reasons.append("DECODE_HEADER_MISMATCH")
         return FullMediaPassportAudit(
             valid=not reasons,
             reason=reasons[0] if reasons else None,

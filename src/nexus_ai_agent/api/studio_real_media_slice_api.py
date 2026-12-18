@@ -2,13 +2,20 @@
 
 Security order is explicit and tested: **401** (authenticate) -> **503**
 (misconfiguration) -> **422** (parse and validate the body) -> **403** (project
-allowlist, then the durable actor row).  The body is parsed by hand rather than
-by a FastAPI parameter so that ordering cannot drift with framework internals.
+allowlist, then the durable actor row) -> **429** (per-actor request budget) ->
+**409**/**413** (sealed-passport and artifact integrity refusals), with
+execution-capacity saturation answered as a fixed **503**
+(``verification_capacity_saturated``) distinct from rate limiting.  The body is
+parsed by hand rather than by a FastAPI parameter so that ordering cannot drift
+with framework internals.
 
 The durable engine is imported lazily inside the handlers: a minimal CI job that
 only collects the app must not need PyAV, NumPy or SQLite at import time.  Every
-blocking engine call runs through :func:`asyncio.to_thread`, so a multi-second
-render never stalls the event loop.
+blocking engine call runs off the event loop — short engine/database calls
+through :func:`asyncio.to_thread`, and the expensive whole-artifact
+verification through the bounded, cancellation-safe lane in
+:mod:`nexus_ai_agent.api.download_verification` — so a multi-second render or a
+multi-gigabyte hash pass never stalls the loop.
 
 **Identity assurance (G1 / ID-1).** These routes authenticate the caller with
 the shared dashboard credential, so the actor is a *server* decision, never a
@@ -52,6 +59,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import mimetypes
 import os
 import re
 from fractions import Fraction
@@ -448,3 +456,153 @@ async def decision(request: Request) -> dict[str, object]:
         "note": result.note,
         "created_at": result.created_at,
     }
+
+
+@router.get("/artifacts/{idempotency_key}")
+async def download_artifact(request: Request, idempotency_key: str) -> Any:
+    """Stream the sealed CAS bytes of one ACCEPTED slice artifact.
+
+    Trust order, each step refusing closed:
+
+    1. ``401`` credential, then the server-bound actor (the same binding the
+       execute route uses);
+    2. ``503`` when slice storage or the verification runtime is unconfigured;
+    3. ``403`` project allowlist;
+    4. ``422`` a malformed idempotency key;
+    5. ``429`` when the server-resolved actor's request budget is exhausted
+       (fixed ``Retry-After``; nothing is consumed on refusal);
+    6. ``409`` unless a durable ``ACCEPT`` decision exists for this revision and
+       the sealed passport row is bound to it (read atomically);
+    7. ``409`` unless the sealed passport independently verifies structurally
+       (schema, HMAC, Merkle root, chain links) and its recorded digests match
+       the durable grant;
+    8. the bytes are then authorized through the canonical delivery mechanics
+       (:func:`authorize_verified_descriptor`): symlink-chain refusal, workspace
+       containment, one ``O_NOFOLLOW`` open, inode continuity, sealed size
+       binding and an O(1) size ceiling enforced **before** hashing, and one
+       SHA-256 pass recomputed from the descriptor that is streamed (``413``
+       for an oversized object, ``404``/``409`` otherwise);
+    9. ``503`` ``verification_capacity_saturated`` when every verification
+       permit is owned — an immediate, fixed refusal, never a queue.
+
+    Steps 5-8 run off the event loop; step 8 runs inside the bounded
+    verification lane (:mod:`nexus_ai_agent.api.download_verification`), whose
+    capacity permit is released only by the worker's actual completion, and
+    whose verified descriptor is closed exactly once even if the request is
+    cancelled mid-verification.
+
+    The response carries the digest that was proved, never a client-supplied one.
+    Range requests are not served, matching the existing canonical artifact
+    route; the whole verified object is streamed with ``Content-Length``.
+    """
+    require_studio_caller(request, request.headers.get("authorization"))
+    actor, _assurance = await _caller_actor(request)
+    orchestrator = _orchestrator()
+    project_id = (request.query_params.get("project_id") or "").strip()
+    _require_project(project_id)
+    if (
+        not idempotency_key
+        or len(idempotency_key) > 256
+        or "/" in idempotency_key
+        or "\\" in idempotency_key
+        or ".." in idempotency_key
+    ):
+        raise HTTPException(status_code=422, detail="invalid idempotency key")
+
+    from nexus_ai_agent.api.download_verification import (
+        RateLimitExceeded,
+        VerificationCapacitySaturated,
+        VerificationMisconfigured,
+        get_download_verification,
+    )
+
+    try:
+        runtime = get_download_verification()
+    except VerificationMisconfigured:
+        raise HTTPException(status_code=503, detail="verification_not_configured") from None
+
+    # Request admission (Law: bounded verification).  The budget is keyed by
+    # the server-resolved actor, never a client-supplied identifier; refusal is
+    # a fixed 429 with Retry-After and consumes nothing.
+    try:
+        runtime.rate_limiter.check(str(actor.actor_id), project_id)
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="rate_limit_exceeded",
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from None
+
+    # Canonical actor + resource authorization (Law R31), read atomically.
+    try:
+        grant = await asyncio.to_thread(
+            orchestrator.authorize_artifact_download, project_id, idempotency_key, actor
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - mapped deliberately
+        raise _http_exception(exc) from None
+
+    from nexus_ai_agent.creative.artifact_download import (
+        DEFAULT_MAX_VERIFY_BYTES,
+        DownloadRefused,
+        authorize_verified_descriptor,
+        iter_authorized_chunks,
+    )
+
+    def _verify_and_authorize() -> Any:
+        """The one expensive unit of work, run in the bounded verification lane.
+
+        Structural passport audit (schema, HMAC, Merkle, chain — never the
+        untrusted path) plus the descriptor-level byte binding: one SHA-256
+        pass, computed from the exact descriptor that is then streamed
+        (BytesVerified == BytesStreamed).  The full media decode stays on the
+        /verify-passport audit route: byte integrity here is cryptographic
+        (the sealed digest), not decode-derived.
+        """
+        audit = orchestrator.verify_full_media_passport(
+            project_id, idempotency_key, verify_bytes=False
+        )
+        if not audit.valid or audit.passport is None:
+            raise DownloadRefused(409, "artifact_not_verified")
+        passport = audit.passport
+        if passport.cas_sha256 != grant.cas_sha256 or passport.sha256() != grant.passport_sha256:
+            raise DownloadRefused(409, "artifact_binding_mismatch")
+        return authorize_verified_descriptor(
+            grant.cas_path,
+            workspace_root=os.environ["NEXUS_MEDIA_SLICE_CAS_DIR"],
+            expected_sha256=grant.cas_sha256,
+            expected_size_bytes=int(passport.cas_byte_size),
+            max_verify_bytes=min(
+                runtime.config.max_verify_bytes,
+                DEFAULT_MAX_VERIFY_BYTES,
+            ),
+        )
+
+    try:
+        authorized = await runtime.executor.run(_verify_and_authorize)
+    except VerificationCapacitySaturated:
+        # Fixed, sanitized overload response — distinct from rate limiting.
+        raise HTTPException(status_code=503, detail="verification_capacity_saturated") from None
+    except DownloadRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+
+    name = Path(str(grant.cas_path)).name
+    media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    stream = iter_authorized_chunks(authorized)
+    from starlette.background import BackgroundTask
+    from starlette.responses import StreamingResponse
+
+    return StreamingResponse(
+        stream,
+        media_type=media_type,
+        background=BackgroundTask(stream.close),
+        headers={
+            "Content-Length": str(authorized.size_bytes),
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "X-Artifact-SHA256": authorized.sha256,
+            "X-Artifact-Passport-SHA256": grant.passport_sha256,
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )

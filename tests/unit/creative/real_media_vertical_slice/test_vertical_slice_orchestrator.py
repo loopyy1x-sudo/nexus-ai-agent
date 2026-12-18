@@ -839,3 +839,149 @@ def test_seal_phase_three_rejects_actor_with_no_render_role(
             )
     finally:
         orchestrator.close()
+
+
+# --------------------------------------------------------------------------- #
+# Download-path hardening: signature-first filesystem ordering, CAS containment,
+# and the structural-only audit mode the download route uses.
+# --------------------------------------------------------------------------- #
+
+
+def _rewrite_passport_signed(
+    engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path], mutate: object
+) -> None:
+    """Rewrite the sealed passport row with a *fresh valid signature*.
+
+    This models the only threat that can get past the HMAC: a hostile record
+    signed with the real key (key compromise or an inside writer).  The row's
+    ``passport_sha256`` is updated too, so every structural check passes and
+    the filesystem-side guards are what must refuse.
+    """
+    import hashlib
+    import hmac as hmac_mod
+
+    orchestrator, db_path, _ = engine
+    connection = sqlite3.connect(db_path)
+    try:
+        row = connection.execute(
+            "SELECT passport_json FROM media_slice_passports WHERE project_id='proj-a'"
+        ).fetchone()
+        data = json.loads(row[0])
+        mutate(data)  # type: ignore[operator]
+        passport = orch_mod.RealMediaArtifactPassport.from_dict(data)
+        signature = hmac_mod.new(
+            orchestrator._signing_key,
+            orch_mod._canonical(passport.signable()),
+            hashlib.sha256,
+        ).hexdigest()
+        sealed = replace(passport, signature_hex=signature)
+        connection.execute(
+            "UPDATE media_slice_passports SET passport_json=?, passport_sha256=? "
+            "WHERE project_id='proj-a'",
+            (orch_mod._canonical(sealed.as_dict()).decode("utf-8"), sealed.sha256()),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_structural_audit_mode_never_touches_the_filesystem(
+    engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path],
+    input_media: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``verify_bytes=False`` audits the record only — no path is opened.
+
+    The download route binds the bytes through the descriptor-level pass
+    instead; the structural audit must therefore be provably read-free, and a
+    tampered record must still be refused structurally.
+    """
+    result = _one_slice(engine, input_media)
+    Path(result.passport.cas_path).unlink()  # type: ignore[attr-defined]
+
+    def must_not_run(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("the structural audit must not touch the filesystem")
+
+    monkeypatch.setattr(orch_mod, "resolve_within", must_not_run)
+    monkeypatch.setattr(orch_mod, "decode_media", must_not_run)
+    monkeypatch.setattr(orch_mod, "sha256_file", must_not_run)
+    audit = engine[0].verify_full_media_passport("proj-a", "k1", verify_bytes=False)
+    assert audit.valid is True, audit.reasons
+
+    def bump(data: dict[str, object]) -> None:
+        data["merkle_root_hex"] = "f" * 64
+
+    _rewrite_passport(engine[1], bump)
+    tampered = engine[0].verify_full_media_passport("proj-a", "k1", verify_bytes=False)
+    assert tampered.valid is False
+    assert tampered.reason == "SIGNATURE_MISMATCH"
+
+
+def test_a_corrupted_passport_never_directs_a_path_read(
+    engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path],
+    input_media: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Signature failure must be answered *before* the named path is used.
+
+    Regression: the CAS block used to run even for a record whose HMAC had
+    already failed, so a corrupted database row could direct reads at any
+    path it named.  The witness is a spy on the containment resolver.
+    """
+    _one_slice(engine, input_media)
+    outside = engine[2].parent / "outside-secret.bin"
+    outside.write_bytes(b"must never be read")
+
+    def bump(data: dict[str, object]) -> None:
+        data["cas_path"] = str(outside)
+        data["merkle_root_hex"] = "f" * 64  # breaks signature and merkle
+
+    _rewrite_passport(engine[1], bump)
+
+    reads: list[str] = []
+    real_resolve = orch_mod.resolve_within
+
+    def spy(root: Path, candidate: Path) -> Path:
+        reads.append(str(candidate))
+        return real_resolve(root, candidate)
+
+    monkeypatch.setattr(orch_mod, "resolve_within", spy)
+    audit = engine[0].verify_full_media_passport("proj-a", "k1")
+    assert audit.valid is False
+    assert audit.reason == "SIGNATURE_MISMATCH"
+    assert reads == [], "a record with a failed signature must not direct any read"
+
+
+def test_cas_symlink_escape_is_refused_by_the_audit(
+    engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path], input_media: Path
+) -> None:
+    result = _one_slice(engine, input_media)
+    path = Path(result.passport.cas_path)  # type: ignore[attr-defined]
+    outside = engine[2].parent / "outside.bin"
+    outside.write_bytes(b"other bytes")
+    path.unlink()
+    path.symlink_to(outside)
+    audit = engine[0].verify_full_media_passport("proj-a", "k1")
+    assert audit.valid is False
+    assert audit.reason == "CAS_PATH_OUTSIDE_WORKSPACE"
+
+
+def test_a_validly_signed_passport_cannot_name_a_path_outside_the_cas_workspace(
+    engine: tuple[RealMediaVerticalSliceOrchestrator, Path, Path], input_media: Path
+) -> None:
+    """Containment holds even for a record signed with the real key."""
+    orchestrator, _db_path, cas_dir = engine
+    result = _one_slice(engine, input_media)
+    outside_dir = cas_dir.parent / "outside-cas"
+    outside_dir.mkdir()
+    blob = outside_dir / "blob.avi"
+    blob.write_bytes(Path(result.passport.cas_path).read_bytes())  # type: ignore[attr-defined]
+
+    def relabel(data: dict[str, object]) -> None:
+        data["cas_path"] = str(blob)
+
+    _rewrite_passport_signed(engine, relabel)
+    audit = orchestrator.verify_full_media_passport("proj-a", "k1")
+    assert audit.valid is False
+    assert audit.reason == "CAS_PATH_OUTSIDE_WORKSPACE"
+    assert "CAS_ARTIFACT_CORRUPTED" not in audit.reasons
