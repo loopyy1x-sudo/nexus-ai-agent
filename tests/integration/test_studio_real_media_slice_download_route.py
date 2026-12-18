@@ -72,6 +72,21 @@ def slice_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     }.items():
         monkeypatch.setenv(name, value)
 
+    # Test isolation: ``get_settings`` is an ``lru_cache`` singleton and
+    # ``nexus_ai_agent.api.app`` builds it at *import* time (the module-level
+    # CORS read), so in a co-collected run a module imported earlier freezes a
+    # ``Settings`` built from the ambient environment -- with no dashboard
+    # token, every request then answers 503 and this fixture errors before any
+    # assertion can run.  Construct the singletons only AFTER this test's
+    # environment and temporary paths are established, through the documented
+    # lifecycle hooks (``cache_clear`` / ``reset_cached_orchestrators``) that
+    # ``tests/unit/api/test_studio_real_media_slice_api.py`` already uses.
+    from nexus_ai_agent.api.studio_real_media_slice_api import reset_cached_orchestrators
+    from nexus_ai_agent.config.settings import get_settings
+
+    get_settings.cache_clear()
+    reset_cached_orchestrators()
+
     from fastapi.testclient import TestClient
 
     from nexus_ai_agent.api.app import app
@@ -102,14 +117,21 @@ def slice_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
     assert response.status_code == 200, response.text
 
-    return {
-        "client": client,
-        "headers": headers,
-        "key": key,
-        "orchestrator": orchestrator,
-        "cas": cas,
-        "monkeypatch": monkeypatch,
-    }
+    try:
+        yield {
+            "client": client,
+            "headers": headers,
+            "key": key,
+            "orchestrator": orchestrator,
+            "cas": cas,
+            "monkeypatch": monkeypatch,
+        }
+    finally:
+        # Reliable teardown: close this test's engine and restore the shared
+        # singletons so no state leaks into a later test regardless of order.
+        orchestrator.close()
+        reset_cached_orchestrators()
+        get_settings.cache_clear()
 
 
 def _get(
@@ -147,6 +169,7 @@ def test_unknown_project_is_refused(slice_env) -> None:
     _accept(slice_env)
     response = _get(slice_env, project="proj-not-allowlisted")
     assert response.status_code == 403
+    assert b"AVI" not in response.content
 
 
 # -- actor authorization (the external reviewer's finding) -------------------- #
@@ -187,12 +210,14 @@ def test_reject_decision_is_refused(slice_env) -> None:
     _accept(slice_env, decision="REJECT")
     response = _get(slice_env)
     assert response.status_code == 409
+    assert b"AVI" not in response.content
 
 
 def test_unknown_key_is_refused(slice_env) -> None:
     _accept(slice_env)
     response = _get(slice_env, key="key-that-never-existed")
     assert response.status_code == 409
+    assert b"AVI" not in response.content
 
 
 # -- successful delivery and collaboration ------------------------------------ #
@@ -202,7 +227,18 @@ def test_authorized_actor_receives_exact_bytes_and_digest(slice_env) -> None:
     _accept(slice_env)
     response = _get(slice_env)
     assert response.status_code == 200
+    # The exact expected bytes come from the durable record's CAS path; the
+    # digest is recomputed here independently of the route's own arithmetic.
+    with slice_env["orchestrator"]._transaction() as connection:
+        row = connection.execute(
+            "SELECT cas_path FROM media_slice_passports "
+            "WHERE project_id = ? AND idempotency_key = ?",
+            (PROJECT, slice_env["key"]),
+        ).fetchone()
+    expected = Path(str(row["cas_path"])).read_bytes()
+    assert response.content == expected
     digest = hashlib.sha256(response.content).hexdigest()
+    assert digest == hashlib.sha256(expected).hexdigest()
     assert digest == response.headers["x-artifact-sha256"]
     assert int(response.headers["content-length"]) == len(response.content)
     assert response.headers["x-content-type-options"] == "nosniff"
@@ -258,3 +294,131 @@ def test_corrupt_cas_object_is_refused(slice_env) -> None:
     response = _get(slice_env)
     assert response.status_code in (404, 409)
     assert b"AVI" not in response.content
+
+
+# -- the remaining evidence-map claims ---------------------------------------- #
+
+
+def test_actor_with_a_disallowed_durable_role_is_refused(slice_env) -> None:
+    """An ACTIVE durable row whose role is outside the render roles grants nothing."""
+    _accept(slice_env)
+    with slice_env["orchestrator"]._transaction() as connection:
+        connection.execute(
+            "INSERT INTO media_slice_actors (actor_id, role, status) VALUES (?, ?, ?)",
+            ("actor-viewer", "viewer", "ACTIVE"),
+        )
+    response = _get(slice_env, actor="actor-viewer")
+    assert response.status_code == 403
+    assert b"AVI" not in response.content
+
+
+def test_accepting_actor_deactivated_after_accept_is_refused(slice_env) -> None:
+    """Revocation after ACCEPT denies the download even to the accepting actor."""
+    _accept(slice_env, actor="actor-admin")
+    slice_env["orchestrator"].set_actor_status("actor-admin", "INACTIVE")
+    response = _get(slice_env, actor="actor-admin")
+    assert response.status_code == 403
+    assert b"AVI" not in response.content
+
+
+def test_authorization_does_not_cross_projects(slice_env) -> None:
+    """Authorization for the allowlisted project cannot read another project's artifact.
+
+    The durable store binds every passport to its exact ``(project_id,
+    idempotency_key)`` and the deployment allowlist names the only reachable
+    project: a foreign project's accepted artifact is refused at the gate, and
+    it cannot be reached under the allowlisted project's binding either.
+    """
+    import os
+    from fractions import Fraction
+
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        RealMediaVerticalSliceOrchestrator,
+        SliceActor,
+        VerticalSliceRequest,
+    )
+
+    _accept(slice_env)
+
+    foreign = RealMediaVerticalSliceOrchestrator(
+        db_path=os.environ["NEXUS_MEDIA_SLICE_DB_PATH"],
+        cas_dir=os.environ["NEXUS_MEDIA_SLICE_CAS_DIR"],
+        allowed_projects=(PROJECT, "proj-b"),
+    )
+    try:
+        foreign.execute_vertical_slice(
+            VerticalSliceRequest(
+                project_id="proj-b",
+                idempotency_key="b-key-1",
+                source_path=str(Path(os.environ["NEXUS_MEDIA_INPUT_ROOT"]) / "clip1.mp4"),
+                source_in=Fraction(0, 1),
+                source_out=Fraction(1, 1),
+                frame_rate=Fraction(24, 1),
+                operations=("color.white_balance",),
+            ),
+            SliceActor("actor-admin", "studio_admin"),
+        )
+        foreign.accept_or_reject_revision(
+            "proj-b", "b-key-1", SliceActor("actor-admin", "studio_admin"), "ACCEPT"
+        )
+    finally:
+        foreign.close()
+
+    # The deployment allowlist refuses the foreign project outright ...
+    response = _get(slice_env, project="proj-b", key="b-key-1")
+    assert response.status_code == 403
+    assert b"AVI" not in response.content
+    # ... and the foreign artifact is unreachable under this project's binding.
+    response = _get(slice_env, project=PROJECT, key="b-key-1")
+    assert response.status_code == 409
+    assert b"AVI" not in response.content
+
+
+def test_passport_row_drift_fails_closed_with_binding_mismatch(slice_env) -> None:
+    """Durable-row drift between the grant and the sealed passport refuses closed."""
+    _accept(slice_env)
+    with slice_env["orchestrator"]._transaction() as connection:
+        connection.execute(
+            "UPDATE media_slice_passports SET cas_sha256 = ? "
+            "WHERE project_id = ? AND idempotency_key = ?",
+            ("0" * 64, PROJECT, slice_env["key"]),
+        )
+    response = _get(slice_env)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "artifact_binding_mismatch"
+    assert b"AVI" not in response.content
+
+
+def test_denials_return_no_bytes_and_perform_no_state_mutation(slice_env) -> None:
+    """Every denial is read-only: no artifact bytes and no durable-state change."""
+    _accept(slice_env)
+    with slice_env["orchestrator"]._transaction() as connection:
+        before = {
+            table: [tuple(r) for r in connection.execute(f"SELECT * FROM {table}")]
+            for table in ("media_slice_decisions", "media_slice_passports")
+        }
+    with slice_env["orchestrator"]._transaction() as connection:
+        row = connection.execute(
+            "SELECT cas_path FROM media_slice_passports "
+            "WHERE project_id = ? AND idempotency_key = ?",
+            (PROJECT, slice_env["key"]),
+        ).fetchone()
+    artifact_bytes = Path(str(row["cas_path"])).read_bytes()
+
+    denials = [
+        _get(slice_env, actor="actor-stranger"),
+        _get(slice_env, actor="actor-inactive"),
+        _get(slice_env, key="key-that-never-existed"),
+        _get(slice_env, project="proj-not-allowlisted"),
+    ]
+    for response in denials:
+        assert response.status_code in (403, 409)
+        assert response.content != artifact_bytes
+        assert b"AVI" not in response.content
+
+    with slice_env["orchestrator"]._transaction() as connection:
+        after = {
+            table: [tuple(r) for r in connection.execute(f"SELECT * FROM {table}")]
+            for table in ("media_slice_decisions", "media_slice_passports")
+        }
+    assert before == after

@@ -25,8 +25,8 @@
       }
     ],
     "generation_command": "python -m nexus_ai_agent.nagar",
-    "source_revision": "856a0debe16c88fbc32e2ebd5065a68e1ebb00cf",
-    "generated_at": "2026-12-16T05:33:10Z",
+    "source_revision": "ab8bf63d86009e3b68624e2fd80c9d0c807de88c",
+    "generated_at": "2026-12-17T11:55:20Z",
     "deterministic_fields": [
       "reconciliation",
       "operations[*].pipeline",
@@ -4192,6 +4192,7 @@
       "evidence": {
         "suite_execution_kinds": [],
         "suite_reference_files": [
+          "tests/integration/test_studio_real_media_slice_download_route.py",
           "tests/unit/api/test_studio_real_media_slice_identity_binding.py",
           "tests/unit/creative/packs/test_delivery_color_wave_operations.py",
           "tests/unit/nagar/test_l4_golden_certification.py",
