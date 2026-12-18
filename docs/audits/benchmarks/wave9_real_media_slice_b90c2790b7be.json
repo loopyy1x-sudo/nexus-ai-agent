@@ -74,6 +74,7 @@
   "python": "3.11.2",
   "schema": "nexus.benchmark.wave9.v2",
   "source_revision": "b90c2790b7be807d186b18aad9ca967e47d57f0c",
+  "superseded_by": "84fa13c051a433943811eaf46eab755f0d9fe2df",
   "trials": 3,
   "truth": {
     "execution_scope": "single-host local real-media execution; not a production measurement; not L4 evidence",
