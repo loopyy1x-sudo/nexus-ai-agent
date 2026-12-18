@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-17T19:12:24Z",
+  "updated_at": "2026-12-18T00:15:52Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10340,7 +10340,7 @@
       "title_fa": "بازبینی ادعاهای عملیات و هشت موتور نگار بر اساس main فعلی",
       "zone": "nagar-truth-revalidation",
       "priority": "P1",
-      "status": "active_in_review",
+      "status": "expired",
       "scope": "Refresh the stale eight-engine truth snapshots against current main without changing runtime behavior. Reconcile only operation-ID sets actually present in canonical OPERATION_TRUTH.json, distinguish catalog/runtime/surface/static suite evidence, and report per-engine registry, API/queue/worker/verifier path, real-compute test evidence and production certification separately. Preserve prior snapshots as historical evidence; do not touch docs/README.md or the active federation forensic report.",
       "scope_fa": "بازبینی اسناد حقیقت هشت موتور بر اساس وضعیت فعلی، بدون تغییر رفتار runtime؛ تفکیک شواهد کاتالوگ، رجیستری، سطح کاربر، تست ایستا، اجرای واقعی و گواهی تولید؛ حفظ snapshotهای تاریخی و عدم تغییر گزارش فورنزیک فعال.",
       "acceptance_criteria": [
@@ -10371,7 +10371,8 @@
       "generation": 1,
       "note": "PR #33 opened against main @ 54786348c3cf0eadd7638708ceb32ee0b96041e0. Local focused slice, docs integrity, Ruff, scoped strict Mypy and nagar truth check passed at source/test SHA 40006748a197482c6eb67d3ffd45f3034d89d077; full make test/parity/type limitations are documented in PR. Awaiting CI on final PR head.",
       "pr": 33,
-      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/33"
+      "pr_url": "https://github.com/loopyy1x-sudo/nexus-ai-agent/pull/33",
+      "release_reason": "auto-released by gc at 2026-12-18T00:15:49Z (stale active_in_review lease)"
     },
     {
       "task": "pr31-federation-repair-20261217",
@@ -10379,7 +10380,7 @@
       "title_fa": "تعمیر PR #31 (مجری تشخیصی فدراسیون): ممیزی مستقل، ادغام forward با main، رفع ۳ تست قرمز، CI سبز، وسیلهٔ ادغام نهایی",
       "zone": "pr-repair-campaign",
       "priority": "P1",
-      "status": "active",
+      "status": "done",
       "scope": "Authorized repair of open PR #31 (head arena/c361e00c-nexus-ai-agent @ 62da44f) which is CONFLICTING against main and red on run 50109393335 (test + python-parity 3.10/3.11/3.12 + merge-gate). The PR head branch is another session's lease and is NOT pushed to from here; this session's branch arena/16dd1a86-nexus-ai-agent (same base commit) carries the repair: independent audit/review of the PR diff, forward-merge of current main (PR #34 repair content) with the five textual conflicts resolved deliberately, root-cause and fix of the red tests, Wave 9 head-bound evidence rebind, full local gates, then a superseding PR from this branch merged with all required checks green; PR #31 closed with a pointer.",
       "scope_fa": "تعمیر مجاز PR #31 (head 62da44f) که با main تعارض دارد و در اجرای 50109393335 قرمز است. شاخهٔ head PR متعلق به سشن دیگری است و از اینجا push نمی‌شود؛ این سشن (arena/16dd1a86، همان base) تعمیر را حمل می‌کند: ممیزی مستقل دیف، ادغام forward با main (محتوای تعمیر PR #34) با حل پنج تعارض متنی، ریشه‌یابی و رفع تست‌های قرمز، بازبندگی شواهد head-bound موج ۹، گیت‌های محلی کامل، سپس PR جایگزین از همین شاخه و ادغام با چک‌های سبز؛ بستن PR #31 با ارجاع.",
       "acceptance_criteria": [
@@ -10417,12 +10418,12 @@
         "docs/audits/forensic/2026-12-17-pr31-federation-repair.md"
       ],
       "owner_hint": "Registered by arena/16dd1a86-nexus-ai-agent for the authorized repair/merge vehicle of PR #31; the PR head branch arena/c361e00c-nexus-ai-agent remains another session's lease and is never pushed to from this session.",
-      "agent_branch": "arena/16dd1a86-nexus-ai-agent",
-      "claimed_at": "2026-12-17T19:12:24Z",
+      "agent_branch": "",
+      "claimed_at": null,
       "ttl_hours": 24,
       "gates_owner": false,
       "note": "",
-      "generation": 1
+      "generation": 2
     }
   ],
   "deferred_log": [
@@ -11662,6 +11663,18 @@
         "merge_commit_sha": "cca9e2e566fc0802732bda9374caaba30f394eee",
         "recorded_by": "arena/213a8da6-nexus-ai-agent",
         "recorded_at": "2026-12-15T15:34:11Z"
+      }
+    },
+    {
+      "kind": "pull_request",
+      "repository": "loopyy1x-sudo/nexus-ai-agent",
+      "number": 36,
+      "state": "merged_into_main",
+      "evidence": {
+        "source": "github_api",
+        "merge_commit_sha": "6e7b14df31ba21a1cc188a6f5eb414012a868b17",
+        "recorded_by": "arena/16dd1a86-nexus-ai-agent",
+        "recorded_at": "2026-12-18T00:15:42Z"
       }
     }
   ]
