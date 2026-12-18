@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -243,3 +244,195 @@ async def test_eight_adversarial_registrations_are_refused_without_partial_state
         assert await _lineage_counts() == before
     finally:
         settings_module.get_settings.cache_clear()
+
+
+def test_explicit_acceptance_is_a_durable_cas_transition_with_refusal_matrix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit Acceptance: one durable row, written only by a fully
+    authorized decision; every refusal leaves zero durable state.
+
+    The acceptance authority is the existing ``media_slice_decisions`` store
+    (Law R31): ``BEGIN IMMEDIATE`` serializes the transition, the passport row
+    is a precondition, the durable actor row (status and role) is re-read
+    inside the transaction, and the ``(project_id, idempotency_key)`` primary
+    key makes each recorded decision a CAS-style last-decision-wins transition.
+    """
+    from fastapi.testclient import TestClient
+
+    from nexus_ai_agent.api.app import app
+    from nexus_ai_agent.api.studio_real_media_slice_api import reset_cached_orchestrators
+    from nexus_ai_agent.config.settings import get_settings
+    from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+        RealMediaVerticalSliceOrchestrator,
+    )
+
+    token = "wave6-acceptance-token"
+    project = "proj-accept"
+    base = "/api/v1/studio/real-media-slice"
+    auth = {"Authorization": f"Bearer {token}"}
+    db_path = tmp_path / "acceptance.db"
+    cas_dir = tmp_path / "cas"
+    roles_json = (
+        '{"renderer-1": "studio_admin", "ghost-1": "studio_admin",'
+        ' "mismatch-1": "studio_admin", "sleeper-1": "studio_admin"}'
+    )
+
+    def decision_rows() -> list[tuple[object, ...]]:
+        with sqlite3.connect(db_path) as connection:
+            return connection.execute(
+                "SELECT project_id, idempotency_key, decision, actor_id, note"
+                " FROM media_slice_decisions ORDER BY project_id, idempotency_key"
+            ).fetchall()
+
+    def post(client: TestClient, payload: dict[str, object], headers: dict[str, str] | None = None):
+        return client.post(
+            f"{base}/decision", json=payload, headers=auth if headers is None else headers
+        )
+
+    monkeypatch.setenv("NEXUS_DASHBOARD_TOKEN", token)
+    monkeypatch.setenv("NEXUS_STUDIO_PROJECT_IDS", project)
+    monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "renderer-1")
+    monkeypatch.setenv("NEXUS_STUDIO_ACTOR_ROLES_JSON", roles_json)
+    monkeypatch.setenv("NEXUS_MEDIA_SLICE_DB_PATH", str(db_path))
+    monkeypatch.setenv("NEXUS_MEDIA_SLICE_CAS_DIR", str(cas_dir))
+    monkeypatch.delenv("NEXUS_MEDIA_SLICE_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("NEXUS_ENV", raising=False)
+    monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    get_settings.cache_clear()
+    reset_cached_orchestrators()
+    try:
+        body: dict[str, object] = {
+            "project_id": project,
+            "idempotency_key": "accept-k1",
+            "decision": "ACCEPT",
+            "note": "wave6 acceptance",
+        }
+        client = TestClient(app)
+
+        # 1) Misconfigured storage refuses after the credential, before the
+        #    body: nothing is created, not even the slice database.
+        monkeypatch.delenv("NEXUS_MEDIA_SLICE_DB_PATH", raising=False)
+        monkeypatch.delenv("NEXUS_MEDIA_SLICE_CAS_DIR", raising=False)
+        unconfigured = post(client, body)
+        assert unconfigured.status_code == 503, unconfigured.text
+        assert unconfigured.json()["detail"] == "real-media slice storage is not configured"
+        assert not db_path.exists()
+        monkeypatch.setenv("NEXUS_MEDIA_SLICE_DB_PATH", str(db_path))
+        monkeypatch.setenv("NEXUS_MEDIA_SLICE_CAS_DIR", str(cas_dir))
+
+        # Seed the two durable preconditions: the actor authority rows and one
+        # sealed passport for the key that will be decided.
+        seed = RealMediaVerticalSliceOrchestrator(db_path=db_path, cas_dir=cas_dir)
+        seed.register_actor("renderer-1", "studio_admin")
+        seed.register_actor("sleeper-1", "studio_admin", status="SUSPENDED")
+        seed.register_actor("mismatch-1", "renderer")
+        seed.close()
+        with sqlite3.connect(db_path) as connection:
+            connection.execute(
+                "INSERT INTO media_slice_passports"
+                " (project_id, idempotency_key, sequence, passport_json, passport_sha256,"
+                "  prev_passport_sha256, cas_path, cas_sha256, created_at)"
+                " VALUES (?, ?, 1, '{}', ?, ?, ?, ?, ?)",
+                (
+                    project,
+                    "accept-k1",
+                    "0" * 64,
+                    "0" * 64,
+                    str(cas_dir / "sealed.bin"),
+                    "1" * 64,
+                    "2026-12-18T00:00:00Z",
+                ),
+            )
+        assert decision_rows() == []
+
+        # 2) Missing credential: 401, no durable state.
+        assert post(client, body, headers={}).status_code == 401
+        assert decision_rows() == []
+
+        # 3) An identity field in the body is a parse refusal, never authority.
+        identity_claim = {**body, "actor_id": "renderer-1"}
+        assert post(client, identity_claim).status_code == 422
+        assert decision_rows() == []
+
+        # 4) A project outside the allowlist: 403, no durable state.
+        foreign = {**body, "project_id": "proj-foreign"}
+        foreign_response = post(client, foreign)
+        assert foreign_response.status_code == 403, foreign_response.text
+        assert foreign_response.json()["detail"] == "project is not allowlisted"
+        assert decision_rows() == []
+
+        # 5) An actor with no durable row: 403, no durable state.
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "ghost-1")
+        ghost = post(client, body)
+        assert ghost.status_code == 403, ghost.text
+        assert ghost.json()["detail"] == "unknown actor: ghost-1"
+        assert decision_rows() == []
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "renderer-1")
+
+        # 6) A durable actor row that is not ACTIVE: 403, no durable state.
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "sleeper-1")
+        suspended = post(client, body)
+        assert suspended.status_code == 403, suspended.text
+        assert "not ACTIVE" in str(suspended.json()["detail"])
+        assert decision_rows() == []
+        monkeypatch.setenv("NEXUS_STUDIO_CALLER_ACTOR_ID", "renderer-1")
+
+        # 7) A server-side role assertion disagreeing with the durable row is
+        #    refused INSIDE the write transaction (the HTTP surface passes
+        #    role=None by design, so this engine-level check is proven here):
+        #    typed error, zero durable state.
+        from nexus_ai_agent.creative.real_media_vertical_slice.vertical_slice_orchestrator import (
+            ActorRoleMismatchError,
+            SliceActor,
+        )
+
+        engine = RealMediaVerticalSliceOrchestrator(db_path=db_path, cas_dir=cas_dir)
+        with pytest.raises(ActorRoleMismatchError):
+            engine.accept_or_reject_revision(
+                project,
+                "accept-k1",
+                SliceActor(actor_id="mismatch-1", role="studio_admin"),
+                "ACCEPT",
+            )
+        engine.close()
+        assert decision_rows() == []
+
+        # 8) An unknown decision value: typed 409, no durable state.
+        invalid = post(client, {**body, "decision": "MAYBE"})
+        assert invalid.status_code == 409, invalid.text
+        assert "decision must be one of" in str(invalid.json()["detail"])
+        assert decision_rows() == []
+
+        # 9) A key with no sealed passport: typed 409, no durable state.
+        no_passport = post(client, {**body, "idempotency_key": "no-passport"})
+        assert no_passport.status_code == 409, no_passport.text
+        assert no_passport.json()["detail"] == "cannot decide a slice with no passport"
+        assert decision_rows() == []
+
+        # The transition itself: a fully authorized ACCEPT lands as exactly
+        # one durable row with the server-bound actor.
+        accepted = post(client, body)
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["decision"] == "ACCEPT"
+        rows = decision_rows()
+        assert len(rows) == 1
+        assert rows[0][:4] == (project, "accept-k1", "ACCEPT", "renderer-1")
+        assert rows[0][4] == "wave6 acceptance"
+        assert rows[0][4] and isinstance(accepted.json()["created_at"], str)
+
+        # CAS semantics: the same primary key can only ever hold ONE decision;
+        # a later authorized decision replaces it atomically, never duplicates.
+        rejected = post(client, {**body, "decision": "REJECT", "note": "changed mind"})
+        assert rejected.status_code == 200, rejected.text
+        rows = decision_rows()
+        assert len(rows) == 1
+        assert rows[0][:5] == (project, "accept-k1", "REJECT", "renderer-1", "changed mind")
+
+        # Refusals after the transition must not disturb the durable record.
+        assert post(client, {**body, "decision": "MAYBE"}).status_code == 409
+        assert decision_rows() == rows
+    finally:
+        reset_cached_orchestrators()
+        get_settings.cache_clear()
