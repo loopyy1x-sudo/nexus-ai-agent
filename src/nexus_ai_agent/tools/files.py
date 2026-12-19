@@ -535,7 +535,7 @@ class WriteFileTool(_WorkspaceToolBase):
             content = inputs.get("content", "")
             if not isinstance(content, str):
                 raise FilesystemBoundaryError("content must be a string")
-            overwrite = inputs.get("overwrite", True)
+            overwrite = inputs["overwrite"] if "overwrite" in inputs else True
             if not isinstance(overwrite, bool):
                 raise FilesystemBoundaryError("overwrite must be a boolean")
             workspace = self._require_workspace()
