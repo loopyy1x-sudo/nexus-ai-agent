@@ -1953,6 +1953,7 @@ def run_bot(
         ListDirTool,
         ReadFileTool,
         WriteFileTool,
+        provision_workspace_root,
     )
     from nexus_ai_agent.tools.registry import ToolRegistry
 
@@ -1982,9 +1983,13 @@ def run_bot(
     llm, llm_label = build_llm_provider(settings)
     typer.echo(f"✓ LLM engine: {llm_label}")
 
-    # Tools — bind the validated workspace instance-locally without mutating
-    # process-global NEXUS_WORKSPACE_ROOT.
-    workspace = settings.workspace_root
+    # Tools — explicitly provision and bind the dedicated workspace
+    # instance-locally without mutating process-global NEXUS_WORKSPACE_ROOT.
+    try:
+        workspace = provision_workspace_root(settings.workspace_root)
+    except ValueError as exc:
+        typer.echo("Invalid or unsafe workspace configuration.", err=True)
+        raise typer.Exit(code=1) from exc
     registry = ToolRegistry(
         enable_shell=settings.enable_shell,
         workspace_root=workspace,
@@ -2037,6 +2042,7 @@ def smoke(
         ListDirTool,
         ReadFileTool,
         WriteFileTool,
+        provision_workspace_root,
     )
     from nexus_ai_agent.tools.registry import ToolRegistry
 
@@ -2047,7 +2053,11 @@ def smoke(
     bootstrap_tracing(settings)
 
     llm = FakeLLMProvider()
-    workspace = settings.workspace_root
+    try:
+        workspace = provision_workspace_root(settings.workspace_root)
+    except ValueError as exc:
+        typer.echo("Invalid or unsafe workspace configuration.", err=True)
+        raise typer.Exit(code=1) from exc
     registry = ToolRegistry(enable_shell=False, workspace_root=workspace)
     registry.register(ReadFileTool(workspace_root=workspace))
     registry.register(WriteFileTool(workspace_root=workspace))

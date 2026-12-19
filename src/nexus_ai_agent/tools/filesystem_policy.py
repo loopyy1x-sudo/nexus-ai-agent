@@ -40,6 +40,26 @@ class ContentLimitExceeded(FilesystemBoundaryError):
     """A bounded stream exceeded the caller's declared maximum size."""
 
 
+class PostPublishDurabilityError(FilesystemBoundaryError):
+    """The target file was already published, but post-publish cleanup/fsync failed.
+
+    Callers must NOT assume the destination remained untouched. Reconcile or
+    inspect the target instead of treating this as a pre-publish failure.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        stage: str,
+        published_path: Path | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.published = True
+        self.stage = stage
+        self.published_path = published_path
+
+
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
@@ -116,7 +136,16 @@ def _validate_relative(raw: str, *, allow_root: bool = False) -> tuple[str, ...]
 class WorkspaceFilesystem:
     """A physically contained, symlink-resistant workspace boundary."""
 
-    def __init__(self, root: str | Path, *, lock_timeout_seconds: float = 10.0) -> None:
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        lock_timeout_seconds: float = 10.0,
+        expected_root_identity: tuple[int, int] | None = None,
+        expected_uid: int | None = None,
+        reject_writable_mode: bool = False,
+        reject_symlink_ancestors: bool = False,
+    ) -> None:
         if (
             isinstance(lock_timeout_seconds, bool)
             or not isinstance(lock_timeout_seconds, (int, float))
@@ -125,6 +154,10 @@ class WorkspaceFilesystem:
         ):
             raise ValueError("invalid publication lock timeout")
         self._lock_timeout_seconds = float(lock_timeout_seconds)
+        self._expected_root_identity = expected_root_identity
+        self._expected_uid = expected_uid
+        self._reject_writable_mode = bool(reject_writable_mode)
+        self._reject_symlink_ancestors = bool(reject_symlink_ancestors)
         configured = Path(root).expanduser()
         if not configured.is_absolute():
             configured = Path.cwd() / configured
@@ -158,16 +191,53 @@ class WorkspaceFilesystem:
             if stat.S_ISLNK(mode):
                 raise FilesystemBoundaryError("symlinks are not allowed in workspace paths")
 
+    def _open_root_no_symlink_ancestors(self) -> int:
+        """Open ``self.root`` step-by-step from ``/`` refusing symlink components."""
+        anchor = Path(self.root.anchor)
+        fd = _open_directory(anchor)
+        try:
+            for part in self.root.parts[1:]:
+                child = _open_directory(part, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def _validate_opened_root_fd(self, fd: int) -> None:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise FilesystemBoundaryError("workspace root is not a directory")
+        if self._expected_uid is not None and info.st_uid != self._expected_uid:
+            raise FilesystemBoundaryError("workspace root is owned by an unexpected user")
+        if self._reject_writable_mode and (stat.S_IMODE(info.st_mode) & 0o022) != 0:
+            raise FilesystemBoundaryError("workspace root permissions are too permissive")
+        if self._expected_root_identity is not None and (
+            (info.st_dev, info.st_ino) != self._expected_root_identity
+        ):
+            raise FilesystemBoundaryError("workspace root changed since validation")
+
     def _root_fd(self) -> int:
         if not self.root.exists():
             raise FilesystemBoundaryError(f"workspace root does not exist: {self.root}")
         if os.name == "posix":
             try:
-                return _open_directory(self.root)
+                fd = (
+                    self._open_root_no_symlink_ancestors()
+                    if self._reject_symlink_ancestors
+                    else _open_directory(self.root)
+                )
             except OSError as exc:
                 raise FilesystemBoundaryError(
                     f"workspace root could not be opened safely: {self.root}"
                 ) from exc
+            try:
+                self._validate_opened_root_fd(fd)
+            except BaseException:
+                os.close(fd)
+                raise
+            return fd
         raise FilesystemBoundaryError(
             "secure directory operations are unavailable on this platform"
         )
@@ -295,6 +365,8 @@ class WorkspaceFilesystem:
                     raise FilesystemBoundaryError(
                         "file could not be opened for safe writing"
                     ) from exc
+                staging_unlinked = False
+                published = False
                 try:
                     with os.fdopen(staging_fd, "wb") as handle:
                         handle.write(data)
@@ -307,6 +379,8 @@ class WorkspaceFilesystem:
                             src_dir_fd=parent_fd,
                             dst_dir_fd=parent_fd,
                         )
+                        published = True
+                        staging_unlinked = True
                     else:
                         try:
                             os.link(
@@ -318,13 +392,32 @@ class WorkspaceFilesystem:
                             )
                         except FileExistsError as exc:
                             raise FilesystemBoundaryError("file already exists") from exc
-                        os.unlink(staging_name, dir_fd=parent_fd)
-                    self._fsync_dir_fd(parent_fd)
-                except BaseException:
+                        published = True
+                        try:
+                            os.unlink(staging_name, dir_fd=parent_fd)
+                        except OSError as exc:
+                            raise PostPublishDurabilityError(
+                                "file was published but staging cleanup failed",
+                                stage="staging_unlink",
+                                published_path=resolved,
+                            ) from exc
+                        staging_unlinked = True
                     try:
-                        os.unlink(staging_name, dir_fd=parent_fd)
-                    except OSError:
-                        pass
+                        self._fsync_dir_fd(parent_fd)
+                    except OSError as exc:
+                        raise PostPublishDurabilityError(
+                            "file was published but directory fsync failed",
+                            stage="dir_fsync",
+                            published_path=resolved,
+                        ) from exc
+                except PostPublishDurabilityError:
+                    raise
+                except BaseException:
+                    if not staging_unlinked and not published:
+                        try:
+                            os.unlink(staging_name, dir_fd=parent_fd)
+                        except OSError:
+                            pass
                     raise
         except FilesystemBoundaryError:
             raise

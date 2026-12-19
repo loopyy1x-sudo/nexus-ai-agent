@@ -19,6 +19,8 @@ from nexus_ai_agent.tools.files import (
     WorkspaceConfigurationError,
     WriteFileTool,
     _resolve_sandboxed,
+    canonical_app_root,
+    provision_workspace_root,
     resolve_configured_workspace_root,
 )
 from nexus_ai_agent.tools.registry import ToolRegistry
@@ -148,10 +150,28 @@ def test_resolve_configured_workspace_root_rejects_unsafe_configs(
         with pytest.raises(WorkspaceConfigurationError, match="inspected safely"):
             resolve_configured_workspace_root(target)
 
-    # Relative dedicated subdirectory succeeds without matching cwd
+    # Relative dedicated subdirectory anchors to canonical_app_root, NOT transient cwd
+    expected_rel = (canonical_app_root() / "data" / "workspace").resolve()
     rel_resolved = resolve_configured_workspace_root("data/workspace")
-    assert rel_resolved == (tmp_path / "data" / "workspace").resolve()
+    assert rel_resolved == expected_rel
     assert _resolve_sandboxed("note.txt", workspace_root=target) == (target / "note.txt").resolve()
+
+    # Running from two different CWDs produces the exact same canonical workspace
+    cwd_a = tmp_path / "cwd_a"
+    cwd_b = tmp_path / "cwd_b"
+    cwd_a.mkdir()
+    cwd_b.mkdir()
+    monkeypatch.chdir(cwd_a)
+    from_a = resolve_configured_workspace_root("data/workspace")
+    monkeypatch.chdir(cwd_b)
+    from_b = resolve_configured_workspace_root("data/workspace")
+    assert from_a == from_b == expected_rel
+
+    # Application root itself is rejected even when cwd != app_root
+    fake_app = tmp_path / "fake_app"
+    fake_app.mkdir()
+    with pytest.raises(WorkspaceConfigurationError, match="application root"):
+        resolve_configured_workspace_root(fake_app, base_dir=fake_app)
 
 
 @pytest.mark.asyncio
@@ -257,6 +277,19 @@ async def test_registry_authorization_and_capability_separation(tmp_path: Path) 
     )
     assert ok_list["success"] is True and "new.txt" in ok_list["output"]
 
+    # granted_capabilities alone still enforces capability separation
+    cap_only = ToolRegistry(workspace_root=ws, require_authorization=False)
+    cap_only.register(ReadFileTool())
+    cap_only.register(WriteFileTool())
+    assert (
+        await cap_only.run(
+            "write_file",
+            {"path": "nope.txt", "content": "x"},
+            policy={"confirmed": True},
+            granted_capabilities={CAPABILITY_FILE_READ},
+        )
+    )["error_code"] == "permission_denied"
+
     # Invalid policy mapping fails closed
     bad_policy = await registry.run(
         "read_file",
@@ -308,6 +341,37 @@ async def test_registry_authorizer_callback_and_sanitized_errors(tmp_path: Path)
         "permission_denied"
     )
 
+    # Authorizer raising unexpected exception fails closed without leaking sentinel
+    def exploding_authorizer(_p: PrincipalId, _t: str, _c: str) -> bool:
+        raise RuntimeError("DB_PASSWORD=s3cr3t /srv/internal/auth.db")
+
+    exploding = ToolRegistry(workspace_root=tmp_path, authorizer=exploding_authorizer)
+    exploding.register(_EchoLegacyTool())
+    exploding_res = await exploding.run("echo_legacy", {}, principal=alice)
+    assert exploding_res["success"] is False
+    assert exploding_res["error_code"] == "authorization_error"
+    assert "s3cr3t" not in str(exploding_res)
+    assert "/srv/internal" not in str(exploding_res)
+
+    # Non-bool truthy return from authorizer fails closed (strict `is True`)
+    truthy_non_bool = ToolRegistry(
+        workspace_root=tmp_path,
+        authorizer=lambda _p, _t, _c: "deny",  # type: ignore[arg-type,return-value]
+    )
+    truthy_non_bool.register(_EchoLegacyTool())
+    non_bool_res = await truthy_non_bool.run("echo_legacy", {}, principal=alice)
+    assert non_bool_res["success"] is False
+    assert non_bool_res["error_code"] == "permission_denied"
+
+    # CancelledError from authorizer propagates cleanly
+    def cancelling_authorizer(_p: PrincipalId, _t: str, _c: str) -> bool:
+        raise asyncio.CancelledError()
+
+    cancelling_auth = ToolRegistry(authorizer=cancelling_authorizer)
+    cancelling_auth.register(_EchoLegacyTool())
+    with pytest.raises(asyncio.CancelledError):
+        await cancelling_auth.run("echo_legacy", {}, principal=alice)
+
     # CancelledError propagates
     cancelling = ToolRegistry()
     cancelling.register(_CancellingTool())
@@ -315,20 +379,187 @@ async def test_registry_authorizer_callback_and_sanitized_errors(tmp_path: Path)
         await cancelling.run("cancel_me", {})
 
 
-def test_cli_does_not_mutate_process_workspace_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_does_not_mutate_process_workspace_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
     from typer.testing import CliRunner
 
     runner = CliRunner()
+    ws = tmp_path / "cli_ws"
+    cwd_a = tmp_path / "cwd_a"
+    cwd_b = tmp_path / "cwd_b"
+    cwd_a.mkdir()
+    cwd_b.mkdir()
     monkeypatch.setenv("NEXUS_WORKSPACE_ROOT", "sentinel/keep-me")
     with patch("nexus_ai_agent.config.settings.get_settings") as mock_settings:
         mock_settings.return_value = Settings(
             _env_file=None,
-            workspace_root="data/workspace",
+            workspace_root=str(ws),
         )
-        # Smoke runs offline with FakeLLMProvider and must not overwrite NEXUS_WORKSPACE_ROOT
-        result = runner.invoke(cli_app, ["smoke", "hello"])
-    import os
-
+        # Smoke provisions fresh workspace with 0o700 and never mutates NEXUS_WORKSPACE_ROOT
+        monkeypatch.chdir(cwd_a)
+        res_a = runner.invoke(cli_app, ["smoke", "hello"])
+        assert res_a.exit_code == 0
+        assert ws.is_dir()
+        assert (ws.stat().st_mode & 0o777) == 0o700
+        monkeypatch.chdir(cwd_b)
+        res_b = runner.invoke(cli_app, ["smoke", "hello again"])
+        assert res_b.exit_code == 0
     assert os.environ.get("NEXUS_WORKSPACE_ROOT") == "sentinel/keep-me"
-    # Even if optional runtime deps are absent, the CLI must never leave env mutated.
-    assert result is not None
+
+    # Unsafe workspace configuration fails cleanly in both smoke and run_bot
+    with patch("nexus_ai_agent.config.settings.get_settings") as mock_settings:
+        mock_settings.return_value = Settings(_env_file=None, workspace_root=".")
+        bad_smoke = runner.invoke(cli_app, ["smoke", "hello"])
+        assert bad_smoke.exit_code == 1
+        assert "Invalid or unsafe workspace configuration." in bad_smoke.output
+        bad_run = runner.invoke(cli_app, ["run-bot"])
+        assert bad_run.exit_code == 1
+        assert "Invalid or unsafe workspace configuration." in bad_run.output
+
+    # Valid run-bot startup provisions and binds workspace + shell tool without mutating env
+    from unittest.mock import MagicMock
+
+    ws_run = tmp_path / "run_bot_ws"
+    fake_app = MagicMock()
+    with (
+        patch("nexus_ai_agent.config.settings.get_settings") as mock_settings,
+        patch("nexus_ai_agent.storage.migrations.ensure_startup_schema") as mock_schema,
+        patch("nexus_ai_agent.cli.build_llm_provider") as mock_llm,
+        patch("nexus_ai_agent.memory.long_term.LongTermMemory"),
+        patch("nexus_ai_agent.storage.langgraph_checkpoint.get_checkpointer"),
+        patch("nexus_ai_agent.orchestration.graph.compile_graph") as mock_compile,
+        patch("nexus_ai_agent.bot.app.build_application", return_value=fake_app),
+    ):
+        mock_settings.return_value = Settings(
+            _env_file=None,
+            workspace_root=str(ws_run),
+            enable_shell=True,
+            db_path=str(tmp_path / "app.sqlite"),
+            checkpoint_path=str(tmp_path / "cp.sqlite"),
+            vector_path=str(tmp_path / "vec.sqlite"),
+        )
+        mock_schema.return_value = {"backend": "sqlite", "source": "test"}
+        mock_llm.return_value = (MagicMock(), "fake")
+        ok_run = runner.invoke(cli_app, ["run-bot"])
+    assert ok_run.exit_code == 0
+    assert ws_run.is_dir()
+    assert (ws_run.stat().st_mode & 0o777) == 0o700
+    assert mock_compile.call_args.args[3].workspace_root == ws_run.resolve()
+    assert os.environ.get("NEXUS_WORKSPACE_ROOT") == "sentinel/keep-me"
+
+
+@pytest.mark.asyncio
+async def test_workspace_parent_symlink_owner_mode_toctou_and_provisioning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    from nexus_ai_agent.tools import files as files_mod
+    from nexus_ai_agent.tools import filesystem_policy as policy_mod
+
+    # 1. Symlinked parent component is rejected before .resolve()
+    real_parent = tmp_path / "real_parent"
+    real_parent.mkdir()
+    sym_parent = tmp_path / "sym_parent"
+    sym_parent.symlink_to(real_parent)
+    with pytest.raises(WorkspaceConfigurationError, match="symlink components"):
+        resolve_configured_workspace_root(sym_parent / "ws")
+    with pytest.raises(WorkspaceConfigurationError, match="symlink components"):
+        provision_workspace_root(sym_parent / "ws")
+
+    # 2. Ancestor lstat permission error fails closed
+    real_lstat = os.lstat
+
+    def fail_parent_lstat(path, *args, **kwargs):
+        if Path(path) == real_parent:
+            raise PermissionError(13, "denied")
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(files_mod.os, "lstat", fail_parent_lstat)
+    with pytest.raises(WorkspaceConfigurationError, match="inspected safely"):
+        resolve_configured_workspace_root(real_parent / "ws")
+    monkeypatch.setattr(files_mod.os, "lstat", real_lstat)
+
+    # 3. Unexpected UID owner rejected at config validation
+    owned_ws = tmp_path / "owned_ws"
+    owned_ws.mkdir(mode=0o700)
+    real_geteuid = os.geteuid
+    monkeypatch.setattr(files_mod.os, "geteuid", lambda: real_geteuid() + 1)
+    with pytest.raises(WorkspaceConfigurationError, match="unexpected user"):
+        resolve_configured_workspace_root(owned_ws)
+    monkeypatch.setattr(files_mod.os, "geteuid", real_geteuid)
+
+    # 4. Pre-existing group-writable / world-writable directories rejected
+    for bad_mode in (0o775, 0o777):
+        wide_ws = tmp_path / f"wide_{bad_mode:o}"
+        wide_ws.mkdir()
+        wide_ws.chmod(bad_mode)
+        assert (stat.S_IMODE(wide_ws.stat().st_mode) & 0o022) != 0
+        with pytest.raises(WorkspaceConfigurationError, match="too permissive"):
+            resolve_configured_workspace_root(wide_ws)
+
+    # 5. TOCTOU root swap between bind/validation and execute() is caught via inode pin
+    swap_ws = tmp_path / "swap_ws"
+    swap_ws.mkdir(mode=0o700)
+    (swap_ws / "legit.txt").write_text("legit", encoding="utf-8")
+    reader = ReadFileTool(swap_ws)
+    assert (await reader.execute({"path": "legit.txt"}))["output"] == "legit"
+    moved_ws = tmp_path / "moved_ws"
+    swap_ws.rename(moved_ws)
+    swap_ws.mkdir(mode=0o700)
+    (swap_ws / "secret.txt").write_text("attacker-swapped", encoding="utf-8")
+    swapped_res = await reader.execute({"path": "secret.txt"})
+    assert swapped_res["success"] is False
+    assert swapped_res["error_code"] == "workspace_identity_changed"
+    assert "attacker-swapped" not in str(swapped_res)
+
+    # 6. Fresh-install provisioning creates missing hierarchy with 0o700 and persists
+    fresh_ws = tmp_path / "fresh" / "data" / "workspace"
+    assert not fresh_ws.exists()
+    # Read tool alone does NOT auto-create missing workspace
+    missing_res = await ReadFileTool(fresh_ws).execute({"path": "note.txt"})
+    assert missing_res["success"] is False
+    assert missing_res["error_code"] == "workspace_unavailable"
+    assert not fresh_ws.exists()
+
+    provisioned = provision_workspace_root(fresh_ws)
+    assert provisioned == fresh_ws.resolve()
+    assert (fresh_ws.stat().st_mode & 0o777) == 0o700
+    assert (fresh_ws.parent.stat().st_mode & 0o777) == 0o700
+    assert (await WriteFileTool(fresh_ws).execute({"path": "p.txt", "content": "saved"}))[
+        "success"
+    ] is True
+    # Simulated restart with new tool instance reads persisted data
+    assert (await ReadFileTool(fresh_ws).execute({"path": "p.txt"}))["output"] == "saved"
+
+    # 7. provision_workspace_root handles concurrent FileExistsError race safely
+    race_ws = tmp_path / "race_ws"
+    real_mkdir = os.mkdir
+
+    def racing_mkdir(path, mode=0o777, *, dir_fd=None):
+        real_mkdir(path, mode=0o700, dir_fd=dir_fd)
+        raise FileExistsError(17, "already created by peer")
+
+    monkeypatch.setattr(files_mod.os, "mkdir", racing_mkdir)
+    assert provision_workspace_root(race_ws) == race_ws.resolve()
+    monkeypatch.setattr(files_mod.os, "mkdir", real_mkdir)
+
+    # 8. provision_workspace_root refuses non-POSIX and open failures
+    monkeypatch.setattr(files_mod.os, "name", "unsupported")
+    with pytest.raises(policy_mod.FilesystemBoundaryError, match="unavailable"):
+        provision_workspace_root(tmp_path / "nonposix_ws")
+    monkeypatch.setattr(files_mod.os, "name", "posix")
+
+    monkeypatch.setattr(
+        files_mod, "_open_directory", lambda *a, **kw: (_ for _ in ()).throw(PermissionError("no"))
+    )
+    with pytest.raises(WorkspaceConfigurationError, match="opened safely"):
+        provision_workspace_root(tmp_path / "denied_ws")
+
+    # 9. canonical_app_root falls back to cwd when installed in site-packages
+    with patch.object(Path, "resolve", return_value=Path("/usr/lib/site-packages/a/b/c/d")):
+        assert canonical_app_root() == Path("/usr/lib/site-packages/a/b/c/d")

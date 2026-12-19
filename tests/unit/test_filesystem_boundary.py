@@ -259,3 +259,49 @@ def test_env_example_uses_dedicated_workspace_default() -> None:
     env_example = Path(".env.example").read_text(encoding="utf-8")
     assert "NEXUS_WORKSPACE_ROOT=data/workspace" in env_example
     assert "NEXUS_WORKSPACE_ROOT=." not in env_example
+
+
+@pytest.mark.asyncio
+async def test_write_file_reports_post_publish_durability_error_honestly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    from nexus_ai_agent.tools import files as files_mod
+    from nexus_ai_agent.tools.filesystem_policy import WorkspaceFilesystem
+
+    ws = tmp_path / "ws"
+    ws.mkdir(mode=0o700)
+    writer = WriteFileTool(ws)
+
+    def fail_dir_fsync(_fd: int) -> None:
+        raise OSError(errno.EIO, f"fsync failed on {ws}")
+
+    monkeypatch.setattr(WorkspaceFilesystem, "_fsync_dir_fd", staticmethod(fail_dir_fsync))
+    res = await writer.execute({"path": "published.txt", "content": "already-there"})
+    assert res["success"] is False
+    assert res["error_code"] == "post_publish_durability_error"
+    assert res["published"] is True
+    assert res["stage"] == "dir_fsync"
+    assert str(ws) not in str(res["error"])
+    assert (ws / "published.txt").read_text(encoding="utf-8") == "already-there"
+
+    # Strict root fd checks surface typed sanitized errors
+    assert (
+        files_mod._format_tool_error(
+            FilesystemBoundaryError("workspace root changed since validation")
+        )["error_code"]
+        == "workspace_identity_changed"
+    )
+    assert (
+        files_mod._format_tool_error(
+            FilesystemBoundaryError("workspace root is owned by an unexpected user")
+        )["error_code"]
+        == "workspace_invalid_config"
+    )
+    assert (
+        files_mod._format_tool_error(
+            FilesystemBoundaryError("workspace root permissions are too permissive")
+        )["error_code"]
+        == "workspace_invalid_config"
+    )

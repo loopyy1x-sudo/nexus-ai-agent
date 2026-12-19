@@ -5,6 +5,7 @@ import errno
 import ntpath
 import os
 import stat
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
@@ -14,7 +15,9 @@ from nexus_ai_agent.tools.filesystem_policy import (
     ContentLimitExceeded,
     FilesystemBoundaryError,
     FilesystemIntegrityError,
+    PostPublishDurabilityError,
     WorkspaceFilesystem,
+    _open_directory,
 )
 
 #: Dedicated relative default workspace path (under the persistent data volume
@@ -40,23 +43,57 @@ class WorkspaceConfigurationError(FilesystemBoundaryError):
     """Raised when workspace root configuration is missing, empty, or unsafe."""
 
 
-def resolve_configured_workspace_root(
+def canonical_app_root() -> Path:
+    """Return the canonical project/application root for relative workspace defaults.
+
+    Follows the repository convention ``Path(__file__).resolve().parents[3]``
+    (e.g. ``/app`` in Docker and the repository root in editable checkouts), so
+    relative defaults such as ``data/workspace`` do not drift with transient
+    ``Path.cwd()``.  Falls back to ``Path.cwd()`` only when installed inside
+    ``site-packages`` / ``dist-packages``.
+    """
+    pkg_parent = Path(__file__).resolve().parents[3]
+    if "site-packages" in pkg_parent.parts or "dist-packages" in pkg_parent.parts:
+        return Path.cwd().resolve(strict=False)
+    return pkg_parent
+
+
+def _reject_symlink_ancestors(candidate: Path) -> None:
+    """Reject any symlink component along existing ancestors of ``candidate``."""
+    anchor = Path(candidate.anchor) if candidate.anchor else Path("/")
+    current = anchor
+    for idx, part in enumerate(candidate.parts[1:] if candidate.anchor else candidate.parts):
+        current = current / part
+        try:
+            mode = os.lstat(current).st_mode
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise WorkspaceConfigurationError("workspace root cannot be inspected safely") from exc
+        if stat.S_ISLNK(mode):
+            if sys.platform == "darwin" and idx == 0 and part in ("var", "tmp", "etc"):
+                continue
+            raise WorkspaceConfigurationError("workspace root must not contain symlink components")
+
+
+def _validate_root_stat(info: os.stat_result) -> None:
+    if stat.S_ISLNK(info.st_mode):
+        raise WorkspaceConfigurationError("workspace root must not be a symlink")
+    if not stat.S_ISDIR(info.st_mode):
+        raise WorkspaceConfigurationError("workspace root is not a directory")
+    if os.name == "posix":
+        if info.st_uid != os.geteuid():
+            raise WorkspaceConfigurationError("workspace root is owned by an unexpected user")
+        if (stat.S_IMODE(info.st_mode) & 0o022) != 0:
+            raise WorkspaceConfigurationError("workspace root permissions are too permissive")
+
+
+def _resolve_and_stat_workspace_root(
     workspace_root: str | Path | None = None,
     *,
     env: Mapping[str, str] | None = None,
-) -> Path:
-    """Validate and return the dedicated workspace root without CWD fallback.
-
-    Precedence:
-    1. Explicit ``workspace_root`` argument (when not ``None``).
-    2. ``NEXUS_WORKSPACE_ROOT`` environment variable.
-
-    Refuses missing, empty/whitespace, ``"."``, ``".."``, relative traversal,
-    filesystem roots, symlinked roots, the current working directory itself,
-    and directories carrying application-root sentinels (``.git``, ``.env``,
-    ``pyproject.toml``).  Does not mutate global environment state and does not
-    automatically create directories.
-    """
+    base_dir: Path | None = None,
+) -> tuple[Path, os.stat_result | None]:
     source: str | Path | None
     if workspace_root is not None:
         source = workspace_root
@@ -75,6 +112,7 @@ def resolve_configured_workspace_root(
     if "\x00" in raw:
         raise WorkspaceConfigurationError("workspace root contains a NUL byte")
 
+    app_root = (base_dir if base_dir is not None else canonical_app_root()).resolve(strict=False)
     drive, _ = ntpath.splitdrive(raw)
     expanded = Path(raw).expanduser()
     if not expanded.is_absolute() and not drive:
@@ -84,23 +122,22 @@ def resolve_configured_workspace_root(
             raise WorkspaceConfigurationError("workspace root must not be the current directory")
         if any(part == ".." for part in parts):
             raise WorkspaceConfigurationError("workspace root must not contain traversal")
-        candidate = Path.cwd() / expanded
+        candidate = app_root / expanded
     else:
         if any(part == ".." for part in expanded.parts):
             raise WorkspaceConfigurationError("workspace root must not contain traversal")
         candidate = expanded
 
+    _reject_symlink_ancestors(candidate)
+
     try:
-        mode: int | None = os.lstat(candidate).st_mode
+        info: os.stat_result | None = os.lstat(candidate)
     except FileNotFoundError:
-        mode = None
+        info = None
     except OSError as exc:
         raise WorkspaceConfigurationError("workspace root cannot be inspected safely") from exc
-    if mode is not None:
-        if stat.S_ISLNK(mode):
-            raise WorkspaceConfigurationError("workspace root must not be a symlink")
-        if not stat.S_ISDIR(mode):
-            raise WorkspaceConfigurationError("workspace root is not a directory")
+    if info is not None:
+        _validate_root_stat(info)
 
     resolved = candidate.resolve(strict=False)
     if resolved == Path(resolved.anchor):
@@ -111,12 +148,96 @@ def resolve_configured_workspace_root(
         raise WorkspaceConfigurationError(
             "workspace root must not be the current working directory"
         )
+    if resolved == app_root:
+        raise WorkspaceConfigurationError("workspace root must be separate from application root")
 
-    if resolved.exists() and any(
+    if info is not None and any(
         os.path.lexists(resolved / sentinel) for sentinel in _APP_ROOT_SENTINELS
     ):
         raise WorkspaceConfigurationError("workspace root must be separate from application root")
 
+    return resolved, info
+
+
+def resolve_configured_workspace_root(
+    workspace_root: str | Path | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    base_dir: Path | None = None,
+) -> Path:
+    """Validate and return the dedicated workspace root without CWD drift.
+
+    Precedence:
+    1. Explicit ``workspace_root`` argument (when not ``None``).
+    2. ``NEXUS_WORKSPACE_ROOT`` environment variable.
+
+    Anchors relative paths to :func:`canonical_app_root` (or ``base_dir``),
+    never arbitrary transient ``Path.cwd()``.  Refuses missing, empty, ``"."``,
+    ``".."``, traversal, filesystem roots, symlinked parents/leaf, wrong owner,
+    group/world-writable existing directories, CWD, and application roots.
+    Never automatically creates directories.
+    """
+    resolved, _ = _resolve_and_stat_workspace_root(
+        workspace_root,
+        env=env,
+        base_dir=base_dir,
+    )
+    return resolved
+
+
+def provision_workspace_root(
+    workspace_root: str | Path | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    base_dir: Path | None = None,
+) -> Path:
+    """Explicitly and safely provision the configured workspace directory (``0o700``).
+
+    Intended ONLY for application/CLI bootstrap paths.  Validates configuration
+    first, rejects symlink ancestors, wrong ownership, and group/world-writable
+    directories, and creates missing directories step-by-step via ``dir_fd``
+    with ``O_NOFOLLOW`` and strict ``0o700`` mode.
+    """
+    resolved, _ = _resolve_and_stat_workspace_root(
+        workspace_root,
+        env=env,
+        base_dir=base_dir,
+    )
+    if os.name != "posix":
+        raise FilesystemBoundaryError(
+            "secure directory operations are unavailable on this platform"
+        )
+    anchor = Path(resolved.anchor)
+    try:
+        fd = _open_directory(anchor)
+    except OSError as exc:
+        raise WorkspaceConfigurationError("workspace root cannot be opened safely") from exc
+    try:
+        created_any = False
+        for part in resolved.parts[1:]:
+            parent_created = False
+            try:
+                child = _open_directory(part, dir_fd=fd)
+            except FileNotFoundError:
+                try:
+                    os.mkdir(part, mode=0o700, dir_fd=fd)
+                    parent_created = True
+                    created_any = True
+                except FileExistsError:
+                    pass
+                child = _open_directory(part, dir_fd=fd)
+                if parent_created:
+                    WorkspaceFilesystem._fsync_dir_fd(fd)
+            except OSError as exc:
+                raise WorkspaceConfigurationError("workspace root cannot be opened safely") from exc
+            os.close(fd)
+            fd = child
+        final_info = os.fstat(fd)
+        _validate_root_stat(final_info)
+        if created_any:
+            WorkspaceFilesystem._fsync_dir_fd(fd)
+    finally:
+        os.close(fd)
     return resolved
 
 
@@ -184,6 +305,17 @@ def _format_tool_error(exc: Exception) -> dict[str, object]:
             "error": "Workspace root configuration is invalid or unsafe.",
             "error_code": "workspace_invalid_config",
         }
+    if isinstance(exc, PostPublishDurabilityError):
+        return {
+            "success": False,
+            "output": "",
+            "error": (
+                "File was written and published, but post-publish durability or cleanup failed."
+            ),
+            "error_code": "post_publish_durability_error",
+            "published": True,
+            "stage": exc.stage,
+        }
     if isinstance(exc, ContentLimitExceeded):
         return {
             "success": False,
@@ -217,6 +349,20 @@ def _format_tool_error(exc: Exception) -> dict[str, object]:
                 "output": "",
                 "error": "Workspace directory is unavailable.",
                 "error_code": "workspace_unavailable",
+            }
+        if "changed since validation" in detail:
+            return {
+                "success": False,
+                "output": "",
+                "error": "Workspace root changed since validation.",
+                "error_code": "workspace_identity_changed",
+            }
+        if "owned by an unexpected user" in detail or "permissions are too permissive" in detail:
+            return {
+                "success": False,
+                "output": "",
+                "error": "Workspace root configuration is invalid or unsafe.",
+                "error_code": "workspace_invalid_config",
             }
         if "could not be opened safely" in detail and "workspace root" in detail:
             return {
@@ -294,6 +440,23 @@ def _extract_path(inputs: object, *, allow_empty_as_root: bool = False) -> str:
     return raw
 
 
+def _build_workspace(
+    workspace_root: str | Path | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> WorkspaceFilesystem:
+    resolved, info = _resolve_and_stat_workspace_root(workspace_root, env=env)
+    identity = (info.st_dev, info.st_ino) if info is not None else None
+    expected_uid = os.geteuid() if os.name == "posix" else None
+    return WorkspaceFilesystem(
+        resolved,
+        expected_root_identity=identity,
+        expected_uid=expected_uid,
+        reject_writable_mode=True,
+        reject_symlink_ancestors=True,
+    )
+
+
 class _WorkspaceToolBase(BaseTool):
     def __init__(self, workspace_root: str | Path | None = None) -> None:
         self._workspace: WorkspaceFilesystem | None = None
@@ -301,13 +464,12 @@ class _WorkspaceToolBase(BaseTool):
             self.bind_workspace(workspace_root)
 
     def bind_workspace(self, workspace_root: str | Path) -> None:
-        validated = resolve_configured_workspace_root(workspace_root)
-        self._workspace = WorkspaceFilesystem(validated)
+        self._workspace = _build_workspace(workspace_root)
 
     def _require_workspace(self) -> WorkspaceFilesystem:
         if self._workspace is not None:
             return self._workspace
-        return WorkspaceFilesystem(resolve_configured_workspace_root())
+        return _build_workspace()
 
 
 class ReadFileTool(_WorkspaceToolBase):

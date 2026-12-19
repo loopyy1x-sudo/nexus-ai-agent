@@ -82,26 +82,32 @@ class ToolRegistry:
                 "error_code": "authorization_required",
             }
 
-        if required_capability is not None:
-            if granted_capabilities is not None and required_capability not in granted_capabilities:
+        capability_to_check = (
+            str(required_capability) if required_capability is not None else tool.name
+        )
+        if required_capability is not None and (
+            granted_capabilities is not None and required_capability not in granted_capabilities
+        ):
+            return {
+                "success": False,
+                "output": "",
+                "error": "Operation is not authorized.",
+                "error_code": "permission_denied",
+            }
+        if self._authorizer is not None:
+            assert principal is not None
+            try:
+                allowed = self._authorizer(principal, tool.name, capability_to_check)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - fail closed without leaking backend details
                 return {
                     "success": False,
                     "output": "",
-                    "error": "Operation is not authorized.",
-                    "error_code": "permission_denied",
+                    "error": "Authorization check failed.",
+                    "error_code": "authorization_error",
                 }
-            if self._authorizer is not None:
-                assert principal is not None
-                if not self._authorizer(principal, tool.name, str(required_capability)):
-                    return {
-                        "success": False,
-                        "output": "",
-                        "error": "Operation is not authorized.",
-                        "error_code": "permission_denied",
-                    }
-        elif self._authorizer is not None:
-            assert principal is not None
-            if not self._authorizer(principal, tool.name, tool.name):
+            if allowed is not True:
                 return {
                     "success": False,
                     "output": "",
