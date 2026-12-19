@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-18T00:15:52Z",
+  "updated_at": "2026-12-19T19:57:27Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1356,7 +1356,11 @@
         "src/nexus_ai_agent/config/",
         "src/nexus_ai_agent/continuum/",
         "src/nexus_ai_agent/core/",
-        "src/nexus_ai_agent/creative/"
+        "src/nexus_ai_agent/creative/",
+        ".env.example",
+        "tests/unit/test_tools_sandbox.py",
+        "tests/unit/test_filesystem_boundary.py",
+        "tests/unit/test_w5_filesystem_boundaries.py"
       ]
     },
     {
@@ -10424,6 +10428,48 @@
       "gates_owner": false,
       "note": "",
       "generation": 2
+    },
+    {
+      "task": "nagar-workspace-file-capability-isolation",
+      "title": "S1: Dedicated workspace boundary and trusted file-operation capabilities",
+      "title_fa": "S1: مرز اختصاصی workspace و قابلیت‌های قابل اعتماد عملیات فایل",
+      "zone": "pr-backlog-security",
+      "priority": "P1",
+      "status": "active",
+      "scope": "Establish S1 workspace and file-tool trust boundary inside the 9 authorized exact paths (Option A-core delegation approved by owner): replace default '.' workspace root with dedicated 'data/workspace'; fail closed on missing/empty/unsafe workspace config without CWD fallback; remove process-global NEXUS_WORKSPACE_ROOT mutation in CLI startup/smoke; harden WorkspaceFilesystem with O_NONBLOCK/S_ISREG checks, bounded read_text/write_text/list_names limits, atomic staging+replace write_text, and sanitized errors without absolute path disclosure; add optional fail-closed PrincipalId/capability enforcement in ToolRegistry while keeping existing callers compatible. Excludes PR #39, PR #40, blob_store.py, Wave 9 regeneration, and F1/S4 redesign.",
+      "scope_fa": "ایجاد مرز اعتماد S1 برای workspace و ابزارهای فایل فقط در ۹ مسیر دقیق مجاز (Option A-core مورد تأیید مالک)، بدون دستکاری PR #39، PR #40، blob_store.py یا بازتولید Wave 9.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "Default workspace root is dedicated 'data/workspace' (settings.py, .env.example); file tools reject missing, empty, '.', '..', '/', symlinked, and CWD/app-root workspace configurations fail-closed without silent fallback.",
+        "CLI run_bot and smoke bind workspace_root instance-locally to ToolRegistry without mutating os.environ['NEXUS_WORKSPACE_ROOT'].",
+        "WorkspaceFilesystem uses O_NONBLOCK + S_ISREG on read_text/read_bytes/iter_bytes/hash_file, atomic staging+fsync+os.replace on write_text (with overwrite=False support and cleanup on failure), and explicit positive max_bytes/max_entries bounds.",
+        "Tool outputs and error messages do not disclose absolute server filesystem paths or raw internal exception text; unexpected errors are not misclassified as authorization failures and asyncio.CancelledError propagates.",
+        "ToolRegistry enforces operation-specific capabilities (file:read, file:write, file:list) and optional fail-closed PrincipalId authorization independently of confirmation without fabricating identity from user inputs.",
+        "Focused unit/integration/architecture tests pass with >=95% changed-branch coverage, ruff/mypy/board checks pass, and no PR #39/#40/blob_store/Wave9 files are modified."
+      ],
+      "evidence_required": [
+        "Exact Option A-core advisory multiset delta (+17, 0 removed) and passing tests/unit/test_agent_board.py.",
+        "Baseline vs candidate pytest, ruff check/format, mypy, and pure changed-branch coverage measurements.",
+        "Controlled local T01-T36 test evidence and Draft PR CI status (Wave 9 lock respected)."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/config/settings.py",
+        "src/nexus_ai_agent/tools/files.py",
+        "src/nexus_ai_agent/tools/filesystem_policy.py",
+        "src/nexus_ai_agent/tools/registry.py",
+        "src/nexus_ai_agent/cli.py",
+        ".env.example",
+        "tests/unit/test_tools_sandbox.py",
+        "tests/unit/test_filesystem_boundary.py",
+        "tests/unit/test_w5_filesystem_boundaries.py"
+      ],
+      "owner_hint": "ARENA-03",
+      "agent_branch": "arena/7170cd83-nexus-ai-agent",
+      "claimed_at": "2026-12-19T19:57:27Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": "Owner-approved Option A-core delegation (4 exact files added to pr-backlog-security, +17 advisory overlap tuples, 0 removed). Wave9 regeneration locked (FALSE)."
     }
   ],
   "deferred_log": [
