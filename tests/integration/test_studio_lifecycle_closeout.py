@@ -2706,5 +2706,13 @@ def test_continuous_new_failures_do_not_bury_older_recoverable_rows(
                 attempted_new += 1
                 assert row.last_error, (job_id, row.attempts)
         assert attempted_new >= 1, "fresh failures must be retried at least once"
+        # Q mutation guard (dependency_progression): the within-bucket order
+        # must ALTERNATE per pass — a mutant that pins one direction forever
+        # (starving the old row under fresh attempts=1 arrivals) fails here.
+        from nexus_ai_agent.provenance.outbox import _next_failed_order_attempts_first
+
+        order_a = _next_failed_order_attempts_first()
+        order_b = _next_failed_order_attempts_first()
+        assert order_a != order_b, "within-bucket failed order must alternate per pass (F03)"
     finally:
         set_provenance_pass_preference(None)

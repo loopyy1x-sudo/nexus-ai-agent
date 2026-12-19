@@ -3296,3 +3296,29 @@ async def test_independent_media_oracle_measures_the_real_render(
             with closing(sqlite3.connect(queue.db_path)) as conn:
                 jobs_after = conn.execute("SELECT COUNT(*) FROM nexus_job_queue").fetchone()
             assert jobs_after == jobs_before, (jobs_before, jobs_after)
+
+
+async def test_rearm_schedule_is_sole_owner_per_database() -> None:
+    """(Q guard) E01: a second schedule while the owned task is live is refused.
+
+    Mutation guard for the lost-re-arm family: removing the fan-out refusal
+    makes the second call publish a second task (dict identity changes) and
+    this assertion fails.
+    """
+    from nexus_ai_agent.api import app as app_module
+
+    db = __import__("pathlib").Path("/tmp/q-fanout-probe.sqlite3")
+    stats: dict[str, object] = {"pending_remaining": 1}
+    app_module._note_lifespan_start()
+    key = app_module._drain_slot_key(db)
+    try:
+        app_module._schedule_provenance_progress(db, stats)
+        with app_module._rearm_registry_lock:
+            first = app_module._rearm_tasks.get(key)
+        assert first is not None, "first schedule must publish an owned task"
+        app_module._schedule_provenance_progress(db, stats)
+        with app_module._rearm_registry_lock:
+            second = app_module._rearm_tasks.get(key)
+        assert second is first, "a live owned re-arm must never be fanned out (E01/E03)"
+    finally:
+        app_module._cancel_provenance_progress()
