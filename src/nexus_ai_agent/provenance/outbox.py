@@ -70,6 +70,11 @@ CREATE INDEX IF NOT EXISTS idx_provenance_outbox_status_created
 ON provenance_outbox(status, created_at, outbox_id)
 """
 
+PROVENANCE_OUTBOX_JOB_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_provenance_outbox_job_status
+ON provenance_outbox(job_id, status)
+"""
+
 
 def _utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -82,9 +87,10 @@ def make_outbox_id(job_id: str, attempt_epoch: int, event_type: str) -> str:
 
 
 def ensure_outbox_schema(connection: sqlite3.Connection) -> None:
-    """Create the ``provenance_outbox`` table and index if absent."""
+    """Create the ``provenance_outbox`` table and indexes if absent."""
     connection.execute(PROVENANCE_OUTBOX_TABLE_SQL)
     connection.execute(PROVENANCE_OUTBOX_INDEX_SQL)
+    connection.execute(PROVENANCE_OUTBOX_JOB_INDEX_SQL)
 
 
 def insert_outbox_event_tx(
@@ -245,14 +251,49 @@ class ProvenanceOutboxStore:
         )
 
     def list_pending(self, *, limit: int = 100) -> list[OutboxEvent]:
+        """Return drain-eligible pending events using only existing columns.
+
+        Two rules make recovery starvation-free without any schema change:
+
+        * **Clean-first ordering** — rows that are not currently failing
+          (``last_error IS NULL``: never failed, or last attempt applied) are
+          selected before rows that failed and await retry. A permanently
+          failing batch can therefore never occupy the whole batch and starve
+          independent, currently-healthy later events. Within each bucket the
+          durable ``created_at, outbox_id`` order is preserved, so a healthy
+          chain still drains head-first in one pass.
+
+        * **Failing-predecessor guard** — within one ``job_id``, a row whose
+          earlier event is still PENDING *and currently failing*
+          (``last_error IS NOT NULL``) is held back, so a dependent tail is
+          never selected past a known-failing predecessor (no dependent
+          reordering across passes). ``FAILED_DEAD`` predecessors are
+          terminal and hold nothing back; previously-applied-then-replayed
+          predecessors have ``last_error = NULL`` and hold nothing back.
+
+        A poison chain stays honestly ``PENDING`` with ``attempts`` /
+        ``last_error`` visible until it applies or an operator dead-letters it
+        through the existing ``FAILED_DEAD`` + ``requeue_dead_letters`` path;
+        there is deliberately no invented skip/backoff column.
+        """
         if limit < 1:
             raise ValueError("limit must be >= 1")
         with self._connection(write=False) as conn:
             rows = conn.execute(
                 """
-                SELECT * FROM provenance_outbox
-                WHERE status = 'PENDING'
-                ORDER BY created_at ASC, outbox_id ASC
+                SELECT * FROM provenance_outbox AS head
+                WHERE head.status = 'PENDING'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM provenance_outbox AS earlier
+                    WHERE earlier.job_id = head.job_id
+                      AND earlier.status = 'PENDING'
+                      AND earlier.last_error IS NOT NULL
+                      AND (earlier.created_at < head.created_at
+                           OR (earlier.created_at = head.created_at
+                               AND earlier.outbox_id < head.outbox_id))
+                  )
+                ORDER BY CASE WHEN head.last_error IS NULL THEN 0 ELSE 1 END,
+                         head.created_at ASC, head.outbox_id ASC
                 LIMIT ?
                 """,
                 (limit,),

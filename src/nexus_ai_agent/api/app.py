@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
+from weakref import WeakKeyDictionary
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -128,17 +129,16 @@ def get_creative_registry() -> QueueJobReadAdapter:
         causal_observer = QueueLedgerObserver(journal) if journal is not None else None
 
         async def _on_job_finished(_completion: object) -> None:
-            # R1 / W12-R1: the evidence plane after the durable commit — replay
+            # R1 / W12-R1: the evidence plane after the durable commit — drain
             # the queue-owned provenance outbox into the durable graph after
-            # every terminal job, the same automatic drain the bot runs
-            # (bot/app.py `_run_completion_evidence`). This is what makes the
-            # HTTP lifecycle produce graph provenance with no test-owned
-            # reconcile call. A graph failure degrades evidence, never
-            # execution: the durable queue stays authoritative.
+            # every terminal job, the same automatic contract as the bot
+            # (bot/app.py `_run_completion_evidence`). Single-flight with the
+            # lifespan startup drain; bounded passes; structured counters; a
+            # capped progress re-arm when backlog remains. A graph failure
+            # degrades evidence, never execution: the queue stays authoritative.
             try:
-                from nexus_ai_agent.provenance import reconcile_queue_provenance
-
-                await asyncio.to_thread(reconcile_queue_provenance, db_path)
+                stats = await _drain_provenance(db_path, trigger="job_finished")
+                _schedule_provenance_progress(db_path, stats)
             except Exception:  # noqa: BLE001 - evidence must degrade, not execution
                 logger.warning("provenance_reconciliation_failed", exc_info=True)
 
@@ -160,6 +160,180 @@ def get_creative_registry() -> QueueJobReadAdapter:
 
 
 logger = get_logger(__name__)
+
+# --- W12-R1 provenance drain: single-flight, bounded, observable ------------
+#: Per-event-loop single-flight guards: the lifespan startup drain,
+#: per-completion hook drains, and progress re-arms never overlap inside this
+#: process, so two drains cannot interleave SQLite transactions or race the
+#: graph applier. ``asyncio.Lock`` binds to a loop on first *contention*, so
+#: the guard is keyed by the running loop (production has exactly one loop).
+#: Cross-process safety is the store's ``BEGIN IMMEDIATE`` + 30s busy timeout
+#: plus the identity-keyed idempotent graph projection (a duplicate apply
+#: reuses the terminal node instead of creating a second one).
+_provenance_drain_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    WeakKeyDictionary()
+)
+
+
+def _provenance_drain_lock() -> asyncio.Lock:
+    """Return this loop's single-flight drain lock (created on first use)."""
+    loop = asyncio.get_running_loop()
+    lock = _provenance_drain_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _provenance_drain_locks[loop] = lock
+    return lock
+
+
+#: One pass = one ``reconcile_queue_provenance`` call (batch limit 100).
+_PROVENANCE_DRAIN_MAX_PASSES = 20
+#: Wall-clock budget per drain invocation so FastAPI startup stays healthy.
+_PROVENANCE_DRAIN_TIME_BUDGET_S = 5.0
+#: Interval between bounded progress re-arms while backlog remains — a retry
+#: cadence (never a race control), capped so a stuck backlog cannot hot-spin.
+_PROVENANCE_PROGRESS_INTERVAL_S = 2.0
+_PROVENANCE_PROGRESS_MAX_REARMS = 5
+_provenance_progress_tasks: set[asyncio.Task[None]] = set()
+
+
+def _sanitize_drain_errors(errors: tuple[str, ...]) -> list[str]:
+    """Keep ``outbox_id`` + exception class only — never payload-bearing text."""
+    sanitized: list[str] = []
+    for err in errors[:5]:
+        head = err.split(":", 2)
+        sanitized.append(":".join(head[:2]) if len(head) >= 2 else err[:80])
+    return sanitized
+
+
+def _pending_outbox_count(db_path: Path) -> int | None:
+    """Read-only PENDING count for drain honesty; ``None`` if unreadable."""
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM provenance_outbox WHERE status = 'PENDING'"
+        ).fetchone()
+        return int(row[0]) if row else 0
+    except sqlite3.Error:  # noqa: BLE001 - honesty: unknown, never faked as 0
+        return None
+    finally:
+        conn.close()
+
+
+async def _drain_provenance(
+    db_path: Path,
+    *,
+    trigger: str,
+    rearm_depth: int = 0,
+) -> dict[str, object]:
+    """Single-flight, bounded, multi-pass drain of the queue-owned outbox.
+
+    Every invocation emits one structured log line (trigger, passes, scanned,
+    applied, already_applied, failed, pending_remaining, elapsed_ms) — counters
+    only, no payloads or signatures. ``OutboxReconcileReport.failed`` is
+    inspected directly, not only raised exceptions. An empty or
+    non-progressing batch stops the loop (no hot spin); remaining backlog is
+    left honestly ``PENDING`` for the capped progress re-arm.
+    """
+    from nexus_ai_agent.provenance import reconcile_queue_provenance
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    passes = 0
+    scanned = 0
+    applied = 0
+    already_applied = 0
+    failed = 0
+    errors: list[str] = []
+    async with _provenance_drain_lock():
+        for pass_no in range(1, _PROVENANCE_DRAIN_MAX_PASSES + 1):
+            report = await asyncio.to_thread(reconcile_queue_provenance, db_path)
+            passes = pass_no
+            scanned += report.scanned
+            applied += report.applied
+            already_applied += report.already_applied
+            failed += report.failed
+            if report.failed:
+                errors = _sanitize_drain_errors(report.errors)
+                logger.warning(
+                    "provenance_drain_failed_events",
+                    trigger=trigger,
+                    pass_number=pass_no,
+                    failed=report.failed,
+                    errors=errors,
+                )
+            progressed = report.applied + report.already_applied
+            if report.scanned == 0 or progressed == 0:
+                # Empty backlog, or nothing selectable progressed (poison
+                # heads) — stop instead of re-running the same batch.
+                break
+            if loop.time() - started > _PROVENANCE_DRAIN_TIME_BUDGET_S:
+                break
+    stats: dict[str, object] = {
+        "trigger": trigger,
+        "rearm_depth": rearm_depth,
+        "passes": passes,
+        "scanned": scanned,
+        "applied": applied,
+        "already_applied": already_applied,
+        "failed": failed,
+        "errors": errors,
+        "pending_remaining": _pending_outbox_count(db_path),
+        "elapsed_ms": int((loop.time() - started) * 1000),
+    }
+    logger.info("provenance_drain", **stats)
+    return stats
+
+
+def _log_progress_task_done(task: asyncio.Task[None]) -> None:
+    _provenance_progress_tasks.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("provenance_drain_progress_task_failed", exc_info=exc)
+
+
+def _schedule_provenance_progress(db_path: Path, stats: dict[str, object]) -> None:
+    """Re-arm a bounded follow-up drain while backlog remains.
+
+    Fixed interval + capped depth: no infinite hot spin; every round is itself
+    single-flight and time-budgeted. All re-arm tasks are cancelled on
+    lifespan shutdown.
+    """
+    pending = stats.get("pending_remaining")
+    raw_depth = stats.get("rearm_depth", 0)
+    depth = raw_depth if isinstance(raw_depth, int) else 0
+    if not isinstance(pending, int) or pending <= 0:
+        return
+    if depth >= _PROVENANCE_PROGRESS_MAX_REARMS:
+        logger.warning(
+            "provenance_drain_progress_stopped",
+            pending_remaining=pending,
+            depth=depth,
+            note="bounded re-arm cap; backlog stays honestly PENDING for the "
+            "next lifecycle trigger or operator repair",
+        )
+        return
+
+    async def _progress() -> None:
+        await asyncio.sleep(_PROVENANCE_PROGRESS_INTERVAL_S)
+        progress_stats = await _drain_provenance(
+            db_path,
+            trigger=f"{stats.get('trigger', 'unknown')}+progress",
+            rearm_depth=depth + 1,
+        )
+        _schedule_provenance_progress(db_path, progress_stats)
+
+    task = asyncio.get_running_loop().create_task(_progress())
+    _provenance_progress_tasks.add(task)
+    task.add_done_callback(_log_progress_task_done)
+
+
+def _cancel_provenance_progress() -> None:
+    """Cancel every pending progress re-arm (lifespan shutdown path)."""
+    for task in list(_provenance_progress_tasks):
+        task.cancel()
+    _provenance_progress_tasks.clear()
 
 
 @asynccontextmanager
@@ -219,18 +393,20 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
             logger.exception("api_queue_recovery_failed")
             raise RuntimeError("mandatory queue recovery failed") from exc
         # R1 startup drain: replay outbox events committed while this process
-        # was down (or before the completion hook existed) into the durable
-        # graph. Same contract as the bot's startup reconciliation — an
-        # unavailable graph is degraded evidence, never a failed API.
+        # was down into the durable graph — bounded multi-pass with a wall
+        # clock budget (FastAPI startup stays healthy), then a capped progress
+        # re-arm when backlog remains. Same contract as the bot's startup
+        # reconciliation: an unavailable graph is degraded evidence, never a
+        # failed API.
         try:
-            from nexus_ai_agent.provenance import reconcile_queue_provenance
-
-            await asyncio.to_thread(reconcile_queue_provenance, queue.db_path)
+            startup_stats = await _drain_provenance(queue.db_path, trigger="startup")
+            _schedule_provenance_progress(queue.db_path, startup_stats)
         except Exception:  # noqa: BLE001 - evidence plane must not kill the API
             logger.warning("provenance_reconciliation_startup_failed", exc_info=True)
         _app.state.lifespan_startup_complete = True
         yield
     finally:
+        _cancel_provenance_progress()
         _app.state.lifespan_startup_complete = False
         try:
             await diagnostic_executor.shutdown()

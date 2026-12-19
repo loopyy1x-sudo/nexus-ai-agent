@@ -1659,3 +1659,383 @@ async def test_revision_bound_passport_envelope_seals_and_verifies_from_durable_
                 )
     finally:
         settings_module.get_settings.cache_clear()
+
+
+# ---------------------------------------------------------------------------
+# W12-R1 drain matrix (deterministic): overlapping drains, crash windows,
+# multi-batch cross-process recovery, poison starvation, and dependent-tail
+# holding. Synchronization is threading.Event / process join only — never
+# sleep-based race control. All rows use the existing outbox schema.
+# ---------------------------------------------------------------------------
+
+_DRAIN_PROJECT = "proj-drain-matrix"
+
+
+def _enqueue_drain_event(
+    store: object,
+    *,
+    job_id: str,
+    event_type: str,
+    created_at: str,
+    payload: dict[str, object] | None = None,
+    attempt_epoch: int = 0,
+) -> None:
+    from nexus_ai_agent.provenance.outbox import insert_outbox_event_tx
+
+    with store._connection(write=True) as conn:  # noqa: SLF001 - test seam, same as suite
+        insert_outbox_event_tx(
+            conn,
+            event_type=event_type,
+            job_id=job_id,
+            attempt_id=f"att-{job_id}",
+            attempt_epoch=attempt_epoch,
+            payload=payload
+            if payload is not None
+            else {"job_type": "creative_render", "project_id": _DRAIN_PROJECT},
+            created_at=created_at,
+        )
+
+
+def _command_node_count(graph_path: Path, job_id: str) -> int:
+    with sqlite3.connect(graph_path) as conn:
+        return int(
+            conn.execute(
+                "SELECT COUNT(*) FROM nexus_graph_node"
+                " WHERE kind = 'COMMAND' AND identity_json LIKE ?",
+                (f"%{job_id}%",),
+            ).fetchone()[0]
+        )
+
+
+def test_overlapping_drains_project_the_same_event_exactly_once(tmp_path: Path) -> None:
+    """(W12-R1 b) Two drains observe the same pending event: one projection.
+
+    Deterministic interleaving: drain A takes its snapshot and waits, drain B
+    completes a full reconcile, then A replays its stale snapshot. The ack is
+    won by exactly one drainer (attempts stays 1) and the graph holds exactly
+    one logical node — no duplicate publications.
+    """
+    import threading
+
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import OutboxReconciler, ProvenanceOutboxStore
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-overlap.sqlite3"
+    job_id = "job-overlap"
+    store_a = ProvenanceOutboxStore(db_path)
+    _enqueue_drain_event(
+        store_a,
+        job_id=job_id,
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T17:00:00.000001+00:00",
+    )
+    store_b = ProvenanceOutboxStore(db_path)
+    graph_path = creative_graph_db_path(db_path)
+    graph_a = CreativeGraph(graph_path)
+    graph_b = CreativeGraph(graph_path)
+
+    a_listed = threading.Event()
+    b_done = threading.Event()
+    results: dict[str, object] = {}
+
+    def drain_a() -> None:
+        snapshot = store_a.list_pending()
+        results["snapshot_ids"] = [ev.outbox_id for ev in snapshot]
+        a_listed.set()
+        assert b_done.wait(30), "drain B never finished"
+        ev = snapshot[0]
+        payload = json.loads(ev.payload_json)
+        # Replay the stale snapshot exactly as a racing second drainer would.
+        OutboxReconciler(store_a, graph_a)._apply_event(ev, payload)  # noqa: SLF001
+        results["a_marked_applied"] = store_a.mark_applied(ev.outbox_id)
+
+    def drain_b() -> None:
+        assert a_listed.wait(30), "drain A never listed"
+        results["b_report"] = OutboxReconciler(store_b, graph_b).reconcile_pending()
+        b_done.set()
+
+    threads = [threading.Thread(target=drain_a), threading.Thread(target=drain_b)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+        assert not thread.is_alive(), "drain thread hung"
+
+    report = results["b_report"]
+    assert report.applied == 1 and report.failed == 0, report
+    assert results["snapshot_ids"] and len(results["snapshot_ids"]) == 1
+    assert results["a_marked_applied"] is False, "second ack must lose the CAS"
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute("SELECT status, attempts FROM provenance_outbox").fetchone()
+    assert row == ("APPLIED", 1), f"double ack or lost ack: {row}"
+    assert _command_node_count(graph_path, job_id) == 1
+    with sqlite3.connect(graph_path) as conn:
+        execution_count = conn.execute(
+            "SELECT COUNT(*) FROM nexus_graph_node WHERE kind = 'EXECUTION'"
+        ).fetchone()[0]
+    assert int(execution_count) == 1, execution_count
+
+
+def test_crash_between_graph_commit_and_outbox_ack_recovers_idempotently(
+    tmp_path: Path,
+) -> None:
+    """(W12-R1 d) Graph committed, ack lost to a crash → fresh recovery.
+
+    Process A applies the event to the graph and dies before mark_applied.
+    Fresh instances over the same files (process-B semantics) re-drain: the
+    row ends APPLIED and the logical node exists exactly once.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import OutboxReconciler, ProvenanceOutboxStore
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-crash-ack.sqlite3"
+    job_id = "job-crash-ack"
+    store = ProvenanceOutboxStore(db_path)
+    _enqueue_drain_event(
+        store,
+        job_id=job_id,
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T17:10:00.000001+00:00",
+    )
+    graph_path = creative_graph_db_path(db_path)
+
+    # Process A: graph commit happens, then the process dies pre-ack.
+    snapshot = store.list_pending()
+    assert len(snapshot) == 1
+    OutboxReconciler(store, CreativeGraph(graph_path))._apply_event(  # noqa: SLF001
+        snapshot[0], json.loads(snapshot[0].payload_json)
+    )
+    with sqlite3.connect(db_path) as conn:
+        status_before = conn.execute("SELECT status FROM provenance_outbox").fetchone()[0]
+    assert status_before == "PENDING", "crash window must leave the ack unfinished"
+
+    # Process B: fresh interpreter-equivalent instances over the same disk.
+    store_b = ProvenanceOutboxStore(db_path)
+    graph_b = CreativeGraph(graph_path)
+    report = OutboxReconciler(store_b, graph_b).reconcile_pending()
+    assert report.failed == 0, report
+    assert report.applied + report.already_applied == 1, report
+    assert store_b.list_pending() == []
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT status FROM provenance_outbox").fetchone()[0] == "APPLIED"
+    assert _command_node_count(graph_path, job_id) == 1
+
+
+def test_multi_batch_backlog_recovers_from_disk_in_a_fresh_process(tmp_path: Path) -> None:
+    """(W12-R1 e) >100 backlog: process A drains one batch and exits;
+    a real fresh process B finishes the rest from disk with no duplicates.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import OutboxReconciler, ProvenanceOutboxStore
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-multibatch.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    total = 105
+    for index in range(total):
+        _enqueue_drain_event(
+            store,
+            job_id=f"job-mb-{index:03d}",
+            event_type="JOB_COMPLETED",
+            created_at=f"2026-12-19T18:00:00.{index:06d}+00:00",
+        )
+    graph_path = creative_graph_db_path(db_path)
+
+    # Process A: one bounded batch, then "exit" (instances dropped).
+    report_a = OutboxReconciler(store, CreativeGraph(graph_path)).reconcile_pending(limit=100)
+    assert report_a.applied == 100 and report_a.failed == 0, report_a
+    assert store.list_pending(limit=1000).__len__() == 5
+
+    # Process B: a real fresh interpreter over the same durable files.
+    child_script = (
+        "from pathlib import Path\n"
+        "from nexus_ai_agent.provenance.graph import CreativeGraph\n"
+        "from nexus_ai_agent.provenance.outbox import OutboxReconciler, ProvenanceOutboxStore\n"
+        "from nexus_ai_agent.provenance.paths import creative_graph_db_path\n"
+        f"db = Path({str(db_path)!r})\n"
+        "store = ProvenanceOutboxStore(db)\n"
+        "graph = CreativeGraph(creative_graph_db_path(db))\n"
+        "report = OutboxReconciler(store, graph).reconcile_pending(limit=100)\n"
+        "print(report.scanned, report.applied, report.failed)\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", child_script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr
+    scanned, applied, failed = (int(part) for part in proc.stdout.split())
+    assert (scanned, applied, failed) == (5, 5, 0), proc.stdout
+
+    with sqlite3.connect(db_path) as conn:
+        applied_rows = conn.execute(
+            "SELECT COUNT(*) FROM provenance_outbox WHERE status = 'APPLIED'"
+        ).fetchone()[0]
+        pending_rows = conn.execute(
+            "SELECT COUNT(*) FROM provenance_outbox WHERE status = 'PENDING'"
+        ).fetchone()[0]
+    assert applied_rows == total and pending_rows == 0, (applied_rows, pending_rows)
+    with sqlite3.connect(graph_path) as conn:
+        command_nodes = conn.execute(
+            "SELECT COUNT(*) FROM nexus_graph_node WHERE kind = 'COMMAND'"
+        ).fetchone()[0]
+        execution_nodes = conn.execute(
+            "SELECT COUNT(*) FROM nexus_graph_node WHERE kind = 'EXECUTION'"
+        ).fetchone()[0]
+    assert int(command_nodes) == total, command_nodes
+    assert int(execution_nodes) == total, execution_nodes
+
+
+def test_poison_event_never_hogs_the_batch_and_repairs_without_duplicates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(W12-R1 f+g) A poison event coexists with independent later events.
+
+    With batch limit 1 the poison head fails on its pass but never occupies
+    the slot of a healthy later event on the next pass (clean-first
+    selection); it stays honestly PENDING with attempts/last_error — never
+    dropped or fake-acked — applies after repair, and a forced duplicate
+    replay re-projects nothing new.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import OutboxReconciler, ProvenanceOutboxStore
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-poison.sqlite3"
+    poison_job = "job-poison"
+    fresh_jobs = ["job-fresh-1", "job-fresh-2"]
+    store = ProvenanceOutboxStore(db_path)
+    _enqueue_drain_event(
+        store,
+        job_id=poison_job,
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T19:00:00.000001+00:00",
+    )
+    for offset, fresh_job in enumerate(fresh_jobs, start=1):
+        _enqueue_drain_event(
+            store,
+            job_id=fresh_job,
+            event_type="JOB_COMPLETED",
+            created_at=f"2026-12-19T19:00:00.{offset:06d}+00:00",
+        )
+    graph_path = creative_graph_db_path(db_path)
+    graph = CreativeGraph(graph_path)
+
+    real_put = CreativeGraph.put_node
+    defect = {"active": True}
+
+    def selective_put(self: object, kind: str, identity: dict[str, object], **kwargs: object):
+        if defect["active"] and identity.get("job_id") == poison_job:
+            raise RuntimeError("simulated graph defect for the poison identity only")
+        return real_put(self, kind, identity, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(CreativeGraph, "put_node", selective_put)
+    reconciler = OutboxReconciler(store, graph)
+
+    # Pass 1: poison is the clean, earliest row — it is tried first and fails.
+    first = reconciler.reconcile_pending(limit=1)
+    assert first.scanned == 1 and first.failed == 1 and first.applied == 0, first
+    # (g) The independent later event is selected on the NEXT limit-1 pass
+    # even though the poison head is still pending — no batch hogging.
+    second = reconciler.reconcile_pending(limit=1)
+    assert second.applied == 1 and second.failed == 0, second
+    third = reconciler.reconcile_pending(limit=1)
+    assert third.applied == 1 and third.failed == 0, third
+
+    # The poison row is retried, still fails, and stays honestly PENDING.
+    fourth = reconciler.reconcile_pending(limit=1)
+    assert fourth.failed == 1 and fourth.applied == 0, fourth
+    rows = {ev.job_id: ev for ev in store.list_all()}
+    poison_row = rows[poison_job]
+    assert poison_row.status == "PENDING", poison_row.status
+    assert poison_row.attempts == 2, poison_row.attempts
+    assert poison_row.last_error and "simulated graph defect" in poison_row.last_error
+    assert all(rows[job].status == "APPLIED" for job in fresh_jobs)
+
+    # (f) Repair → the poison applies; forced duplicate replay adds nothing.
+    defect["active"] = False
+    repaired = reconciler.reconcile_pending(limit=1)
+    assert repaired.applied == 1 and repaired.failed == 0, repaired
+    assert store.list_pending() == []
+    assert _command_node_count(graph_path, poison_job) == 1
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE provenance_outbox SET status = 'PENDING', applied_at = NULL WHERE job_id = ?",
+            (poison_job,),
+        )
+    replay = reconciler.reconcile_pending(limit=1)
+    assert replay.failed == 0, replay
+    assert replay.applied + replay.already_applied == 1, replay
+    assert _command_node_count(graph_path, poison_job) == 1, "duplicate replay projected twice"
+    with sqlite3.connect(graph_path) as conn:
+        execution_count = conn.execute(
+            "SELECT COUNT(*) FROM nexus_graph_node WHERE kind = 'EXECUTION'"
+            " AND identity_json LIKE ?",
+            (f"%{poison_job}%",),
+        ).fetchone()[0]
+    assert int(execution_count) == 1, execution_count
+
+
+def test_failing_predecessor_holds_its_dependent_tail_until_repair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(W12-R1) A failing head holds its same-job tail — no dependent
+    reordering — while the chain applies in order after repair.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import OutboxReconciler, ProvenanceOutboxStore
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-chain.sqlite3"
+    chain_job = "job-chain"
+    store = ProvenanceOutboxStore(db_path)
+    _enqueue_drain_event(
+        store,
+        job_id=chain_job,
+        event_type="ATTEMPT_RESERVED",
+        created_at="2026-12-19T19:30:00.000001+00:00",
+    )
+    _enqueue_drain_event(
+        store,
+        job_id=chain_job,
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T19:30:00.000002+00:00",
+    )
+    graph_path = creative_graph_db_path(db_path)
+    graph = CreativeGraph(graph_path)
+
+    real_put = CreativeGraph.put_node
+    defect = {"active": True}
+
+    def selective_put(self: object, kind: str, identity: dict[str, object], **kwargs: object):
+        if defect["active"] and identity.get("job_id") == chain_job:
+            raise RuntimeError("simulated chain-head defect")
+        return real_put(self, kind, identity, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(CreativeGraph, "put_node", selective_put)
+    reconciler = OutboxReconciler(store, graph)
+
+    head_attempt = reconciler.reconcile_pending(limit=1)
+    assert head_attempt.failed == 1 and head_attempt.applied == 0, head_attempt
+    eligible = store.list_pending(limit=10)
+    assert [ev.event_type for ev in eligible] == ["ATTEMPT_RESERVED"], (
+        "the dependent tail must be held while its predecessor is failing",
+    )
+
+    defect["active"] = False
+    repair_first = reconciler.reconcile_pending(limit=10)
+    assert repair_first.applied == 1 and repair_first.failed == 0, repair_first
+    repair_second = reconciler.reconcile_pending(limit=10)
+    assert repair_second.applied == 1 and repair_second.failed == 0, repair_second
+    assert store.list_pending() == []
+    assert _command_node_count(graph_path, chain_job) == 1
+    with sqlite3.connect(graph_path) as conn:
+        execution_count = conn.execute(
+            "SELECT COUNT(*) FROM nexus_graph_node WHERE kind = 'EXECUTION'"
+            " AND identity_json LIKE ?",
+            (f"%{chain_job}%",),
+        ).fetchone()[0]
+    assert int(execution_count) == 1, execution_count

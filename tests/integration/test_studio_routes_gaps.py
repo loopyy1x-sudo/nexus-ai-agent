@@ -762,6 +762,11 @@ async def test_http_lifecycle_drains_its_own_provenance_outbox_without_test_owne
                 await asyncio.wait_for(_terminal(), timeout=30)
                 status = (await queue.get_status(job_id)).value
                 assert status == "completed", await queue.get_result(job_id)
+                result = await queue.get_result(job_id)
+                assert result and result["operation"] == "timeline.trim"
+                artifact = Path(str(result["artifact_path"]))
+                output_digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+                assert result["sha256"] == f"sha256:{output_digest}"
 
                 # The R1 assertion: the outbox reaches zero PENDING with every
                 # event APPLIED — written only by the composition root's
@@ -781,16 +786,267 @@ async def test_http_lifecycle_drains_its_own_provenance_outbox_without_test_owne
 
                 pending, applied = await asyncio.wait_for(_outbox_drained(), timeout=30)
                 assert pending == 0, "the automatic drain left PENDING evidence behind"
-                assert applied >= 3, applied
+
+                # Exact event identity — a dropped or duplicated publication
+                # fails here (deterministic outbox ids, one attempt, all
+                # APPLIED, exactly three rows in durable insertion order).
+                from nexus_ai_agent.jobs.creative_passport import attempt_id as creative_attempt_id
+                from nexus_ai_agent.provenance.outbox import (
+                    OUTBOX_EVENT_ATTEMPT_RESERVED,
+                    OUTBOX_EVENT_ATTEMPT_VERIFIED,
+                    OUTBOX_EVENT_JOB_COMPLETED,
+                    make_outbox_id,
+                )
+
+                expected_types = [
+                    OUTBOX_EVENT_ATTEMPT_RESERVED,
+                    OUTBOX_EVENT_ATTEMPT_VERIFIED,
+                    OUTBOX_EVENT_JOB_COMPLETED,
+                ]
+                with closing(sqlite3.connect(queue.db_path)) as conn:
+                    outbox_rows = conn.execute(
+                        "SELECT outbox_id, event_type, job_id, attempt_id,"
+                        " attempt_epoch, status FROM provenance_outbox ORDER BY rowid"
+                    ).fetchall()
+                assert len(outbox_rows) == 3, outbox_rows
+                assert [row[1] for row in outbox_rows] == expected_types, outbox_rows
+                for outbox_id, event_type, row_job, attempt, epoch, row_status in outbox_rows:
+                    assert row_job == job_id, outbox_rows
+                    assert outbox_id == make_outbox_id(job_id, 1, event_type), outbox_rows
+                    assert attempt == creative_attempt_id(job_id, 1), outbox_rows
+                    assert int(epoch) == 1, outbox_rows
+                    assert row_status == "APPLIED", outbox_rows
+
+                # Input AssetVersion: the admission-registered bytes are the
+                # source bytes, registered exactly once.
+                with closing(sqlite3.connect(tmp_path / "app.sqlite")) as conn:
+                    input_rows = conn.execute(
+                        "SELECT version_id, content_sha256, size_bytes FROM assetversion"
+                        " WHERE content_sha256 = ?",
+                        (source_digest,),
+                    ).fetchall()
+                assert len(input_rows) == 1, input_rows
+                input_version_id = str(input_rows[0][0])
+                assert input_version_id.startswith("source_version_"), input_rows
+                assert str(input_rows[0][1]) == source_digest, input_rows
+                assert int(input_rows[0][2]) == source.stat().st_size, input_rows
+
+                # Output continuity: binding row, persisted AssetVersion, and
+                # measured bytes all carry the same identity.
+                from nexus_ai_agent.creative.project_state.store import (
+                    SqlArtifactBindingStore,
+                )
+
+                bindings = await SqlArtifactBindingStore().list_for_revision(
+                    PROJECT, revision.revision_id
+                )
+                assert len(bindings) == 1, bindings
+                bound = bindings[0]
+                assert bound.job_id == job_id
+                assert bound.artifact_id == f"sha256:{output_digest}"
+                assert bound.artifact_version_id
+                with closing(sqlite3.connect(tmp_path / "app.sqlite")) as conn:
+                    output_row = conn.execute(
+                        "SELECT content_sha256, size_bytes FROM assetversion WHERE version_id = ?",
+                        (bound.artifact_version_id,),
+                    ).fetchone()
+                assert output_row == (output_digest, artifact.stat().st_size), output_row
+
+                # Graph projection: exact node/edge inventory for this job —
+                # one COMMAND, one EXECUTION, one output ARTIFACT, one input
+                # asset node, one derivation edge. Duplicates fail the counts.
+                from nexus_ai_agent.provenance.graph import edge_identity, node_identity
 
                 graph_path = creative_graph_db_path(queue.db_path)
                 assert graph_path.exists(), "the automatic drain must create the durable graph"
                 graph = CreativeGraph(graph_path)
-                nodes = graph.nodes_for_project(PROJECT)
-                assert any(node.kind == "ARTIFACT" for node in nodes), [n.kind for n in nodes]
-                assert len(nodes) >= 3, [n.kind for n in nodes]
+                command_node = graph.get_node(node_identity("COMMAND", {"job_id": job_id}))
+                execution_node = graph.get_node(
+                    node_identity("EXECUTION", {"job_id": job_id, "attempt_epoch": 1})
+                )
+                artifact_node = graph.get_node(
+                    node_identity(
+                        "ARTIFACT",
+                        {
+                            "job_id": job_id,
+                            "attempt_epoch": 1,
+                            "content_digest": f"sha256:{output_digest}",
+                        },
+                    )
+                )
+                input_asset_node = graph.get_node(
+                    node_identity(
+                        "ARTIFACT",
+                        {"project_id": PROJECT, "asset_version_id": input_version_id},
+                    )
+                )
+                assert command_node is not None, "COMMAND projection missing"
+                assert execution_node is not None, "EXECUTION projection missing"
+                assert execution_node.payload.get("attempt_id") == creative_attempt_id(job_id, 1)
+                assert artifact_node is not None, "output ARTIFACT projection missing"
+                assert artifact_node.payload.get("artifact_sha256") == output_digest
+                assert (
+                    artifact_node.payload.get("output_asset_version_id")
+                    == bound.artifact_version_id
+                )
+                assert artifact_node.payload.get("input_asset_version_ids") == [input_version_id]
+                assert input_asset_node is not None, "input asset projection missing"
+                derivation = graph.get_edge(
+                    edge_identity(
+                        "ARTIFACT_DERIVED_FROM", input_asset_node.node_id, artifact_node.node_id
+                    )
+                )
+                assert derivation is not None, "input→output derivation edge missing"
+                with closing(sqlite3.connect(graph_path)) as conn:
+                    command_count = conn.execute(
+                        "SELECT COUNT(*) FROM nexus_graph_node"
+                        " WHERE kind = 'COMMAND' AND identity_json LIKE ?",
+                        (f"%{job_id}%",),
+                    ).fetchone()[0]
+                    execution_count = conn.execute(
+                        "SELECT COUNT(*) FROM nexus_graph_node"
+                        " WHERE kind = 'EXECUTION' AND identity_json LIKE ?",
+                        (f"%{job_id}%",),
+                    ).fetchone()[0]
+                    artifact_count = conn.execute(
+                        "SELECT COUNT(*) FROM nexus_graph_node"
+                        " WHERE kind = 'ARTIFACT' AND payload_json LIKE ?",
+                        (f'%"{job_id}"%',),
+                    ).fetchone()[0]
+                    derivation_count = conn.execute(
+                        "SELECT COUNT(*) FROM nexus_graph_edge"
+                        " WHERE relation = 'ARTIFACT_DERIVED_FROM' AND src = ? AND dst = ?",
+                        (input_asset_node.node_id, artifact_node.node_id),
+                    ).fetchone()[0]
+                assert command_count == 1, command_count
+                assert execution_count == 1, execution_count
+                assert artifact_count == 1, artifact_count
+                assert derivation_count == 1, derivation_count
     finally:
         settings.get_settings.cache_clear()
+
+
+async def test_drain_single_flight_serializes_a_completion_behind_an_active_startup_drain(
+    tmp_path: Path,
+) -> None:
+    """(W12-R1 c) Overlapping drain triggers are serialized, never concurrent.
+
+    The lifespan startup drain holds the single-flight lock; a completion-hook
+    drain that arrives during it must wait and then observe the same durable
+    projection — exactly one graph node for the event, zero duplicates.
+    """
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.provenance.outbox import (
+        ProvenanceOutboxStore,
+        insert_outbox_event_tx,
+    )
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "jobs-sidecar-sf.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    with store._connection(write=True) as conn:
+        insert_outbox_event_tx(
+            conn,
+            event_type="JOB_COMPLETED",
+            job_id="job-single-flight",
+            attempt_id="att-sf-1",
+            attempt_epoch=1,
+            payload={"job_type": "creative_render", "project_id": "proj-sf"},
+            created_at="2026-12-19T16:00:00.000001+00:00",
+        )
+
+    # Simulate the lifespan startup drain already owning the single-flight lock.
+    drain_lock = app_module._provenance_drain_lock()
+    await drain_lock.acquire()
+    hook_drain = asyncio.create_task(app_module._drain_provenance(db_path, trigger="job_finished"))
+    await asyncio.sleep(0)  # loop yield only — the assertion below is decided
+    # by the held lock, not by timing: a lock-waiter can never be done.
+    assert not hook_drain.done(), "completion drain must wait for the active drain"
+    drain_lock.release()
+    stats = await asyncio.wait_for(hook_drain, timeout=30)
+    assert stats["applied"] == 1, stats
+    assert stats["pending_remaining"] == 0, stats
+    with closing(sqlite3.connect(creative_graph_db_path(db_path))) as conn:
+        command_count = conn.execute(
+            "SELECT COUNT(*) FROM nexus_graph_node WHERE kind = 'COMMAND'"
+        ).fetchone()[0]
+    assert command_count == 1, command_count
+
+
+async def test_shutdown_cancelling_an_active_drain_leaves_durable_state_honest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(W12-R1 h) Cancelling a drain mid-flight (shutdown) fakes nothing.
+
+    The row stays honestly PENDING (reconcile never returned → no ack), the
+    single-flight lock is released through cancellation unwinding, the
+    orphaned worker thread is joined deterministically, and a fresh drain —
+    as a fresh process would — completes the backlog from disk.
+    """
+    import threading
+
+    import nexus_ai_agent.provenance as provenance_module
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.provenance.outbox import (
+        ProvenanceOutboxStore,
+        insert_outbox_event_tx,
+    )
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "jobs-sidecar-cancel.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    with store._connection(write=True) as conn:
+        insert_outbox_event_tx(
+            conn,
+            event_type="JOB_COMPLETED",
+            job_id="job-cancelled-drain",
+            attempt_id="att-cancel-1",
+            attempt_epoch=1,
+            payload={"job_type": "creative_render", "project_id": "proj-cancel"},
+            created_at="2026-12-19T16:10:00.000001+00:00",
+        )
+
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    real_reconcile = provenance_module.reconcile_queue_provenance
+    calls = {"count": 0}
+
+    def blocking_reconcile(queue_db_path: object, *args: object, **kwargs: object) -> object:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            entered.set()
+            release.wait(30)
+        try:
+            return real_reconcile(queue_db_path, *args, **kwargs)  # type: ignore[arg-type]
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(provenance_module, "reconcile_queue_provenance", blocking_reconcile)
+    drain = asyncio.create_task(app_module._drain_provenance(db_path, trigger="startup"))
+    # Deterministic join on thread-safe events — no sleep-based race control.
+    entered_reached = await asyncio.to_thread(entered.wait, 10.0)
+    assert entered_reached, "drain never reached the reconcile call"
+    drain.cancel()  # lifespan shutdown cancels the active drain
+    with pytest.raises(asyncio.CancelledError):
+        await drain
+    assert app_module._provenance_drain_lock().locked() is False, "lock leaked after cancel"
+    # No fake ack: reconcile never returned, so the row is still PENDING.
+    assert len(store.list_pending()) == 1, store.list_all()
+    # Release and join the orphaned worker thread deterministically.
+    release.set()
+    joined = await asyncio.to_thread(finished.wait, 30.0)
+    assert joined, "orphaned reconcile thread never finished"
+    monkeypatch.setattr(provenance_module, "reconcile_queue_provenance", real_reconcile)
+    # Fresh drain (fresh-process semantics) completes whatever remains from
+    # disk; either the orphan or this drain applied it — never both twice.
+    stats = await app_module._drain_provenance(db_path, trigger="startup")
+    assert stats["pending_remaining"] == 0, stats
+    with closing(sqlite3.connect(creative_graph_db_path(db_path))) as conn:
+        command_count = conn.execute(
+            "SELECT COUNT(*) FROM nexus_graph_node WHERE kind = 'COMMAND'"
+        ).fetchone()[0]
+    assert command_count == 1, command_count
 
 
 async def test_submission_refusal_envelopes_are_typed_and_enqueue_nothing(
