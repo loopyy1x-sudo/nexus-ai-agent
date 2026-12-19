@@ -155,3 +155,223 @@ def test_canonical_rate_constants() -> None:
     assert RATE_48000 == 48000
     assert RATE_96000 == 96000
     assert RATE_30 == 30
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_time_range_union_mixed_grid_touching_is_exact_and_symmetric(reverse: bool) -> None:
+    a = TimeRange(
+        RationalTime(0, Fraction(1, 24)),
+        RationalTime(1, Fraction(1, 24)),
+    )
+    b = TimeRange(
+        RationalTime(2000, Fraction(1, 48000)),
+        RationalTime(1, Fraction(1, 48000)),
+    )
+    assert a.end.seconds == b.start.seconds == Fraction(1, 24)
+    assert a.end != b.start
+
+    first, second = (b, a) if reverse else (a, b)
+    result = first.union(second)
+    assert (result.start.seconds, result.end.seconds, result.duration.seconds) == (
+        Fraction(0),
+        Fraction(2001, 48000),
+        Fraction(667, 16000),
+    )
+    assert result.duration.time_base == Fraction(1, 48000)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_time_range_union_mixed_grid_positive_audio_sample_gap_is_refused(
+    reverse: bool,
+) -> None:
+    a = TimeRange(RationalTime(0, Fraction(1, 24)), RationalTime(1, Fraction(1, 24)))
+    b = TimeRange(
+        RationalTime(2001, Fraction(1, 48000)),
+        RationalTime(1, Fraction(1, 48000)),
+    )
+    assert b.start.seconds - a.end.seconds == Fraction(1, 48000)
+    first, second = (b, a) if reverse else (a, b)
+    with pytest.raises(RationalTimeError):
+        first.union(second)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_time_range_union_same_grid_one_tick_gap_is_refused(reverse: bool) -> None:
+    a = TimeRange(RationalTime(0, FPS24_BASE), RationalTime(12, FPS24_BASE))
+    b = TimeRange(RationalTime(13, FPS24_BASE), RationalTime(1, FPS24_BASE))
+    first, second = (b, a) if reverse else (a, b)
+    with pytest.raises(RationalTimeError):
+        first.union(second)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("empty_tick", "should_union"),
+    [(0, True), (2000, True), (1000, False), (-1, False), (2001, False)],
+)
+def test_time_range_union_positioned_empty_policy(
+    reverse: bool, empty_tick: int, should_union: bool
+) -> None:
+    a = TimeRange(RationalTime(0, Fraction(1, 24)), RationalTime(1, Fraction(1, 24)))
+    empty = TimeRange(
+        RationalTime(empty_tick, Fraction(1, 48000)),
+        RationalTime(0, Fraction(1, 48000)),
+    )
+    first, second = (empty, a) if reverse else (a, empty)
+    if should_union:
+        result = first.union(second)
+        assert (result.start.seconds, result.end.seconds, result.duration.seconds) == (
+            Fraction(0),
+            Fraction(1, 24),
+            Fraction(1, 24),
+        )
+    else:
+        with pytest.raises(RationalTimeError):
+            first.union(second)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_time_range_union_colocated_empty_ranges_on_different_grids(reverse: bool) -> None:
+    a = TimeRange(RationalTime(1, Fraction(1, 24)), RationalTime(0, Fraction(1, 24)))
+    b = TimeRange(
+        RationalTime(2000, Fraction(1, 48000)),
+        RationalTime(0, Fraction(1, 48000)),
+    )
+    first, second = (b, a) if reverse else (a, b)
+    result = first.union(second)
+    assert result.start.seconds == result.end.seconds == Fraction(1, 24)
+    assert result.duration.seconds == 0
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_time_range_union_distinct_empty_positions_remain_refused(reverse: bool) -> None:
+    a = TimeRange(RationalTime(0, Fraction(1, 24)), RationalTime(0, Fraction(1, 24)))
+    b = TimeRange(
+        RationalTime(1, Fraction(1, 48000)),
+        RationalTime(0, Fraction(1, 48000)),
+    )
+    first, second = (b, a) if reverse else (a, b)
+    with pytest.raises(RationalTimeError):
+        first.union(second)
+
+
+def test_time_range_union_mixed_grid_overlap_containment_and_identity() -> None:
+    whole = TimeRange(RationalTime(0, Fraction(1, 24)), RationalTime(1, Fraction(1, 24)))
+    identical = TimeRange(
+        RationalTime(0, Fraction(1, 48000)),
+        RationalTime(2000, Fraction(1, 48000)),
+    )
+    contained = TimeRange(
+        RationalTime(1000, Fraction(1, 48000)),
+        RationalTime(500, Fraction(1, 48000)),
+    )
+    partial = TimeRange(
+        RationalTime(1000, Fraction(1, 48000)),
+        RationalTime(2000, Fraction(1, 48000)),
+    )
+
+    for left, right, expected_end in (
+        (whole, identical, Fraction(1, 24)),
+        (whole, contained, Fraction(1, 24)),
+        (whole, partial, Fraction(1, 16)),
+    ):
+        forward = left.union(right)
+        backward = right.union(left)
+        assert (forward.start.seconds, forward.end.seconds) == (Fraction(0), expected_end)
+        assert (backward.start.seconds, backward.end.seconds) == (Fraction(0), expected_end)
+        assert forward.duration.seconds == backward.duration.seconds
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_time_range_union_negative_and_zero_crossing_mixed_grid(reverse: bool) -> None:
+    left = TimeRange(RationalTime(-1, Fraction(1, 24)), RationalTime(1, Fraction(1, 24)))
+    right = TimeRange(RationalTime(0, Fraction(1, 48000)), RationalTime(1, Fraction(1, 48000)))
+    first, second = (right, left) if reverse else (left, right)
+    result = first.union(second)
+    assert result.start.seconds == Fraction(-1, 24)
+    assert result.end.seconds == Fraction(1, 48000)
+    assert result.duration.seconds == Fraction(2001, 48000)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_time_range_union_large_exact_mixed_grid_endpoints(reverse: bool) -> None:
+    n = 2**53 + 123
+    left = TimeRange(RationalTime(n, Fraction(1)), RationalTime(1, Fraction(1)))
+    right = TimeRange(
+        RationalTime((n + 1) * 48000, Fraction(1, 48000)),
+        RationalTime(1, Fraction(1, 48000)),
+    )
+    first, second = (right, left) if reverse else (left, right)
+    result = first.union(second)
+    assert result.start.seconds == n
+    assert result.end.seconds == Fraction(n + 1) + Fraction(1, 48000)
+    assert result.duration.seconds == Fraction(48001, 48000)
+
+
+def test_time_range_union_rejects_exact_gap_collapsed_by_float() -> None:
+    n = 2**53
+    left = TimeRange(RationalTime(n - 1, Fraction(1)), RationalTime(1, Fraction(1)))
+    right = TimeRange(
+        RationalTime(n * 48000 + 1, Fraction(1, 48000)),
+        RationalTime(1, Fraction(1, 48000)),
+    )
+    assert right.start.seconds - left.end.seconds == Fraction(1, 48000)
+    assert float(left.end.seconds) == float(right.start.seconds)
+    with pytest.raises(RationalTimeError):
+        left.union(right)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_time_range_union_ntsc_frame_audio_sample_contacts(reverse: bool) -> None:
+    cases = (
+        (Fraction(1001, 24000), 1, 2002),
+        (Fraction(1001, 30000), 5, 8008),
+        (Fraction(1001, 60000), 5, 4004),
+    )
+    for frame_base, frames, samples in cases:
+        video = TimeRange(RationalTime(0, frame_base), RationalTime(frames, frame_base))
+        audio = TimeRange(
+            RationalTime(samples, Fraction(1, 48000)),
+            RationalTime(1, Fraction(1, 48000)),
+        )
+        assert video.end.seconds == audio.start.seconds
+        first, second = (audio, video) if reverse else (video, audio)
+        result = first.union(second)
+        assert result.start.seconds == 0
+        assert result.end.seconds == Fraction(samples + 1, 48000)
+        assert result.duration.seconds == Fraction(samples + 1, 48000)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_time_range_union_coprime_grid_denominators(reverse: bool) -> None:
+    video = TimeRange(RationalTime(0, Fraction(1, 44101)), RationalTime(44101, Fraction(1, 44101)))
+    audio = TimeRange(
+        RationalTime(48000, Fraction(1, 48000)),
+        RationalTime(1, Fraction(1, 48000)),
+    )
+    assert video.end.seconds == audio.start.seconds == 1
+    first, second = (audio, video) if reverse else (video, audio)
+    result = first.union(second)
+    assert result.start.seconds == 0
+    assert result.end.seconds == Fraction(48001, 48000)
+    assert result.duration.seconds == Fraction(48001, 48000)
+
+
+def test_time_range_union_preserves_structural_equality_hash_and_keys() -> None:
+    frame_time = RationalTime(1, Fraction(1, 24))
+    sample_time = RationalTime(2000, Fraction(1, 48000))
+    assert frame_time.seconds == sample_time.seconds
+    assert frame_time != sample_time
+    assert len({frame_time, sample_time}) == 2
+    assert {frame_time: "frame", sample_time: "sample"} == {
+        frame_time: "frame",
+        sample_time: "sample",
+    }
+
+    a = TimeRange(RationalTime(0, Fraction(1, 24)), RationalTime(1, Fraction(1, 24)))
+    result = a.union(a)
+    assert (result.start.seconds, result.end.seconds, result.duration.seconds) == (
+        a.start.seconds,
+        a.end.seconds,
+        a.duration.seconds,
+    )

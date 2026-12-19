@@ -178,7 +178,9 @@ class TimeRange:
 
     def union(self, other: TimeRange) -> TimeRange:
         """The exact union, or raise when a gap separates the ranges."""
-        touching = self.end == other.start or other.end == self.start
+        touching = (
+            self.end.seconds == other.start.seconds or other.end.seconds == self.start.seconds
+        )
         if self.overlap(other) is None and not touching:
             raise RationalTimeError("cannot union disjoint ranges without a gap")
         start = self.start if self.start <= other.start else other.start
