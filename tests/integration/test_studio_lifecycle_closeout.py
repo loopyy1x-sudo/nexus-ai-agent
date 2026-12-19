@@ -1648,6 +1648,121 @@ async def test_revision_bound_passport_envelope_seals_and_verifies_from_durable_
                         altered, key_ring=key_ring, durable_graph=CreativeGraph(graph_path)
                     )
 
+                # F2. W12-R4 remaining negative bindings: wrong winning
+                # attempt / epoch / job, foreign project scope, absent
+                # provenance node, divergent verification proof, invalid
+                # envelope shape, and unavailable durable facts — each a
+                # typed refusal against the unchanged graph.
+                with pytest.raises(PassportRevisionLinkError, match="attempt_id"):
+                    linker.verify_passport_revision_link(
+                        linker.seal_revision_passport(
+                            replace(envelope, attempt_id="att-not-the-winner"), key_ring
+                        ),
+                        key_ring=key_ring,
+                        durable_graph=CreativeGraph(graph_path),
+                    )
+                with pytest.raises(PassportRevisionLinkError, match="attempt_epoch"):
+                    linker.verify_passport_revision_link(
+                        linker.seal_revision_passport(
+                            replace(envelope, attempt_epoch=int(envelope.attempt_epoch) + 1),
+                            key_ring,
+                        ),
+                        key_ring=key_ring,
+                        durable_graph=CreativeGraph(graph_path),
+                    )
+                with pytest.raises(PassportRevisionLinkError, match="job_id"):
+                    linker.verify_passport_revision_link(
+                        linker.seal_revision_passport(
+                            replace(envelope, job_id="job-not-the-durable-one"), key_ring
+                        ),
+                        key_ring=key_ring,
+                        durable_graph=CreativeGraph(graph_path),
+                    )
+                with pytest.raises(PassportRevisionLinkError, match="is not an input of"):
+                    linker.verify_passport_revision_link(
+                        linker.seal_revision_passport(
+                            replace(envelope, project_id="proj-foreign-scope"), key_ring
+                        ),
+                        key_ring=key_ring,
+                        durable_graph=CreativeGraph(graph_path),
+                    )
+                with pytest.raises(PassportRevisionLinkError, match="not in the durable graph"):
+                    linker.verify_passport_revision_link(
+                        linker.seal_revision_passport(
+                            replace(envelope, provenance_node_id="node-absent-from-graph"),
+                            key_ring,
+                        ),
+                        key_ring=key_ring,
+                        durable_graph=CreativeGraph(graph_path),
+                    )
+                with pytest.raises(PassportRevisionLinkError, match="verification_proof_digest"):
+                    linker.verify_passport_revision_link(
+                        linker.seal_revision_passport(
+                            replace(
+                                envelope,
+                                verification_proof_digest="sha256:" + "f" * 64,
+                            ),
+                            key_ring,
+                        ),
+                        key_ring=key_ring,
+                        durable_graph=CreativeGraph(graph_path),
+                    )
+                with pytest.raises(PassportRevisionLinkError, match="job_id must be"):
+                    replace(envelope, job_id="")
+                with pytest.raises(PassportRevisionLinkError, match="sorted"):
+                    replace(
+                        envelope,
+                        input_asset_version_ids=tuple(reversed(envelope.input_asset_version_ids))
+                        if len(envelope.input_asset_version_ids) > 1
+                        else ("b", "a"),
+                    )
+                # Temporarily unavailable durable facts (graph store absent):
+                # typed refusal, never a silent pass.
+                with pytest.raises(PassportRevisionLinkError, match="not in the durable graph"):
+                    linker.verify_passport_revision_link(
+                        sealed,
+                        key_ring=key_ring,
+                        durable_graph=CreativeGraph(tmp_path / "absent-facts.sqlite3"),
+                    )
+
+                # F3. W12-R4 read-path reissue guard: verification, passport
+                # rebuild from durable facts and lineage reads are pure —
+                # NOT ONE additional seal may be produced (a read that
+                # re-issued the authoritative envelope would show here).
+                real_seal_for_reads = linker.seal_revision_passport
+                seal_calls = {"count": 0}
+
+                def counting_seal(env, ring):  # noqa: ANN001 - instrumentation
+                    seal_calls["count"] += 1
+                    return real_seal_for_reads(env, ring)
+
+                linker.seal_revision_passport = counting_seal  # type: ignore[method-assign]
+                try:
+                    for _ in range(2):
+                        assert (
+                            linker.verify_passport_revision_link(
+                                sealed,
+                                key_ring=key_ring,
+                                durable_graph=CreativeGraph(graph_path),
+                            )
+                            is True
+                        )
+                    rebuilt = PassportBuilder(journal, queue).build(job_id)
+                    assert rebuilt.status is PassportStatus.VERIFIED, rebuilt.status
+                    lineage_reads = PassportBuilder._lineage_binding(facts)  # noqa: SLF001
+                    assert lineage_reads["attempt_id"] == envelope.attempt_id
+                    assert graph.get_node(artifact_node_id) is not None
+                finally:
+                    del linker.seal_revision_passport
+                assert seal_calls["count"] == 0, f"read paths must never re-seal: {seal_calls}"
+                # The original seal still verifies after every read.
+                assert (
+                    linker.verify_passport_revision_link(
+                        sealed, key_ring=key_ring, durable_graph=CreativeGraph(graph_path)
+                    )
+                    is True
+                )
+
                 # G. The graph survived every refusal untouched.
                 assert graph.get_node(artifact_node_id) is not None
                 assert graph.get_node(asset_node_id) is not None
