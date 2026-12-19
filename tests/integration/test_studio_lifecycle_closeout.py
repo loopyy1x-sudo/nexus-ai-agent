@@ -1520,9 +1520,22 @@ async def test_revision_bound_passport_envelope_seals_and_verifies_from_durable_
                 # C. Reconcile the queue outbox into the durable graph — the
                 # production bridge and its sidecar-convention graph path: the
                 # ARTIFACT node, the input asset node, and the derivation edge.
+                # Since R1 the composition root drains its own outbox
+                # automatically (completion hook + lifespan startup), so this
+                # manual bridge call may legitimately find everything already
+                # applied — what must never happen is unapplied or failed
+                # evidence, and the graph facts below are drain-agnostic.
                 report = reconcile_queue_provenance(queue.db_path)
-                assert report.applied >= 3, report
                 assert report.failed == 0, report
+                # R1's automatic drain (completion hook) may be running
+                # concurrently with this manual bridge call, so the counters
+                # can split between applied/already_applied. The durable
+                # invariant is drain-agnostic: zero PENDING evidence remains.
+                with sqlite3.connect(queue.db_path) as conn:
+                    pending_left = conn.execute(
+                        "SELECT COUNT(*) FROM provenance_outbox WHERE status = 'PENDING'"
+                    ).fetchone()[0]
+                assert int(pending_left) == 0, report
                 graph_path = creative_graph_db_path(queue.db_path)
                 graph = CreativeGraph(graph_path)
                 # Top-level confirm mutations are lost to the queue's shallow

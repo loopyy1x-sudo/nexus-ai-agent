@@ -608,6 +608,191 @@ async def test_production_composition_pins_revision_and_reads_job_after_lifespan
         settings.get_settings.cache_clear()
 
 
+async def test_http_lifecycle_drains_its_own_provenance_outbox_without_test_owned_calls(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """R1 / W12-R1: the signed HTTP lifecycle projects provenance automatically.
+
+    This test never imports or calls ``reconcile_queue_provenance`` — the only
+    drains are the composition root's completion hook and its lifespan startup
+    drain (``api/app.py``). The durable graph rows asserted here therefore
+    prove the PRODUCTION wiring, not a test-owned reconciliation call.
+    """
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.config import settings
+    from nexus_ai_agent.creative.project_state.store import SqlProjectRevisionStore
+    from nexus_ai_agent.creative.slideshow.ffmpeg import resolve_ffmpeg_bin
+    from nexus_ai_agent.creative.studio.models import (
+        AssetRecord,
+        Clip,
+        MediaRef,
+        Project,
+        Timeline,
+        TimeRangeUS,
+        Track,
+    )
+    from nexus_ai_agent.provenance import CreativeGraph
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+    from nexus_ai_agent.storage.migrations import ensure_startup_schema
+
+    for key, value in {
+        "NEXUS_DB_PATH": str(tmp_path / "app.sqlite"),
+        "NEXUS_STUDIO_PROJECT_IDS": PROJECT,
+        "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "0",
+        "NEXUS_API_HMAC_KEY": HMAC_KEY,
+        "NEXUS_DASHBOARD_TOKEN": DASHBOARD_TOKEN,
+        "NEXUS_STUDIO_WORKSPACE": str(tmp_path / "studio-workspace"),
+        "NEXUS_STUDIO_SIGNING_KEY": "wave7-signing-key-" + "0" * 47,
+        "CREATIVE_TEMP_DIR": str(tmp_path),
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    settings.get_settings.cache_clear()
+    try:
+        await asyncio.to_thread(ensure_startup_schema)
+        workspace = tmp_path / "creative_r1"
+        workspace.mkdir()
+        source = workspace / "source.mp4"
+        subprocess.run(
+            [
+                resolve_ffmpeg_bin(),
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=160x96:rate=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                "1",
+                "-c:v",
+                "libx264",
+                str(source),
+            ],
+            check=True,
+            timeout=20,
+        )
+        source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+        from nexus_ai_agent.adapters.sql_application_directory import (
+            SQLApplicationDirectory,
+            channel_binding_id,
+        )
+        from nexus_ai_agent.application.principal import ChannelBinding
+
+        directory = SQLApplicationDirectory()
+        owner_binding = ChannelBinding("cli", "r1-owner")
+        principal = directory.resolve_or_create(owner_binding)
+        directory.ensure_project(PROJECT, principal)
+        monkeypatch.setenv("NEXUS_STUDIO_PRINCIPAL_ID", str(principal))
+        monkeypatch.setenv("NEXUS_STUDIO_CHANNEL_BINDING_ID", channel_binding_id(owner_binding))
+        settings.get_settings.cache_clear()
+
+        # The revision declares the REAL source bytes, so the admission binds
+        # input lineage too — the graph proves both ends of the derivation.
+        media = MediaRef(
+            asset_id="src",
+            media_kind="video",
+            content_sha256=source_digest,
+            duration_us=1_000_000,
+        )
+        span = TimeRangeUS(start_us=0, end_us=1_000_000)
+        tracks = [
+            Track(
+                track_id="main",
+                name="Video",
+                kind="video",
+                clips=[
+                    Clip(clip_id="clip", media_ref=media, source_range=span, timeline_range=span)
+                ],
+            )
+        ]
+        assets = [
+            AssetRecord(
+                **media.model_dump(
+                    include={"asset_id", "media_kind", "content_sha256", "duration_us"}
+                )
+            )
+        ]
+        revision = await SqlProjectRevisionStore().commit(
+            Project(
+                project_id=PROJECT,
+                name="R1 project",
+                timeline=Timeline(timeline_id="main", duration_us=1_000_000, tracks=tracks),
+                assets=assets,
+            ),
+            authorized_project_id=PROJECT,
+            expected_parent_revision_id=None,
+        )
+        body = json.dumps(
+            {
+                "operation": "trim",
+                "in_point_us": 0,
+                "out_point_us": 500_000,
+                "media_duration_us": 1_000_000,
+                "workspace_dir": str(workspace),
+                "input_path": str(source),
+                "input_sha256": source_digest,
+                "idempotency_key": "r1-auto-reconcile",
+            }
+        ).encode()
+        route = f"/api/studio/projects/{PROJECT}/renders"
+        transport = httpx.ASGITransport(app=app_module.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            async with app_module.app.router.lifespan_context(app_module.app):
+                queue = app_module.get_creative_registry().queue
+                response = await client.post(route, content=body, headers=_signed(body))
+                assert response.status_code == 202, response.text
+                assert response.json()["revision_id"] == revision.revision_id
+                job_id = str(response.json()["job_id"])
+
+                async def _terminal() -> None:
+                    while (await queue.get_status(job_id)).value not in {
+                        "completed",
+                        "failed_terminal",
+                        "failed_retryable",
+                    }:
+                        await asyncio.sleep(0.05)
+
+                await asyncio.wait_for(_terminal(), timeout=30)
+                status = (await queue.get_status(job_id)).value
+                assert status == "completed", await queue.get_result(job_id)
+
+                # The R1 assertion: the outbox reaches zero PENDING with every
+                # event APPLIED — written only by the composition root's
+                # automatic drains (this test performs no reconcile call).
+                async def _outbox_drained() -> tuple[int, int]:
+                    while True:
+                        with closing(sqlite3.connect(queue.db_path)) as conn:
+                            pending = conn.execute(
+                                "SELECT COUNT(*) FROM provenance_outbox WHERE status = 'PENDING'"
+                            ).fetchone()[0]
+                            applied = conn.execute(
+                                "SELECT COUNT(*) FROM provenance_outbox WHERE status = 'APPLIED'"
+                            ).fetchone()[0]
+                        if int(pending) == 0 and int(applied) >= 3:
+                            return int(pending), int(applied)
+                        await asyncio.sleep(0.05)
+
+                pending, applied = await asyncio.wait_for(_outbox_drained(), timeout=30)
+                assert pending == 0, "the automatic drain left PENDING evidence behind"
+                assert applied >= 3, applied
+
+                graph_path = creative_graph_db_path(queue.db_path)
+                assert graph_path.exists(), "the automatic drain must create the durable graph"
+                graph = CreativeGraph(graph_path)
+                nodes = graph.nodes_for_project(PROJECT)
+                assert any(node.kind == "ARTIFACT" for node in nodes), [n.kind for n in nodes]
+                assert len(nodes) >= 3, [n.kind for n in nodes]
+    finally:
+        settings.get_settings.cache_clear()
+
+
 async def test_submission_refusal_envelopes_are_typed_and_enqueue_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -126,7 +126,27 @@ def get_creative_registry() -> QueueJobReadAdapter:
 
         journal = try_open_causal_journal(causal_journal_db_path(db_path))
         causal_observer = QueueLedgerObserver(journal) if journal is not None else None
-        queue = InProcessJobQueue(db_path, causal_observer=causal_observer)
+
+        async def _on_job_finished(_completion: object) -> None:
+            # R1 / W12-R1: the evidence plane after the durable commit — replay
+            # the queue-owned provenance outbox into the durable graph after
+            # every terminal job, the same automatic drain the bot runs
+            # (bot/app.py `_run_completion_evidence`). This is what makes the
+            # HTTP lifecycle produce graph provenance with no test-owned
+            # reconcile call. A graph failure degrades evidence, never
+            # execution: the durable queue stays authoritative.
+            try:
+                from nexus_ai_agent.provenance import reconcile_queue_provenance
+
+                await asyncio.to_thread(reconcile_queue_provenance, db_path)
+            except Exception:  # noqa: BLE001 - evidence must degrade, not execution
+                logger.warning("provenance_reconciliation_failed", exc_info=True)
+
+        queue = InProcessJobQueue(
+            db_path,
+            causal_observer=causal_observer,
+            on_job_finished=_on_job_finished,
+        )
         handlers = default_job_handlers()
         handlers["video_edit"] = _video_edit_job_handler
         for job_type, handler in handlers.items():
@@ -198,6 +218,16 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as exc:  # noqa: BLE001 — mandatory queue recovery
             logger.exception("api_queue_recovery_failed")
             raise RuntimeError("mandatory queue recovery failed") from exc
+        # R1 startup drain: replay outbox events committed while this process
+        # was down (or before the completion hook existed) into the durable
+        # graph. Same contract as the bot's startup reconciliation — an
+        # unavailable graph is degraded evidence, never a failed API.
+        try:
+            from nexus_ai_agent.provenance import reconcile_queue_provenance
+
+            await asyncio.to_thread(reconcile_queue_provenance, queue.db_path)
+        except Exception:  # noqa: BLE001 - evidence plane must not kill the API
+            logger.warning("provenance_reconciliation_startup_failed", exc_info=True)
         _app.state.lifespan_startup_complete = True
         yield
     finally:
