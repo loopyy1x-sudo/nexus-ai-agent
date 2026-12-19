@@ -49,13 +49,18 @@ def canonical_app_root() -> Path:
     Follows the repository convention ``Path(__file__).resolve().parents[3]``
     (e.g. ``/app`` in Docker and the repository root in editable checkouts), so
     relative defaults such as ``data/workspace`` do not drift with transient
-    ``Path.cwd()``.  Falls back to ``Path.cwd()`` only when installed inside
-    ``site-packages`` / ``dist-packages``.
+    ``Path.cwd()``.  When installed inside ``site-packages`` / ``dist-packages``
+    there is no safe writable project root, so fail closed instead of falling
+    back silently to ``Path.cwd()``; operators must configure an explicit
+    absolute ``NEXUS_WORKSPACE_ROOT``.
     """
-    pkg_parent = Path(__file__).resolve().parents[3]
-    if "site-packages" in pkg_parent.parts or "dist-packages" in pkg_parent.parts:
-        return Path.cwd().resolve(strict=False)
-    return pkg_parent
+    resolved_file = Path(__file__).resolve()
+    if "site-packages" in resolved_file.parts or "dist-packages" in resolved_file.parts:
+        raise WorkspaceConfigurationError(
+            "workspace root must be explicitly configured as an absolute path "
+            "for installed packages"
+        )
+    return resolved_file.parents[3]
 
 
 def _reject_symlink_ancestors(candidate: Path) -> None:
@@ -112,10 +117,13 @@ def _resolve_and_stat_workspace_root(
     if "\x00" in raw:
         raise WorkspaceConfigurationError("workspace root contains a NUL byte")
 
-    app_root = (base_dir if base_dir is not None else canonical_app_root()).resolve(strict=False)
     drive, _ = ntpath.splitdrive(raw)
     expanded = Path(raw).expanduser()
+    app_root: Path | None
     if not expanded.is_absolute() and not drive:
+        app_root = (base_dir if base_dir is not None else canonical_app_root()).resolve(
+            strict=False
+        )
         normalized = raw.replace("\\", "/")
         parts = tuple(part for part in normalized.split("/") if part not in ("", "."))
         if not parts:
@@ -124,6 +132,13 @@ def _resolve_and_stat_workspace_root(
             raise WorkspaceConfigurationError("workspace root must not contain traversal")
         candidate = app_root / expanded
     else:
+        if base_dir is not None:
+            app_root = base_dir.resolve(strict=False)
+        else:
+            try:
+                app_root = canonical_app_root().resolve(strict=False)
+            except WorkspaceConfigurationError:
+                app_root = None
         if any(part == ".." for part in expanded.parts):
             raise WorkspaceConfigurationError("workspace root must not contain traversal")
         candidate = expanded
@@ -148,7 +163,7 @@ def _resolve_and_stat_workspace_root(
         raise WorkspaceConfigurationError(
             "workspace root must not be the current working directory"
         )
-    if resolved == app_root:
+    if app_root is not None and resolved == app_root:
         raise WorkspaceConfigurationError("workspace root must be separate from application root")
 
     if info is not None and any(

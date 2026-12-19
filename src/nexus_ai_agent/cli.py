@@ -1985,6 +1985,9 @@ def run_bot(
 
     # Tools — explicitly provision and bind the dedicated workspace
     # instance-locally without mutating process-global NEXUS_WORKSPACE_ROOT.
+    # Require explicit authorization on the user-facing bot registry so
+    # unprotected file tool calls fail closed until bot/handlers.py wires a
+    # canonical per-user PrincipalDirectory + capability grant policy.
     try:
         workspace = provision_workspace_root(settings.workspace_root)
     except ValueError as exc:
@@ -1993,6 +1996,7 @@ def run_bot(
     registry = ToolRegistry(
         enable_shell=settings.enable_shell,
         workspace_root=workspace,
+        require_authorization=True,
     )
     registry.register(ReadFileTool(workspace_root=workspace))
     registry.register(WriteFileTool(workspace_root=workspace))
