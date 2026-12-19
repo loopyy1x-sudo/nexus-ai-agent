@@ -2596,3 +2596,441 @@ async def test_lost_wake_up_new_event_during_final_observation_is_drained(
     finally:
         app_module._cancel_provenance_progress()
         app_module._rearm_tasks.clear()
+
+
+# ---------------------------------------------------------------------------
+# V7 §10 (Phase G): additive admission failure-window matrix (G01–G23).
+# These supplement — never replace — the original C01–C15 crash matrix.
+# ---------------------------------------------------------------------------
+
+
+async def _admission_scaffold(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[str, str, Path]:
+    """Real schema, real revision declaring the real source bytes (R1 shape).
+
+    Returns ``(route, source_digest, source_path)``. Sets the env and
+    canonical principal exactly like the production composition root.
+    """
+    from nexus_ai_agent.adapters.sql_application_directory import (
+        SQLApplicationDirectory,
+        channel_binding_id,
+    )
+    from nexus_ai_agent.application.principal import ChannelBinding
+    from nexus_ai_agent.config import settings
+    from nexus_ai_agent.creative.project_state.store import SqlProjectRevisionStore
+    from nexus_ai_agent.creative.slideshow.ffmpeg import resolve_ffmpeg_bin
+    from nexus_ai_agent.creative.studio.models import (
+        AssetRecord,
+        Clip,
+        MediaRef,
+        Project,
+        Timeline,
+        TimeRangeUS,
+        Track,
+    )
+    from nexus_ai_agent.storage.migrations import ensure_startup_schema
+
+    for key, value in {
+        "NEXUS_DB_PATH": str(tmp_path / "app.sqlite"),
+        "NEXUS_STUDIO_PROJECT_IDS": PROJECT,
+        "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "0",
+        "NEXUS_API_HMAC_KEY": HMAC_KEY,
+        "NEXUS_DASHBOARD_TOKEN": DASHBOARD_TOKEN,
+        "NEXUS_STUDIO_WORKSPACE": str(tmp_path / "studio-workspace"),
+        "NEXUS_STUDIO_SIGNING_KEY": "wave7-signing-key-" + "0" * 47,
+        "CREATIVE_TEMP_DIR": str(tmp_path),
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    settings.get_settings.cache_clear()
+    await asyncio.to_thread(ensure_startup_schema)
+
+    workspace = tmp_path / "g-windows"
+    workspace.mkdir()
+    source = workspace / "source.mp4"
+    subprocess.run(
+        [
+            resolve_ffmpeg_bin(),
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x96:rate=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000",
+            "-t",
+            "1",
+            "-c:v",
+            "libx264",
+            str(source),
+        ],
+        check=True,
+        timeout=20,
+    )
+    source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    directory = SQLApplicationDirectory()
+    owner_binding = ChannelBinding("cli", "g-owner")
+    principal = directory.resolve_or_create(owner_binding)
+    directory.ensure_project(PROJECT, principal)
+    monkeypatch.setenv("NEXUS_STUDIO_PRINCIPAL_ID", str(principal))
+    monkeypatch.setenv("NEXUS_STUDIO_CHANNEL_BINDING_ID", channel_binding_id(owner_binding))
+    settings.get_settings.cache_clear()
+
+    media = MediaRef(
+        asset_id="src",
+        media_kind="video",
+        content_sha256=source_digest,
+        duration_us=1_000_000,
+    )
+    span = TimeRangeUS(start_us=0, end_us=1_000_000)
+    tracks = [
+        Track(
+            track_id="main",
+            name="Video",
+            kind="video",
+            clips=[Clip(clip_id="clip", media_ref=media, source_range=span, timeline_range=span)],
+        )
+    ]
+    assets = [
+        AssetRecord(
+            **media.model_dump(include={"asset_id", "media_kind", "content_sha256", "duration_us"})
+        )
+    ]
+    await SqlProjectRevisionStore().commit(
+        Project(
+            project_id=PROJECT,
+            name="G windows project",
+            timeline=Timeline(timeline_id="main", duration_us=1_000_000, tracks=tracks),
+            assets=assets,
+        ),
+        authorized_project_id=PROJECT,
+        expected_parent_revision_id=None,
+    )
+    return f"/api/studio/projects/{PROJECT}/renders", source_digest, source
+
+
+def _g_body(tmp_path: Path, source: Path, *, key: str, digest: str | None) -> bytes:
+    payload: dict[str, object] = {
+        "operation": "trim",
+        "in_point_us": 0,
+        "out_point_us": 500_000,
+        "media_duration_us": 1_000_000,
+        "workspace_dir": str(tmp_path / "g-windows"),
+        "input_path": str(source),
+        "idempotency_key": key,
+    }
+    if digest is not None:
+        payload["input_sha256"] = digest
+    return json.dumps(payload).encode()
+
+
+async def test_admission_failure_windows_before_and_during_registration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """(Phase G) Windows G01/G02/G03/G05/G21/G22/G23 — pre-queue boundaries.
+
+    Controlled failures at measurement, claim verification, blob staging,
+    readback and registration: no false admission, no partial durable
+    lineage, typed envelopes only, and honest degraded admission where the
+    product contract says the file simply binds no lineage.
+    """
+    import errno
+
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.creative.assets import blob_store as blob_store_module
+    from nexus_ai_agent.creative.project_state import store as store_module
+
+    route, source_digest, source = await _admission_scaffold(monkeypatch, tmp_path)
+    transport = httpx.ASGITransport(app=app_module.app, raise_app_exceptions=False)
+    queue_db: dict[str, str] = {}
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with app_module.app.router.lifespan_context(app_module.app):
+            queue = app_module.get_creative_registry().queue
+            queue_db["path"] = str(queue.db_path)
+
+            def job_count() -> int:
+                with closing(sqlite3.connect(queue.db_path)) as conn:
+                    row = conn.execute("SELECT COUNT(*) FROM nexus_job_queue").fetchone()
+                return int(row[0]) if row else 0
+
+            # G01: measurement OSError -> the product admits WITHOUT an
+            # input-lineage claim (documented degraded path), never a fake
+            # binding and never a 500.
+            real_address = store_module.content_address_of_file
+
+            def unreadable(path):  # noqa: ANN001 - signature-compatible
+                raise OSError(errno.EIO, "simulated unreadable input")
+
+            monkeypatch.setattr(store_module, "content_address_of_file", unreadable)
+            g01_body = _g_body(tmp_path, source, key="g01", digest=None)
+            g01 = await client.post(route, content=g01_body, headers=_signed(g01_body))
+            monkeypatch.setattr(store_module, "content_address_of_file", real_address)
+            assert g01.status_code == 202, g01.text
+            assert job_count() == 1, "G01 must still admit honestly without lineage"
+            with closing(sqlite3.connect(queue_db["path"])) as conn:
+                row = conn.execute(
+                    "SELECT payload_json FROM nexus_job_queue ORDER BY id LIMIT 1"
+                ).fetchone()
+            g01_payload = json.loads(str(row[0]))
+            assert "input_asset_version_ids" not in g01_payload, g01_payload.keys()
+
+            # G02: claimed digest disagrees with measured bytes -> typed 400,
+            # NO job, NO lineage — a stale claim never becomes durable state.
+            g02_body = _g_body(tmp_path, source, key="g02", digest="b" * 64)
+            g02 = await client.post(route, content=g02_body, headers=_signed(g02_body))
+            assert g02.status_code == 400, g02.text
+            assert "input_sha256 does not match the measured input bytes" in str(
+                g02.json()["detail"]
+            )
+            assert job_count() == 1, "G02 must not enqueue"
+
+            # G03/G21: blob staging fails with ENOSPC -> typed refusal, no
+            # job, no published AssetVersion (staging is cleaned by the
+            # store's own failure path; no shared content is touched).
+            real_stage = blob_store_module.LocalContentAddressedBlobStore.stage
+
+            def enospc_stage(self, *args, **kwargs):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            monkeypatch.setattr(
+                blob_store_module.LocalContentAddressedBlobStore, "stage", enospc_stage
+            )
+            g03_body = _g_body(tmp_path, source, key="g03", digest=source_digest)
+            g03 = await client.post(route, content=g03_body, headers=_signed(g03_body))
+            monkeypatch.setattr(
+                blob_store_module.LocalContentAddressedBlobStore, "stage", real_stage
+            )
+            assert g03.status_code == 400, g03.text
+            assert "input lineage registration refused" in str(g03.json()["detail"])
+            assert "OSError" in str(g03.json()["detail"])
+            assert job_count() == 1, "G03 must not enqueue"
+
+            # G05/G22: publication succeeded earlier for OTHER inputs, but a
+            # permission failure on readback/verification refuses the same
+            # way — typed, no job, no AssetVersion row.
+            real_open = blob_store_module.LocalContentAddressedBlobStore.open
+
+            def denied_open(self, *args, **kwargs):
+                raise PermissionError(errno.EACCES, "simulated read-only media")
+
+            monkeypatch.setattr(
+                blob_store_module.LocalContentAddressedBlobStore, "open", denied_open
+            )
+            g05_body = _g_body(tmp_path, source, key="g05", digest=source_digest)
+            g05 = await client.post(route, content=g05_body, headers=_signed(g05_body))
+            monkeypatch.setattr(blob_store_module.LocalContentAddressedBlobStore, "open", real_open)
+            assert g05.status_code == 400, g05.text
+            assert "input lineage registration refused" in str(g05.json()["detail"])
+            assert job_count() == 1, "G05 must not enqueue"
+
+            # G06/G07: AssetVersion/link SQL insertion failure -> typed
+            # refusal, transaction rolled back (no partial lineage rows).
+            real_register = store_module.SqlArtifactBindingStore.register_input_asset_version
+
+            async def failing_register(self, **kwargs):
+                raise RuntimeError("simulated AssetVersion insert failure")
+
+            monkeypatch.setattr(
+                store_module.SqlArtifactBindingStore,
+                "register_input_asset_version",
+                failing_register,
+            )
+            g06_body = _g_body(tmp_path, source, key="g06", digest=source_digest)
+            g06 = await client.post(route, content=g06_body, headers=_signed(g06_body))
+            monkeypatch.setattr(
+                store_module.SqlArtifactBindingStore,
+                "register_input_asset_version",
+                real_register,
+            )
+            assert g06.status_code == 400, g06.text
+            assert "simulated AssetVersion insert failure" in str(g06.json()["detail"])
+            assert job_count() == 1, "G06 must not enqueue"
+
+            # G23: the revision declares DIFFERENT bytes than the file on
+            # disk — admission proceeds (as always) but claims NO input
+            # lineage rather than binding a false relationship.
+            other_source = workspace_other = tmp_path / "g-windows" / "other.mp4"
+            workspace_other.write_bytes(source.read_bytes() + b"\x00" * 16)
+            g23_body = _g_body(tmp_path, other_source, key="g23", digest=None)
+            g23 = await client.post(route, content=g23_body, headers=_signed(g23_body))
+            assert g23.status_code == 202, g23.text
+            assert job_count() == 2, "G23 admits without lineage"
+            with closing(sqlite3.connect(queue_db["path"])) as conn:
+                rows = conn.execute(
+                    "SELECT payload_json FROM nexus_job_queue ORDER BY id"
+                ).fetchall()
+            g23_payload = json.loads(str(rows[-1][0]))
+            assert "input_asset_version_ids" not in g23_payload, (
+                "G23 must not claim lineage it cannot honestly bind"
+            )
+
+            # The ONLY durable jobs are the two honest admissions (G01, G23).
+            assert job_count() == 2
+            # No refusal leaked internals.
+            for response in (g02, g03, g05, g06):
+                assert "Traceback" not in response.text
+    from nexus_ai_agent.config import settings as settings_module
+
+    settings_module.get_settings.cache_clear()
+
+
+async def test_admission_failure_windows_queue_boundary_retry_and_concurrency(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """(Phase G) Windows G09–G16/G20 — queue boundary, retry, concurrency.
+
+    Registration that succeeds while queue admission fails leaves a
+    recoverable, idempotently reusable input registration and NO job; a
+    failure after durable admission resolves on retry to the SAME job;
+    concurrent identical admissions collapse to one job; concurrent
+    conflicting admissions admit exactly one; cancellation mid-admission
+    never yields a half-admitted job.
+    """
+    from nexus_ai_agent.api import app as app_module
+
+    route, source_digest, source = await _admission_scaffold(monkeypatch, tmp_path)
+    transport = httpx.ASGITransport(app=app_module.app, raise_app_exceptions=False)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with app_module.app.router.lifespan_context(app_module.app):
+            queue = app_module.get_creative_registry().queue
+
+            def job_rows() -> list[tuple[str, str]]:
+                with closing(sqlite3.connect(queue.db_path)) as conn:
+                    return [
+                        (str(r[0]), str(r[1]))
+                        for r in conn.execute(
+                            "SELECT id, payload_json FROM nexus_job_queue ORDER BY id"
+                        ).fetchall()
+                    ]
+
+            real_enqueue = queue.enqueue
+            enqueue_failures = {"remaining": 1}
+
+            async def flaky_enqueue(*, job_type, idempotency_key, payload):
+                if enqueue_failures["remaining"] > 0:
+                    enqueue_failures["remaining"] -= 1
+                    raise RuntimeError("simulated queue admission failure")
+                return await real_enqueue(
+                    job_type=job_type, idempotency_key=idempotency_key, payload=payload
+                )
+
+            # G09: registration succeeds, queue admission fails once.
+            monkeypatch.setattr(queue, "enqueue", flaky_enqueue)
+            g09_body = _g_body(tmp_path, source, key="g09", digest=source_digest)
+            g09 = await client.post(route, content=g09_body, headers=_signed(g09_body))
+            assert g09.status_code >= 400, g09.text
+            assert job_rows() == [], "G09: failed admission must not leave a job"
+            # Recoverable incomplete state: the input registration may
+            # exist; retry must be idempotent (same content -> same id).
+            g09_retry = await client.post(route, content=g09_body, headers=_signed(g09_body))
+            assert g09_retry.status_code == 202, g09_retry.text
+            rows = job_rows()
+            assert len(rows) == 1, rows
+            first_payload = json.loads(rows[0][1])
+            assert first_payload.get("input_asset_version_ids"), first_payload.keys()
+
+            # G13: identical retry with the same key returns the SAME job
+            # (duplicate delivery reuses the row).
+            g13 = await client.post(route, content=g09_body, headers=_signed(g09_body))
+            assert g13.status_code == 202, g13.text
+            assert g13.json()["job_id"] == g09_retry.json()["job_id"]
+            assert len(job_rows()) == 1
+
+            # G14: same key, conflicting canonical request -> typed refusal,
+            # the existing durable job is untouched.
+            conflict_body = _g_body(tmp_path, source, key="g09", digest=None)
+            conflict_body = conflict_body.replace(b'"in_point_us": 0', b'"in_point_us": 100000')
+            g14 = await client.post(route, content=conflict_body, headers=_signed(conflict_body))
+            assert g14.status_code == 409, g14.text
+            assert g14.json()["detail"] == "idempotency_conflict"
+            assert len(job_rows()) == 1
+
+            # G10/G11: admission is durable but the response path fails —
+            # the caller sees an error (ambiguous outcome), the job exists,
+            # and retry converges to the SAME job (reconciliation).
+            real_facts = queue.get_job_facts_async
+            facts_failures = {"remaining": 1}
+
+            async def flaky_facts(job_id):
+                if facts_failures["remaining"] > 0:
+                    facts_failures["remaining"] -= 1
+                    raise RuntimeError("simulated response-path failure")
+                return await real_facts(job_id)
+
+            monkeypatch.setattr(queue, "get_job_facts_async", flaky_facts)
+            g10_body = _g_body(tmp_path, source, key="g10", digest=source_digest)
+            g10 = await client.post(route, content=g10_body, headers=_signed(g10_body))
+            assert g10.status_code >= 400, g10.text
+            rows = job_rows()
+            assert len(rows) == 2, "G10: admission is durable despite response failure"
+            g10_retry = await client.post(route, content=g10_body, headers=_signed(g10_body))
+            assert g10_retry.status_code == 202, g10_retry.text
+            assert len(job_rows()) == 2, "G11: retry must reuse, not duplicate"
+            assert g10_retry.json()["job_id"] in {r[0] for r in rows}
+
+            # G15: simultaneous identical admissions -> exactly one job.
+            same_a = _g_body(tmp_path, source, key="g15", digest=source_digest)
+            same_b = _g_body(tmp_path, source, key="g15", digest=source_digest)
+            resp_a, resp_b = await asyncio.gather(
+                client.post(route, content=same_a, headers=_signed(same_a)),
+                client.post(route, content=same_b, headers=_signed(same_b)),
+            )
+            assert resp_a.status_code == 202 and resp_b.status_code == 202, (
+                resp_a.text,
+                resp_b.text,
+            )
+            assert resp_a.json()["job_id"] == resp_b.json()["job_id"]
+            assert len(job_rows()) == 3, "G15: identical concurrent admissions collapse"
+
+            # G16: simultaneous conflicting admissions with one key -> exactly
+            # one admitted job, the loser typed-refused.
+            conf_a = _g_body(tmp_path, source, key="g16", digest=source_digest)
+            conf_b = _g_body(tmp_path, source, key="g16", digest=source_digest)
+            conf_b = conf_b.replace(b'"in_point_us": 0', b'"in_point_us": 250000')
+            win, lose = await asyncio.gather(
+                client.post(route, content=conf_a, headers=_signed(conf_a)),
+                client.post(route, content=conf_b, headers=_signed(conf_b)),
+            )
+            statuses = sorted([win.status_code, lose.status_code])
+            assert statuses == [202, 409], (win.text, lose.text)
+            assert len(job_rows()) == 4, "G16: exactly one conflicting admission"
+
+            # G20: cancellation during queue admission — the request task is
+            # cancelled while enqueue is blocked; no half-admitted job may
+            # appear, and a later retry admits normally.
+            release_enqueue = asyncio.Event()
+            original_enqueue = queue.enqueue
+
+            async def blocking_enqueue(*, job_type, idempotency_key, payload):
+                await release_enqueue.wait()
+                return await original_enqueue(
+                    job_type=job_type, idempotency_key=idempotency_key, payload=payload
+                )
+
+            monkeypatch.setattr(queue, "enqueue", blocking_enqueue)
+            g20_body = _g_body(tmp_path, source, key="g20", digest=source_digest)
+            g20_task = asyncio.create_task(
+                client.post(route, content=g20_body, headers=_signed(g20_body))
+            )
+            await asyncio.sleep(0.05)  # let the request reach the blocked enqueue
+            g20_task.cancel()
+            try:
+                await g20_task
+            except (asyncio.CancelledError, httpx.HTTPError):
+                pass
+            release_enqueue.set()
+            monkeypatch.setattr(queue, "enqueue", original_enqueue)
+            await asyncio.sleep(0.05)
+            assert len(job_rows()) == 4, "G20: cancelled admission left no job"
+            g20_retry = await client.post(route, content=g20_body, headers=_signed(g20_body))
+            assert g20_retry.status_code == 202, g20_retry.text
+            assert len(job_rows()) == 5, "G20: retry after cancel admits exactly once"
