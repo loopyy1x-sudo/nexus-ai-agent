@@ -959,8 +959,14 @@ async def test_drain_single_flight_serializes_a_completion_behind_an_active_star
     drain_lock = app_module._provenance_drain_lock()
     await drain_lock.acquire()
     hook_drain = asyncio.create_task(app_module._drain_provenance(db_path, trigger="job_finished"))
-    await asyncio.sleep(0)  # loop yield only — the assertion below is decided
-    # by the held lock, not by timing: a lock-waiter can never be done.
+    await asyncio.sleep(0)  # loop yield only: the task now runs until it
+    # suspends. With the real single-flight guard it suspends ON this lock —
+    # proven by a queued waiter, not by timing (a bypassing drain would have
+    # advanced to its reconcile call and left zero waiters here).
+    assert drain_lock.locked(), "the simulated startup drain must hold the guard"
+    assert len(drain_lock._waiters) > 0, (  # noqa: SLF001 - asyncio internal, stable
+        "completion drain must be queued on the single-flight guard"
+    )
     assert not hook_drain.done(), "completion drain must wait for the active drain"
     drain_lock.release()
     stats = await asyncio.wait_for(hook_drain, timeout=30)
