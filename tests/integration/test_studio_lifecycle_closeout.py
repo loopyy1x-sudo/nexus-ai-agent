@@ -1671,6 +1671,16 @@ async def test_revision_bound_passport_envelope_seals_and_verifies_from_durable_
 _DRAIN_PROJECT = "proj-drain-matrix"
 
 
+@pytest.fixture(autouse=True)
+def _stable_pass_preference():
+    """Pin legacy clean-first selection; alternation is proven separately."""
+    from nexus_ai_agent.provenance.outbox import set_provenance_pass_preference
+
+    set_provenance_pass_preference("clean_first")
+    yield
+    set_provenance_pass_preference(None)
+
+
 def _enqueue_drain_event(
     store: object,
     *,
@@ -2039,3 +2049,460 @@ def test_failing_predecessor_holds_its_dependent_tail_until_repair(
             (f"%{chain_job}%",),
         ).fetchone()[0]
     assert int(execution_count) == 1, execution_count
+
+
+# ---------------------------------------------------------------------------
+# V7 §5 liveness counterexamples at the store/reconciler level.
+# ---------------------------------------------------------------------------
+
+
+def test_alternating_selection_starves_neither_failed_nor_clean_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(§5 counterexample 1) Endless clean arrivals vs a recoverable failure.
+
+    With ``limit=1`` and alternating bucket priority, a persistently failing
+    row is retried (attempts grow) WHILE healthy rows keep draining — under
+    the historical always-clean-first order the failed row would sit
+    untouched for as long as clean events kept arriving.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import (
+        OutboxReconciler,
+        ProvenanceOutboxStore,
+        set_provenance_pass_preference,
+    )
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-ce1.sqlite3"
+    retry_job = "job-ce1-retry"
+    store = ProvenanceOutboxStore(db_path)
+    _enqueue_drain_event(
+        store,
+        job_id=retry_job,
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T20:00:00.000001+00:00",
+    )
+    graph_path = creative_graph_db_path(db_path)
+    graph = CreativeGraph(graph_path)
+    real_put = CreativeGraph.put_node
+
+    def failing_put(self, kind, identity, **kwargs):
+        if identity.get("job_id") == retry_job:
+            raise RuntimeError("persistent per-job defect")
+        return real_put(self, kind, identity, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(CreativeGraph, "put_node", failing_put)
+    reconciler = OutboxReconciler(store, graph)
+    set_provenance_pass_preference("alternate")
+    try:
+        # Pre-fail the retry row so it sits in the failing bucket.
+        first = reconciler.reconcile_pending(limit=1)
+        assert first.failed == 1, first
+        # Endless clean arrival: five healthy rows behind the failed one.
+        for offset in range(5):
+            _enqueue_drain_event(
+                store,
+                job_id=f"job-ce1-clean-{offset}",
+                event_type="JOB_COMPLETED",
+                created_at=f"2026-12-19T20:01:00.{offset:06d}+00:00",
+            )
+        for _ in range(4):
+            reconciler.reconcile_pending(limit=1)
+        rows = {ev.job_id: ev for ev in store.list_all()}
+        retry_row = rows[retry_job]
+        clean_applied = sum(
+            1
+            for jid, ev in rows.items()
+            if jid.startswith("job-ce1-clean-") and ev.status == "APPLIED"
+        )
+        assert retry_row.attempts >= 2, f"failed row starved: attempts={retry_row.attempts}"
+        assert clean_applied >= 1, "clean rows must also keep draining"
+    finally:
+        set_provenance_pass_preference(None)
+
+
+def test_failed_rows_beyond_batch_limit_cannot_starve_later_recoverable_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(§5 counterexample 2) >batch-limit permanent failures vs recoverable ones.
+
+    100 permanently failing rows (created earlier, already retried once)
+    fill the batch; three later recoverable rows must still surface — the
+    failing bucket orders least-tried first, so rows that would succeed on
+    retry are selected ahead of rows that keep burning retries.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import (
+        OutboxReconciler,
+        ProvenanceOutboxStore,
+        set_provenance_pass_preference,
+    )
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-ce2.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    permanent_ids: list[str] = []
+    with store._connection(write=True) as conn:
+        from nexus_ai_agent.provenance.outbox import insert_outbox_event_tx
+
+        for index in range(100):
+            job_id = f"job-perm-{index}"
+            permanent_ids.append(job_id)
+            insert_outbox_event_tx(
+                conn,
+                event_type="JOB_COMPLETED",
+                job_id=job_id,
+                attempt_id=f"att-{job_id}",
+                attempt_epoch=1,
+                payload={"job_type": "creative_render", "project_id": "proj-ce2"},
+                created_at=f"2026-12-19T20:10:00.{index % 100:06d}+00:00",
+            )
+        for index in range(3):
+            insert_outbox_event_tx(
+                conn,
+                event_type="JOB_COMPLETED",
+                job_id=f"job-rec-{index}",
+                attempt_id=f"att-job-rec-{index}",
+                attempt_epoch=1,
+                payload={"job_type": "creative_render", "project_id": "proj-ce2"},
+                created_at=f"2026-12-19T20:11:00.{index:06d}+00:00",
+            )
+    # Pre-fail every row once (attempts=1, last_error set).
+    for event in store.list_all():
+        assert store.record_failure(event.outbox_id, error="boom"), event.outbox_id
+
+    graph_path = creative_graph_db_path(db_path)
+    graph = CreativeGraph(graph_path)
+    real_put = CreativeGraph.put_node
+
+    def failing_put(self, kind, identity, **kwargs):
+        job_id = str(identity.get("job_id") or "")
+        if job_id.startswith("job-perm-"):
+            raise RuntimeError("permanent defect")
+        return real_put(self, kind, identity, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(CreativeGraph, "put_node", failing_put)
+    reconciler = OutboxReconciler(store, graph)
+    set_provenance_pass_preference("failed_first")
+    try:
+        # Warmup: one full failed-batch pass retries the 100 earliest
+        # permanent rows (attempts -> 2); the later recoverable rows are
+        # untouched beyond the batch limit.
+        warmup = reconciler.reconcile_pending(limit=100)
+        assert warmup.failed == 100, warmup
+        # Main pass: least-tried ordering must surface the recoverable rows.
+        main = reconciler.reconcile_pending(limit=100)
+        rows = {ev.job_id: ev for ev in store.list_all()}
+        recovered = [rows[f"job-rec-{i}"] for i in range(3)]
+        assert all(ev.status == "APPLIED" for ev in recovered), [
+            (ev.job_id, ev.status, ev.attempts, ev.last_error) for ev in recovered
+        ]
+        assert main.applied == 3, main
+        perm_rows = [rows[jid] for jid in permanent_ids]
+        assert all(ev.status == "PENDING" and ev.attempts >= 2 for ev in perm_rows)
+    finally:
+        set_provenance_pass_preference(None)
+
+
+def test_in_batch_dependency_failure_holds_only_the_same_job_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(§5 counterexamples 3/4) Mid-batch head failure holds only its tail.
+
+    One materialized batch contains a chain head, its same-job tail, and an
+    independent healthy job. When the head fails non-dead mid-batch, the
+    tail must NOT be applied behind it (it stays PENDING with zero attempts
+    consumed) while the independent job proceeds — then the chain applies
+    in order after repair.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import (
+        OutboxReconciler,
+        ProvenanceOutboxStore,
+    )
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-ce3.sqlite3"
+    chain_job = "job-ce3-chain"
+    store = ProvenanceOutboxStore(db_path)
+    _enqueue_drain_event(
+        store,
+        job_id=chain_job,
+        event_type="ATTEMPT_RESERVED",
+        created_at="2026-12-19T20:20:00.000001+00:00",
+    )
+    _enqueue_drain_event(
+        store,
+        job_id=chain_job,
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T20:20:00.000002+00:00",
+    )
+    _enqueue_drain_event(
+        store,
+        job_id="job-ce3-independent",
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T20:20:00.000003+00:00",
+    )
+    graph_path = creative_graph_db_path(db_path)
+    graph = CreativeGraph(graph_path)
+    real_put = CreativeGraph.put_node
+    fail_first_chain_put = {"armed": True}
+
+    def midbatch_put(self, kind, identity, **kwargs):
+        if fail_first_chain_put["armed"] and identity.get("job_id") == chain_job:
+            fail_first_chain_put["armed"] = False
+            raise RuntimeError("dependency failed mid-batch")
+        return real_put(self, kind, identity, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(CreativeGraph, "put_node", midbatch_put)
+    reconciler = OutboxReconciler(store, graph)
+    # Single batch: everything is selected together (all rows clean).
+    single = reconciler.reconcile_pending(limit=10)
+    all_events = store.list_all()
+    rows = {ev.job_id: [e for e in all_events if e.job_id == ev.job_id] for ev in all_events}
+    chain_rows = sorted(rows[chain_job], key=lambda e: e.created_at)
+    head, tail = chain_rows[0], chain_rows[1]
+    independent = rows["job-ce3-independent"][0]
+    assert single.scanned == 3, single
+    assert single.applied == 1 and single.failed == 1, single
+    assert head.status == "PENDING" and head.attempts == 1, head
+    assert tail.status == "PENDING" and tail.attempts == 0, (
+        f"tail must be held untouched behind its failed head, got {tail}"
+    )
+    assert independent.status == "APPLIED", independent
+    # Repair: pass 1 clears the (now healthy) head — the selection guard
+    # still holds the tail behind the head's last_error until it resolves;
+    # pass 2 then applies the tail, preserving chain order across passes.
+    repair_head = reconciler.reconcile_pending(limit=10)
+    assert repair_head.applied == 1, repair_head
+    all_events = store.list_all()
+    rows = {ev.job_id: [e for e in all_events if e.job_id == ev.job_id] for ev in all_events}
+    head_after = sorted(rows[chain_job], key=lambda e: e.created_at)[0]
+    assert head_after.status == "APPLIED", head_after
+    repair_tail = reconciler.reconcile_pending(limit=10)
+    assert repair_tail.applied == 1, repair_tail
+    all_events = store.list_all()
+    rows = {ev.job_id: [e for e in all_events if e.job_id == ev.job_id] for ev in all_events}
+    assert all(e.status == "APPLIED" for e in rows[chain_job])
+
+
+def test_dead_predecessor_does_not_block_its_successor(
+    tmp_path: Path,
+) -> None:
+    """(§5 counterexample 8) Dead events follow the existing terminal policy.
+
+    A dead-lettered head (tampered payload -> ValueError -> FAILED_DEAD) is
+    terminal and can never recover, so its same-job successor must keep
+    flowing to a terminal state in the SAME pass — dead is deliberately
+    excluded from the in-batch hold, which exists only for non-dead
+    failures that a later pass can repair.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import (
+        OutboxReconciler,
+        ProvenanceOutboxStore,
+    )
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-ce8.sqlite3"
+    dead_job = "job-ce8-dead"
+    store = ProvenanceOutboxStore(db_path)
+    _enqueue_drain_event(
+        store,
+        job_id=dead_job,
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T20:30:00.000001+00:00",
+    )
+    _enqueue_drain_event(
+        store,
+        job_id=dead_job,
+        event_type="JOB_ENQUEUED",
+        created_at="2026-12-19T20:30:00.000002+00:00",
+    )
+    # Tamper the head payload so json/digest validation fails -> dead letter.
+    events = sorted(store.list_all(), key=lambda e: e.created_at)
+    head, tail = events[0], events[1]
+    with store._connection(write=True) as conn:
+        conn.execute(
+            "UPDATE provenance_outbox SET payload_json = ? WHERE outbox_id = ?",
+            ("{not-json", head.outbox_id),
+        )
+    graph_path = creative_graph_db_path(db_path)
+    graph = CreativeGraph(graph_path)
+    reconciler = OutboxReconciler(store, graph)
+    report = reconciler.reconcile_pending(limit=10)
+    rows = {ev.outbox_id: ev for ev in store.list_all()}
+    assert rows[head.outbox_id].status == "FAILED_DEAD", rows[head.outbox_id].status
+    assert rows[tail.outbox_id].status == "APPLIED", (
+        f"dead head must not block its successor: {rows[tail.outbox_id]}"
+    )
+    assert report.failed == 1 and report.applied == 1, report
+
+
+# ---------------------------------------------------------------------------
+# V7 §3: input ARTIFACT node identity contract (canonical encoding proof).
+# ---------------------------------------------------------------------------
+
+
+def test_input_artifact_nodes_use_the_shared_canonical_identity_encoding(
+    tmp_path: Path,
+) -> None:
+    """(§3) Input nodes: canonical meanings, byte-identical stage2b encoding.
+
+    The input ARTIFACT node means "this project's asset version with this
+    id" — ``logical_entity_id``/``revision_id`` name the asset version and
+    ``content_digest`` is the node's canonical *identity* encoding
+    ``sha256(f"{project_id}:{asset_version_id}")`` (with the ``sha256:``
+    prefix), NOT a media hash: the media content hash lives on the registered
+    AssetVersion (``content_sha256``) and the version id itself is
+    content-derived (``source_version_{sha256(project\\0content_hex)}``,
+    see the companion registration test). The same expression exists
+    byte-identically in the stage-2b reconciler
+    (``stage2b_closure.py:908``, present on merge-base ``0582c9d3``), so
+    both producers of these nodes agree by construction; the test proves
+    this parity by inspecting the stage2b source without modifying it.
+    Repeated projection of the same inputs stays idempotent: one node and
+    one derivation edge per input, even after a forced replay.
+    """
+    import hashlib as _hashlib
+    import inspect as _inspect
+
+    import nexus_ai_agent.provenance.stage2b_closure as _stage2b
+    from nexus_ai_agent.provenance.graph import CreativeGraph, node_identity
+    from nexus_ai_agent.provenance.outbox import (
+        OutboxReconciler,
+        ProvenanceOutboxStore,
+    )
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    project = "proj-s3-proof"
+    inputs = ["source_version_aaa111", "source_version_bbb222"]
+    db_path = tmp_path / "q-s3-proof.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    _enqueue_drain_event(
+        store,
+        job_id="job-s3-proof",
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T21:00:00.000001+00:00",
+        payload={
+            "job_type": "creative_render",
+            "project_id": project,
+            "artifact_digest": "sha256:" + "c" * 64,
+            "input_asset_version_ids": list(inputs),
+        },
+    )
+    graph_path = creative_graph_db_path(db_path)
+    graph = CreativeGraph(graph_path)
+    reconciler = OutboxReconciler(store, graph)
+    report = reconciler.reconcile_pending(limit=10)
+    assert report.applied == 1, report
+
+    # Stage2b parity: the identical f-string expression exists in the
+    # inspect-only durable reconciler (read-only proof, file untouched).
+    stage2b_src = _inspect.getsource(_stage2b)
+    assert 'f"{event.project_id}:{asset_version_id}"' in stage2b_src, (
+        "stage2b input-node formula drifted; parity must be re-established"
+    )
+
+    for input_id in inputs:
+        node_id = node_identity("ARTIFACT", {"project_id": project, "asset_version_id": input_id})
+        node = graph.get_node(node_id)
+        assert node is not None, input_id
+        expected_digest = "sha256:" + _hashlib.sha256(f"{project}:{input_id}".encode()).hexdigest()
+        assert node.content_digest == expected_digest, (input_id, node.content_digest)
+        assert node.payload.get("asset_version_id") == input_id
+        # Node meaning: logical entity = the asset version, revision = the
+        # version id itself, producer = the outbox reconciler.
+        assert node.logical_entity_id == f"asset_version:{project}:{input_id}"
+        assert node.revision_id == input_id
+        assert node.source == "outbox_reconciler"
+
+    # Derivation edges exist exactly once per input.
+    with sqlite3.connect(graph_path) as conn:
+        edge_count = conn.execute(
+            "SELECT COUNT(*) FROM nexus_graph_edge WHERE relation = 'ARTIFACT_DERIVED_FROM'"
+        ).fetchone()[0]
+    assert edge_count == len(inputs), edge_count
+
+    # Repeated projection (forced replay) creates nothing new.
+    with store._connection(write=True) as conn:
+        conn.execute("UPDATE provenance_outbox SET status = 'PENDING', applied_at = NULL")
+    replay = reconciler.reconcile_pending(limit=10)
+    assert replay.applied + replay.already_applied == 1, replay
+    with sqlite3.connect(graph_path) as conn:
+        for input_id in inputs:
+            node_id = node_identity(
+                "ARTIFACT", {"project_id": project, "asset_version_id": input_id}
+            )
+            count = conn.execute(
+                "SELECT COUNT(*) FROM nexus_graph_node WHERE node_id = ?",
+                (node_id,),
+            ).fetchone()[0]
+            assert count == 1, (input_id, count)
+        edge_count = conn.execute(
+            "SELECT COUNT(*) FROM nexus_graph_edge WHERE relation = 'ARTIFACT_DERIVED_FROM'"
+        ).fetchone()[0]
+    assert edge_count == len(inputs), edge_count
+
+
+async def test_input_version_identity_is_content_derived_idempotent_and_distinct(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """(§3) The input AssetVersion id IS the content — two facts, one id.
+
+    ``register_input_asset_version`` re-measures the admitted bytes (a
+    caller digest is only a claim) and derives
+    ``source_version_{sha256(project\\0digest)}`` where ``digest`` is the
+    prefixed ``sha256:<hex>`` string: identical bytes
+    register to the same id (idempotent), different bytes to a different
+    id — so "same identity with conflicting content" cannot be produced by
+    the admission path, and a node's ``content_digest`` (an identity
+    encoding) can never be mistaken for the media hash that lives on this
+    AssetVersion's ``content_sha256``.
+    """
+    store, revision, artifact, digest, _blob = await _setup(monkeypatch, tmp_path)
+    base_kwargs: dict[str, object] = {
+        "project_id": PROJECT,
+        "revision_id": str(revision.revision_id),
+        "declared_media_kind": "image",
+        "content_sha256": digest,
+        "size_bytes": artifact.stat().st_size,
+        "media_type": "image/png",
+        "storage_uri": str(artifact),
+    }
+    first = await store.register_input_asset_version(**base_kwargs)  # type: ignore[arg-type]
+    second = await store.register_input_asset_version(**base_kwargs)  # type: ignore[arg-type]
+    assert first.asset_version_id == second.asset_version_id, (
+        "identical bytes must register to the same content-derived id"
+    )
+    # The store derives the id from the PREFIXED digest string exactly as
+    # store.py does: sha256(f"{project_id}\0{digest}") with digest =
+    # "sha256:" + hex (content_address_of_file's return form).
+    expected_id = "source_version_" + hashlib.sha256(f"{PROJECT}\0{digest}".encode()).hexdigest()
+    assert first.asset_version_id == expected_id, (
+        first.asset_version_id,
+        expected_id,
+    )
+    # Different bytes -> different id (same logical project/asset slot).
+    other_bytes = PNG_BYTES + b"\x00"
+    other = tmp_path / "other.png"
+    other.write_bytes(other_bytes)
+    other_digest = "sha256:" + hashlib.sha256(other_bytes).hexdigest()
+    third = await store.register_input_asset_version(  # type: ignore[arg-type]
+        **{
+            **base_kwargs,
+            "content_sha256": other_digest,
+            "size_bytes": len(other_bytes),
+            "storage_uri": str(other),
+        }
+    )
+    assert third.asset_version_id != first.asset_version_id
+    # The claimed digest is verified against measured bytes INSIDE
+    # register_input_asset_version (mismatch raises
+    # AssetRevisionMismatch): both registrations succeeding with the claimed
+    # digests IS that proof. The asset/link ids share the content suffix.
+    suffix = expected_id.removeprefix("source_version_")
+    assert first.asset_id == f"source_asset_{suffix}"
+    assert third.asset_id != first.asset_id
+    assert first.link_id != third.link_id

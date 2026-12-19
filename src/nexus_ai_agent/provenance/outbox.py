@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -165,6 +166,43 @@ class OutboxReconcileReport:
     errors: tuple[str, ...] = ()
 
 
+#: Fairness toggle for drain selection (module-level because
+#: ``reconcile_queue_provenance`` builds a fresh store per pass while the
+#: alternation must persist ACROSS passes). Protected by a lock: several
+#: threads may reconcile the same sidecar concurrently. ``alternate`` (the
+#: default) hands every other pass to the failed batch first, so endless
+#: clean arrivals cannot starve recoverable failures (counterexample 1) and
+#: a failing batch cannot starve healthy rows (the original clean-first
+#: guarantee). Tests and operators may pin a mode explicitly for
+#: deterministic ordering.
+_PASS_PREFERENCE_LOCK = threading.Lock()
+_PASS_PREFERENCE_MODE = "alternate"  # "alternate" | "clean_first" | "failed_first"
+_PASS_PREFERENCE_ALTERNATOR = False
+
+
+def set_provenance_pass_preference(mode: str | None) -> None:
+    """Pin (``clean_first`` / ``failed_first``) or restore (``None``) alternation."""
+    global _PASS_PREFERENCE_MODE
+    if mode is None:
+        mode = "alternate"
+    if mode not in {"alternate", "clean_first", "failed_first"}:
+        raise ValueError(f"unknown pass preference: {mode!r}")
+    with _PASS_PREFERENCE_LOCK:
+        _PASS_PREFERENCE_MODE = mode
+
+
+def _next_pass_failed_first() -> bool:
+    """Consume one selection preference (under the module lock)."""
+    global _PASS_PREFERENCE_ALTERNATOR
+    with _PASS_PREFERENCE_LOCK:
+        if _PASS_PREFERENCE_MODE == "failed_first":
+            return True
+        if _PASS_PREFERENCE_MODE == "clean_first":
+            return False
+        _PASS_PREFERENCE_ALTERNATOR = not _PASS_PREFERENCE_ALTERNATOR
+        return _PASS_PREFERENCE_ALTERNATOR
+
+
 class ProvenanceOutboxStore:
     """SQLite store for ``provenance_outbox`` (co-located with the job queue DB)."""
 
@@ -250,18 +288,29 @@ class ProvenanceOutboxStore:
             applied_at=str(row["applied_at"]) if row["applied_at"] is not None else None,
         )
 
-    def list_pending(self, *, limit: int = 100) -> list[OutboxEvent]:
+    def list_pending(
+        self, *, limit: int = 100, failed_first: bool | None = None
+    ) -> list[OutboxEvent]:
         """Return drain-eligible pending events using only existing columns.
 
         Two rules make recovery starvation-free without any schema change:
 
-        * **Clean-first ordering** — rows that are not currently failing
-          (``last_error IS NULL``: never failed, or last attempt applied) are
-          selected before rows that failed and await retry. A permanently
-          failing batch can therefore never occupy the whole batch and starve
-          independent, currently-healthy later events. Within each bucket the
-          durable ``created_at, outbox_id`` order is preserved, so a healthy
-          chain still drains head-first in one pass.
+        * **Alternating bucket priority** — rows are ordered by a two-bucket
+          priority (currently-failing ``last_error IS NOT NULL`` vs healthy)
+          with the *direction* chosen per call: ``failed_first=True`` retries
+          the failing batch, ``False`` drains healthy rows first, and ``None``
+          (the default) alternates via the module toggle. Either class is
+          therefore selected within one pass of the other class receiving a
+          full batch: endless clean arrivals cannot starve recoverable
+          failures (counterexample 1) and a failing batch can never occupy
+          the whole batch and starve independent, currently-healthy later
+          events (counterexamples 2/4). Inside the failing bucket rows are
+          ordered least-tried (``attempts`` ASC) first, so a recoverable
+          failure that has burned few retries surfaces ahead of rows that
+          keep failing (counterexample 2: >batch-limit permanent failures
+          can no longer bury later recoverable ones). Within the healthy
+          bucket the durable ``created_at, outbox_id`` order is preserved,
+          so a healthy chain still drains head-first in one pass.
 
         * **Failing-predecessor guard** — within one ``job_id``, a row whose
           earlier event is still PENDING *and currently failing*
@@ -278,6 +327,10 @@ class ProvenanceOutboxStore:
         """
         if limit < 1:
             raise ValueError("limit must be >= 1")
+        if failed_first is None:
+            failed_first_param = _next_pass_failed_first()
+        else:
+            failed_first_param = bool(failed_first)
         with self._connection(write=False) as conn:
             rows = conn.execute(
                 """
@@ -292,11 +345,15 @@ class ProvenanceOutboxStore:
                            OR (earlier.created_at = head.created_at
                                AND earlier.outbox_id < head.outbox_id))
                   )
-                ORDER BY CASE WHEN head.last_error IS NULL THEN 0 ELSE 1 END,
+                ORDER BY CASE WHEN head.last_error IS NULL THEN
+                            CASE WHEN ? THEN 1 ELSE 0 END
+                            ELSE CASE WHEN ? THEN 0 ELSE 1 END END,
+                         CASE WHEN head.last_error IS NULL THEN 0
+                              ELSE head.attempts END ASC,
                          head.created_at ASC, head.outbox_id ASC
                 LIMIT ?
                 """,
-                (limit,),
+                (int(failed_first_param), int(failed_first_param), limit),
             ).fetchall()
         return [self._from_row(row) for row in rows]
 
@@ -374,8 +431,18 @@ class OutboxReconciler:
         already_applied = 0
         failed = 0
         errors: list[str] = []
+        # In-batch dependency hold (counterexamples 3/8): a job whose event
+        # failed *non-dead* earlier in this same materialized batch must not
+        # have its later events applied behind it — they stay honestly
+        # PENDING with no attempt consumed. DEAD failures are terminal by
+        # existing policy and deliberately do NOT hold successors: the
+        # predecessor can never recover, so its dependents must keep flowing
+        # to a terminal state rather than queue forever behind a dead head.
+        held_jobs: set[str] = set()
 
         for event in pending:
+            if event.job_id in held_jobs:
+                continue
             try:
                 payload = json.loads(event.payload_json)
                 if not isinstance(payload, dict):
@@ -393,6 +460,8 @@ class OutboxReconciler:
                 errors.append(msg)
                 dead = isinstance(exc, (ValueError, json.JSONDecodeError))
                 self._outbox.record_failure(event.outbox_id, error=str(exc), dead_letter=dead)
+                if not dead:
+                    held_jobs.add(event.job_id)
 
         return OutboxReconcileReport(
             scanned=len(pending),
