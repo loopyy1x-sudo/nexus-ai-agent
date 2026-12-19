@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-18T00:15:52Z",
+  "updated_at": "2026-12-19T09:27:54Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1579,6 +1579,55 @@
     }
   ],
   "claims": [
+    {
+      "task": "nagar-timeline-trim-studio-lifecycle",
+      "title": "Studio timeline.trim lifecycle: signed admission and durable replay",
+      "title_fa": "چرخهٔ timeline.trim استودیو: پذیرش امضاشده و بازپخش پایدار",
+      "zone": "pr-backlog-studio",
+      "priority": "P1",
+      "status": "active",
+      "scope": "Full NAGAR ONE timeline.trim Studio lifecycle on one lease: signed HTTP admission, principal authorization, immutable revision, idempotent durable queue, winning attempt, canonical CommandBus, real FFmpeg worker, independent verification, durable AssetVersion, revision-bound passport, explicit acceptance, authorized download, full process restart, durable Studio readback. The first fence (signed ingress + typed queue conflict translation) passed its runtime baseline; this same lease is extended to the lifecycle path set below. Excludes PR #38's merged paths and all generated evidence (Truth files only via the official generator).",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "Real SQLite exact replay preserves one job; changed payload returns safe typed 409 without overwriting the original; distinct key creates a distinct job.",
+        "Signed authorization and cross-project non-enumeration remain intact. This fence alone is not lifecycle closure.",
+        "Signed POST /renders on the production composition root (real FastAPI lifespan, SQLite queue, revision store, production worker, canonical CommandBus, real FFmpeg, independent verifier; no direct service calls or fakes) admits exactly one job that pins its revision and yields a verified artifact.",
+        "Durable AssetVersion identity binds the exact persisted record (not a digest alone); the durable job result binds project/revision/asset/job/attempt/epoch/verification digest/provenance/transaction/artifact digest and the production PassportBuilder reconstructs the envelope from durable records with existing keyring.",
+        "Winning-attempt fencing and stale-worker races are proven with barriers/events (no sleeps); explicit Acceptance is a durable CAS transition with its refusal matrix; authorized download recomputes the digest from the opened fd and returns byte-identical bytes under the full auth matrix.",
+        "A full process-level restart (two independent subprocesses, same DB/storage, evidence manifest with PIDs and digests) reconstructs the same lifecycle; audio and audio-less inputs behave per contract with typed refusals; every adversarial case asserts HTTP/typed error plus durable state with no partial durable state.",
+        "No second queue, CommandBus, revision store, AssetVersion authority, passport renderer, outbox, causal graph, Acceptance DB or download implementation is introduced; no path outside this claim's exclusive_paths is modified."
+      ],
+      "evidence_required": [
+        "Clean focused baseline and before/after HTTP regression with durable SQLite rows.",
+        "Exact-path Board referee, lint/types, and required truth/Wave 9 gate results before delivery.",
+        "Per wave: exact pytest commands and observed outputs, the 8/11/9-case refusal matrices, barrier-based race transcripts, a two-process restart evidence manifest with PIDs and digests, and raw N=3 benchmark samples with fixture metadata (no p95 claim).",
+        "Final-SHA gates: ruff check/format, make types, version lockstep, board referee exit 0, python -m nexus_ai_agent.nagar --check, generated-docs consistency, focused+architecture+full tests, mutation campaign table with killed/survived/invalid/timeout/NA separated, Python 3.10/3.11/3.12 parity, and >=95% changed-branch coverage."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/api/studio.py",
+        "src/nexus_ai_agent/product/studio_submit.py",
+        "tests/integration/test_studio_routes_gaps.py",
+        "src/nexus_ai_agent/adapters/in_process_job_queue.py",
+        "src/nexus_ai_agent/adapters/studio_principal_auth.py",
+        "src/nexus_ai_agent/creative/artifact_download.py",
+        "src/nexus_ai_agent/creative/project_state/store.py",
+        "src/nexus_ai_agent/creative/render_jobs.py",
+        "src/nexus_ai_agent/creative/rendering/compiler.py",
+        "src/nexus_ai_agent/jobs/creative_passport.py",
+        "src/nexus_ai_agent/provenance/passport.py",
+        "tests/integration/test_in_process_job_queue.py",
+        "tests/integration/test_studio_lifecycle_closeout.py",
+        "tests/unit/test_rendering_audioless.py",
+        "src/nexus_ai_agent/api/app.py",
+        "src/nexus_ai_agent/provenance/outbox.py"
+      ],
+      "agent_branch": "arena/f11c6901-nexus-ai-agent",
+      "claimed_at": "2026-12-19T09:27:54Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 1,
+      "note": ""
+    },
     {
       "task": "feature-wiring-batch",
       "title": "PR#32 feature wiring batch",

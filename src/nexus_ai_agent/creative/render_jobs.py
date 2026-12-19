@@ -245,6 +245,14 @@ class CreativeRenderPayload(BaseModel):
     revision_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     revision_hash: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
+    # Declared input lineage (Wave 12): content-addressed AssetVersion ids of
+    # the admitted source bytes, registered by the submission surface from
+    # MEASURED files against the pinned revision's declared assets. Empty on
+    # rows written before the binding existed and on submissions whose input
+    # could not honestly be bound; the worker copies it into the result and
+    # the provenance outbox materializes the matching asset nodes and edges.
+    input_asset_version_ids: list[str] = Field(default_factory=list)
+
     @model_validator(mode="after")
     def _revision_pin_is_complete(self) -> CreativeRenderPayload:
         """A revision pin requires the project it belongs to and its hash."""
@@ -1172,6 +1180,15 @@ async def _run_render_branch(
     except Exception as exc:
         raise CreativeRenderError("invalid_request", f"unreadable media: {exc}") from exc
     duration_us = payload.media_duration_us or probed.duration_us
+    if not probed.has_audio:
+        # The render lane's filtergraph is audio-bearing by contract, so an
+        # audio-less container is refused HERE with the same typed code the
+        # audio lane already uses — before any FFmpeg process runs — never a
+        # raw filtergraph error surfacing as a generic render_failed, and
+        # never a half-written artifact.
+        raise CreativeRenderError(
+            "no_audio_stream", "the staged container carries no readable audio stream"
+        )
 
     sha256 = sha256_file(input_path)
     # A pinned job (task-282 Slice 1) executes the EXACT revision it was admitted
@@ -1231,6 +1248,11 @@ async def _run_render_branch(
         "artifact_path": str(out_path),
         "artifact_kind": "video",
         "sha256": sha256_file(out_path),
+        # The digest of the SOURCE media this artifact was measured from —
+        # the same value the pinned revision's assets were reconciled onto
+        # above, and the provenance identity the studio projection seals into
+        # the download passport.
+        "source_sha256": sha256,
         "size_bytes": out_path.stat().st_size,
         "duration_us": measured.duration_us,
         "height": measured.height,
