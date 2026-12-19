@@ -1420,8 +1420,8 @@ async def handler(payload):
         artifact.write_bytes(b"side effect before death")
         barrier("K03")
         await asyncio.sleep(30)
-    if window == "K07":
-        barrier("K07")
+    if window in ("K07", "K07B"):
+        barrier(window)
         await asyncio.sleep(30)
     artifact.write_bytes(b"render bytes by the executing owner")
     return {"artifact_path": str(artifact), "workspace_dir": str(workspace)}
@@ -1483,6 +1483,14 @@ async def main():
     q.register_handler(JOB, handler)
     q.register_artifact_verifier(JOB, verifier)
     q.register_artifact_publication(JOB, publication)
+    if window == "K07B":
+        # Recovery successor: NO enqueue here — a duplicate enqueue would
+        # schedule a claim task against the dead owner's in-flight row and
+        # race resume's own schedule. acquire + expiry takeover only.
+        await q.acquire_ownership()
+        await q.resume_pending(stale_after=timedelta(seconds=0))
+        await asyncio.sleep(30)
+        return
     if window == "K09":
         barrier("K09")
         await q.enqueue(job_type=JOB, idempotency_key="w18-K09", payload={"n": 1})
@@ -1878,7 +1886,7 @@ async def test_real_process_kill_windows_recover_with_15_point_records(
     pid1 = proc.pid
     returncode1, _ = await _w18_kill(proc)
     assert returncode1 == -9, returncode1
-    proc2 = await _w18_spawn(wdir, "K07")
+    proc2 = await _w18_spawn(wdir, "K07B")
     pid2 = proc2.pid
     returncode2, _ = await _w18_kill(proc2)
     rows_dead = _w18_rows(wdir / "jobs.sqlite3")
