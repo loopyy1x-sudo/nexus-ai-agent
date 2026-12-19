@@ -96,7 +96,13 @@ class Settings(BaseSettings):
         default=0,
         validation_alias=AliasChoices("NEXUS_OWNER_TELEGRAM_ID", "OWNER_TELEGRAM_ID"),
     )
-    workspace_root: str = "."
+    # Dedicated workspace for the file tools and restricted shell tool.
+    # Must stay separate from application state (data/*.sqlite), secrets (.env),
+    # and the repository root; "." / "" / symlinks are refused by the tools.
+    workspace_root: str = Field(
+        default="data/workspace",
+        validation_alias=AliasChoices("NEXUS_WORKSPACE_ROOT", "WORKSPACE_ROOT"),
+    )
     n_ctx: int = 2048
     n_gpu_layers: int = 0
     max_short_term_messages: int = 20

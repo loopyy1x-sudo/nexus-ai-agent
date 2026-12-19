@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from uuid import uuid4
@@ -1983,21 +1982,21 @@ def run_bot(
     llm, llm_label = build_llm_provider(settings)
     typer.echo(f"✓ LLM engine: {llm_label}")
 
-    # Tools
-    workspace = getattr(settings, "workspace_root", ".")
-    os.environ["NEXUS_WORKSPACE_ROOT"] = str(workspace)
+    # Tools — bind the validated workspace instance-locally without mutating
+    # process-global NEXUS_WORKSPACE_ROOT.
+    workspace = settings.workspace_root
     registry = ToolRegistry(
         enable_shell=settings.enable_shell,
         workspace_root=workspace,
     )
-    registry.register(ReadFileTool())
-    registry.register(WriteFileTool())
-    registry.register(ListDirTool())
+    registry.register(ReadFileTool(workspace_root=workspace))
+    registry.register(WriteFileTool(workspace_root=workspace))
+    registry.register(ListDirTool(workspace_root=workspace))
 
     if settings.enable_shell:
         from nexus_ai_agent.tools.system_shell import ShellTool
 
-        registry.register(ShellTool(enable_shell=True))
+        registry.register(ShellTool(enable_shell=True, workspace_root=workspace))
         typer.echo("⚠  Shell tool ENABLED")
 
     # Memory + checkpointer
@@ -2044,14 +2043,15 @@ def smoke(
     # task-274: this path also drives the graph, so it must enforce the same
     # fail-closed tracing contract as ``run`` (a stale LANGSMITH_TRACING=true
     # must not silently enable egress here).
-    bootstrap_tracing(get_settings())
+    settings = get_settings()
+    bootstrap_tracing(settings)
 
     llm = FakeLLMProvider()
-    os.environ["NEXUS_WORKSPACE_ROOT"] = "."
-    registry = ToolRegistry(enable_shell=False, workspace_root=".")
-    registry.register(ReadFileTool())
-    registry.register(WriteFileTool())
-    registry.register(ListDirTool())
+    workspace = settings.workspace_root
+    registry = ToolRegistry(enable_shell=False, workspace_root=workspace)
+    registry.register(ReadFileTool(workspace_root=workspace))
+    registry.register(WriteFileTool(workspace_root=workspace))
+    registry.register(ListDirTool(workspace_root=workspace))
 
     long_term = LongTermMemory(":memory:", llm)
 

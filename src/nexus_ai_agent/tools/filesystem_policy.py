@@ -7,8 +7,8 @@ module keeps the boundary small and makes the operation use the same physical
 path that was validated.
 
 On POSIX, directory file descriptors plus ``O_NOFOLLOW`` are used for every
-mutation/read. The conservative fallback for platforms without ``dir_fd``
-still rejects absolute paths, traversal, and symlinks before operating.
+mutation/read. Platforms without POSIX ``dir_fd`` support fail closed with
+:class:`FilesystemBoundaryError` rather than falling back to path-based checks.
 """
 
 from __future__ import annotations
@@ -199,41 +199,137 @@ class WorkspaceFilesystem:
         finally:
             os.close(fd)
 
-    def read_text(self, raw: str, *, encoding: str = "utf-8") -> str:
+    @staticmethod
+    def _validate_positive_limit(value: int | None, *, name: str) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise FilesystemBoundaryError(f"{name} must be a positive integer")
+        return value
+
+    def read_text(
+        self,
+        raw: str,
+        *,
+        encoding: str = "utf-8",
+        max_bytes: int | None = None,
+    ) -> str:
+        """Read a contained regular text file without following symlinks.
+
+        Uses ``O_NONBLOCK`` before ``fstat`` so a planted FIFO cannot block
+        the caller, rejects non-regular files, and enforces ``max_bytes`` while
+        reading rather than after buffering the entire file.
+        """
+        limit = self._validate_positive_limit(max_bytes, name="max_bytes")
         parts = _validate_relative(raw)
         if not parts:
             raise FilesystemBoundaryError("a file path is required, got the workspace root")
         self.resolve(raw)
         with self._parent_fd(parts) as (parent_fd, name):
             assert name is not None
-            flags = os.O_RDONLY | _NOFOLLOW | _CLOEXEC
+            flags = os.O_RDONLY | _NOFOLLOW | _CLOEXEC | _NONBLOCK
             try:
                 fd = os.open(name, flags, dir_fd=parent_fd)
             except OSError as exc:
                 raise FilesystemBoundaryError("file could not be opened safely") from exc
             try:
-                with os.fdopen(fd, "r", encoding=encoding) as handle:
-                    return handle.read()
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    raise FilesystemBoundaryError("path is not a regular file")
+                with os.fdopen(fd, "rb", closefd=False) as handle:
+                    if limit is None:
+                        data = handle.read()
+                    else:
+                        data = handle.read(limit + 1)
+                        if len(data) > limit:
+                            raise ContentLimitExceeded(f"file exceeds the {limit}-byte limit")
+                return data.decode(encoding)
+            except FilesystemBoundaryError:
+                raise
             except (OSError, UnicodeError) as exc:
                 raise FilesystemBoundaryError("file could not be read") from exc
+            finally:
+                os.close(fd)
 
-    def write_text(self, raw: str, content: str, *, encoding: str = "utf-8") -> Path:
+    def write_text(
+        self,
+        raw: str,
+        content: str,
+        *,
+        encoding: str = "utf-8",
+        max_bytes: int | None = None,
+        overwrite: bool = True,
+    ) -> Path:
+        """Write text atomically via a staged sibling file inside the workspace.
+
+        Encodes and enforces ``max_bytes`` before touching the filesystem, so
+        an encoding error or oversized payload never creates or truncates the
+        destination.  On POSIX, writes to a unique ``O_CREAT|O_EXCL|O_NOFOLLOW``
+        staging file, ``fsync``s it, and promotes it via ``os.replace`` (or
+        refuses existing destinations when ``overwrite=False``), cleaning up
+        the staging file on any failure or cancellation.
+        """
+        if not isinstance(content, str):
+            raise FilesystemBoundaryError("content must be a string")
+        if not isinstance(overwrite, bool):
+            raise FilesystemBoundaryError("overwrite must be a boolean")
+        limit = self._validate_positive_limit(max_bytes, name="max_bytes")
         parts = _validate_relative(raw)
         if not parts:
             raise FilesystemBoundaryError("a file path is required, got the workspace root")
+        try:
+            data = content.encode(encoding)
+        except UnicodeError as exc:
+            raise FilesystemBoundaryError("file could not be written") from exc
+        if limit is not None and len(data) > limit:
+            raise ContentLimitExceeded(f"content exceeds the {limit}-byte limit")
         resolved = self.resolve(raw)
-        with self._parent_fd(parts, create=True) as (parent_fd, name):
-            assert name is not None
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW | _CLOEXEC
-            try:
-                fd = os.open(name, flags, mode=0o600, dir_fd=parent_fd)
-            except OSError as exc:
-                raise FilesystemBoundaryError("file could not be opened for safe writing") from exc
-            try:
-                with os.fdopen(fd, "w", encoding=encoding) as handle:
-                    handle.write(content)
-            except (OSError, UnicodeError) as exc:
-                raise FilesystemBoundaryError("file could not be written") from exc
+        try:
+            with self._parent_fd(parts, create=True) as (parent_fd, name):
+                assert name is not None
+                staging_name = f".staging-{secrets.token_hex(16)}"
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC
+                try:
+                    staging_fd = os.open(staging_name, flags, mode=0o600, dir_fd=parent_fd)
+                except OSError as exc:
+                    raise FilesystemBoundaryError(
+                        "file could not be opened for safe writing"
+                    ) from exc
+                try:
+                    with os.fdopen(staging_fd, "wb") as handle:
+                        handle.write(data)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    if overwrite:
+                        os.replace(
+                            staging_name,
+                            name,
+                            src_dir_fd=parent_fd,
+                            dst_dir_fd=parent_fd,
+                        )
+                    else:
+                        try:
+                            os.link(
+                                staging_name,
+                                name,
+                                src_dir_fd=parent_fd,
+                                dst_dir_fd=parent_fd,
+                                follow_symlinks=False,
+                            )
+                        except FileExistsError as exc:
+                            raise FilesystemBoundaryError("file already exists") from exc
+                        os.unlink(staging_name, dir_fd=parent_fd)
+                    self._fsync_dir_fd(parent_fd)
+                except BaseException:
+                    try:
+                        os.unlink(staging_name, dir_fd=parent_fd)
+                    except OSError:
+                        pass
+                    raise
+        except FilesystemBoundaryError:
+            raise
+        except OSError as exc:
+            raise FilesystemBoundaryError("file could not be written") from exc
         return resolved
 
     def write_bytes(self, raw: str, content: bytes, *, create_parents: bool = True) -> Path:
@@ -354,7 +450,7 @@ class WorkspaceFilesystem:
         with self._parent_fd(parts) as (parent_fd, name):
             assert name is not None
             try:
-                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=parent_fd)
+                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC | _NONBLOCK, dir_fd=parent_fd)
             except OSError as exc:
                 raise FilesystemBoundaryError("file could not be opened safely") from exc
             try:
@@ -391,7 +487,7 @@ class WorkspaceFilesystem:
         with self._parent_fd(parts) as (parent_fd, name):
             assert name is not None
             try:
-                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=parent_fd)
+                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC | _NONBLOCK, dir_fd=parent_fd)
             except OSError as exc:
                 raise FilesystemBoundaryError("file could not be opened safely") from exc
             try:
@@ -427,7 +523,7 @@ class WorkspaceFilesystem:
         with self._parent_fd(parts) as (parent_fd, name):
             assert name is not None
             try:
-                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=parent_fd)
+                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC | _NONBLOCK, dir_fd=parent_fd)
             except OSError as exc:
                 raise FilesystemBoundaryError("file could not be opened safely") from exc
             try:
@@ -460,14 +556,29 @@ class WorkspaceFilesystem:
             return False
         return True
 
-    def list_names(self, raw: str = ".") -> list[str]:
+    def list_names(self, raw: str = ".", *, max_entries: int | None = None) -> list[str]:
+        """Return sorted entry names in a contained directory.
+
+        When ``max_entries`` is set, scanning stops as soon as ``max_entries + 1``
+        entries are observed so huge directories are never buffered whole.
+        """
+        limit = self._validate_positive_limit(max_entries, name="max_entries")
         parts = _validate_relative(raw, allow_root=True) if raw != "." else ()
         self.resolve(raw, allow_root=True)
+
+        def _scan(dir_fd: int) -> list[str]:
+            names: list[str] = []
+            with os.scandir(dir_fd) as entries:
+                for entry in entries:
+                    if limit is not None and len(names) >= limit:
+                        raise ContentLimitExceeded(f"directory exceeds the {limit}-entry limit")
+                    names.append(entry.name)
+            return sorted(names)
+
         if not parts:
             root_fd = self._root_fd()
             try:
-                with os.scandir(root_fd) as entries:
-                    return sorted(entry.name for entry in entries)
+                return _scan(root_fd)
             finally:
                 os.close(root_fd)
         with self._parent_fd(parts) as (parent_fd, name):
@@ -477,8 +588,7 @@ class WorkspaceFilesystem:
             except OSError as exc:
                 raise FilesystemBoundaryError("directory could not be opened safely") from exc
             try:
-                with os.scandir(directory_fd) as entries:
-                    return sorted(entry.name for entry in entries)
+                return _scan(directory_fd)
             finally:
                 os.close(directory_fd)
 
