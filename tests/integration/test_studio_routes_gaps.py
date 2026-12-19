@@ -11,12 +11,14 @@ import asyncio
 import hashlib
 import hmac
 import json
+import re
 import sqlite3
 import subprocess
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -578,6 +580,14 @@ async def test_production_composition_pins_revision_and_reads_job_after_lifespan
                     assert downloaded.headers["x-artifact-sha256"] == output_digest
                     assert downloaded.headers["content-type"] == "video/mp4"
                     assert "attachment" in downloaded.headers["content-disposition"]
+                    # V7 L: the three digests are recomputed from BYTES, never
+                    # trusted from metadata — and a trim that changed nothing
+                    # would be a different failure than a trim that lied.
+                    downloaded_digest = hashlib.sha256(downloaded.content).hexdigest()
+                    assert downloaded_digest == output_digest, "download recompute"
+                    assert downloaded_digest != source_digest, "input != output"
+                    assert output_digest != source_digest, "output != input"
+                    assert downloaded.headers["x-artifact-sha256"] == downloaded_digest
 
                     # Auth matrix: an authenticated caller still gets no oracle
                     # for jobs outside its project, and unknown ids stay
@@ -2647,7 +2657,7 @@ async def _admission_scaffold(
     settings.get_settings.cache_clear()
     await asyncio.to_thread(ensure_startup_schema)
 
-    workspace = tmp_path / "g-windows"
+    workspace = tmp_path / "creative_g_windows"
     workspace.mkdir()
     source = workspace / "source.mp4"
     subprocess.run(
@@ -2722,7 +2732,7 @@ def _g_body(tmp_path: Path, source: Path, *, key: str, digest: str | None) -> by
         "in_point_us": 0,
         "out_point_us": 500_000,
         "media_duration_us": 1_000_000,
-        "workspace_dir": str(tmp_path / "g-windows"),
+        "workspace_dir": str(tmp_path / "creative_g_windows"),
         "input_path": str(source),
         "idempotency_key": key,
     }
@@ -2857,7 +2867,7 @@ async def test_admission_failure_windows_before_and_during_registration(
             # G23: the revision declares DIFFERENT bytes than the file on
             # disk — admission proceeds (as always) but claims NO input
             # lineage rather than binding a false relationship.
-            other_source = workspace_other = tmp_path / "g-windows" / "other.mp4"
+            other_source = workspace_other = tmp_path / "creative_g_windows" / "other.mp4"
             workspace_other.write_bytes(source.read_bytes() + b"\x00" * 16)
             g23_body = _g_body(tmp_path, other_source, key="g23", digest=None)
             g23 = await client.post(route, content=g23_body, headers=_signed(g23_body))
@@ -3034,3 +3044,255 @@ async def test_admission_failure_windows_queue_boundary_retry_and_concurrency(
             g20_retry = await client.post(route, content=g20_body, headers=_signed(g20_body))
             assert g20_retry.status_code == 202, g20_retry.text
             assert len(job_rows()) == 5, "G20: retry after cancel admits exactly once"
+
+
+# ---------------------------------------------------------------------------
+# V7 Phase M (W17): independent media oracle — M01–M15. The test owns its
+# measurements (raw FFmpeg invocations + test-local parsers); the production
+# planner/probe/verifier is NEVER the oracle for expected values.
+# ---------------------------------------------------------------------------
+
+
+def _independent_probe(path: Path) -> dict[str, object]:
+    """Measure a media file with the test's OWN FFmpeg calls and parsers.
+
+    Duration comes from decoding to ``-f null`` (actual decoded frames, not
+    container metadata); the stream table comes from ``ffmpeg -i`` stderr —
+    parsed with test-local regexes, independent of
+    ``creative.slideshow.ffmpeg.probe_video``.
+    """
+    from nexus_ai_agent.creative.slideshow.ffmpeg import resolve_ffmpeg_bin
+
+    ffmpeg = resolve_ffmpeg_bin()
+    table = subprocess.run(
+        [ffmpeg, "-hide_banner", "-nostdin", "-i", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    stderr = table.stderr or ""
+    decoded = subprocess.run(
+        [ffmpeg, "-hide_banner", "-nostdin", "-i", str(path), "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    times = re.findall(r"time=(\d+):(\d{2}):(\d{2}\.\d+)", decoded.stderr or "")
+    assert times, f"no decoded time= evidence for {path}: {decoded.stderr[-400:]!r}"
+    hours, minutes, seconds = times[-1]
+    duration_s = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    video = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", stderr)
+    fps = re.search(r"(\d+(?:\.\d+)?) fps", stderr)
+    audio = re.search(r"Audio:.*?(\d{3,5}) Hz", stderr)
+    return {
+        "duration_s": duration_s,
+        "width": int(video.group(1)) if video else None,
+        "height": int(video.group(2)) if video else None,
+        "fps": float(fps.group(1)) if fps else None,
+        "sample_rate": int(audio.group(1)) if audio else None,
+        "has_video": "Video:" in stderr,
+        "has_audio": "Audio:" in stderr,
+    }
+
+
+async def test_independent_media_oracle_measures_the_real_render(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """(Phase M) M01–M15 — independent expected values over the real render.
+
+    A real production admission + worker + FFmpeg render is measured by a
+    test-owned oracle: decoded durations, dimensions, fps, sample rate, and
+    the three digests recomputed from bytes — plus the wrong-interval
+    cells: a beyond-duration request yields independent clamp evidence and
+    an inverted interval is a deterministic typed execution refusal.
+    """
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.creative.slideshow.ffmpeg import resolve_ffmpeg_bin as _resolve
+
+    route, source_digest, source = await _admission_scaffold(monkeypatch, tmp_path)
+    transport = httpx.ASGITransport(app=app_module.app, raise_app_exceptions=False)
+    tolerance_s = 0.1  # explicit policy: 100ms covers seek/frame granularity
+
+    def submit_body(key: str, in_us: int, out_us: int, workspace: str) -> bytes:
+        # Each job owns its workspace (input guard: the source must live
+        # inside the submitting workspace), same bytes -> same digest.
+        workspace_dir = tmp_path / workspace
+        workspace_dir.mkdir(exist_ok=True)
+        local_source = workspace_dir / "source.mp4"
+        if not local_source.exists():
+            local_source.write_bytes(source.read_bytes())
+        return json.dumps(
+            {
+                "operation": "trim",
+                "in_point_us": in_us,
+                "out_point_us": out_us,
+                "media_duration_us": 1_000_000,
+                "workspace_dir": str(workspace_dir),
+                "input_path": str(local_source),
+                "input_sha256": source_digest,
+                "idempotency_key": key,
+            }
+        ).encode()
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with app_module.app.router.lifespan_context(app_module.app):
+            queue = app_module.get_creative_registry().queue
+
+            async def run_job(body: bytes) -> tuple[str, dict[str, Any]]:
+                response = await client.post(route, content=body, headers=_signed(body))
+                assert response.status_code == 202, response.text
+                job_id = response.json()["job_id"]
+
+                async def wait_terminal() -> None:
+                    while (await queue.get_status(job_id)).value not in {
+                        "completed",
+                        "failed_terminal",
+                        "failed_retryable",
+                    }:
+                        await asyncio.sleep(0.05)
+
+                await asyncio.wait_for(wait_terminal(), timeout=30)
+                result = await queue.get_result(job_id)
+                return job_id, (result or {})
+
+            # --- the real render under test --------------------------------
+            job_id, result = await run_job(submit_body("m-oracle", 0, 500_000, "creative_m_oracle"))
+            assert result.get("operation") == "timeline.trim", result
+            artifact = Path(str(result["artifact_path"]))
+            output_digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+
+            # M01: real engine evidence (the allow-listed binary that ran).
+            version_line = subprocess.run(
+                [_resolve(), "-version"], capture_output=True, text=True, timeout=30
+            ).stdout.splitlines()[0]
+            assert version_line.startswith("ffmpeg version"), version_line
+
+            # M02–M09: independent measurements of source and output. The
+            # render contract is the declared RenderProfile (source
+            # inspection of the spec constant, guarded against drift) — the
+            # production planner/probe is never the oracle.
+            from nexus_ai_agent.creative.rendering.ir import LaneProfile
+
+            profile = LaneProfile()
+            assert (profile.width, profile.height, profile.fps) == (1280, 720, 30), profile
+
+            source_probe = _independent_probe(source)
+            output_probe = _independent_probe(artifact)
+            source_duration = float(source_probe["duration_s"])
+            output_duration = float(output_probe["duration_s"])
+            expected_output_s = (500_000 - 0) / 1_000_000  # spec arithmetic
+
+            assert abs(source_duration - 1.0) <= tolerance_s, source_probe
+            assert abs(output_duration - expected_output_s) <= tolerance_s, output_probe
+            # M06/M07: the output is normalized to the render profile
+            # (scale+pad+fps), independent of the source's native geometry.
+            assert output_probe["width"] == profile.width, output_probe
+            assert output_probe["height"] == profile.height, output_probe
+            out_fps = float(output_probe["fps"] or 0.0)
+            assert abs(out_fps - float(profile.fps)) <= 0.01, (out_fps, profile)
+            assert float(source_probe["fps"] or 0) > 0, source_probe
+            assert output_probe["sample_rate"] == source_probe["sample_rate"], (
+                source_probe,
+                output_probe,
+            )
+            assert source_probe["has_video"] and source_probe["has_audio"], source_probe
+            assert output_probe["has_video"] and output_probe["has_audio"], output_probe
+
+            # M05: an independent test-owned render of the same spec interval
+            # must agree with the production render on every measured fact.
+            independent = tmp_path / "independent_oracle.mp4"
+            subprocess.run(
+                [
+                    _resolve(),
+                    "-y",
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-ss",
+                    "0",
+                    "-t",
+                    "0.5",
+                    "-i",
+                    str(source),
+                    # Spec-level flags (independent mechanism, same contract):
+                    # normalize to the render profile's geometry and rate.
+                    "-s",
+                    f"{profile.width}x{profile.height}",
+                    "-r",
+                    str(profile.fps),
+                    "-c:v",
+                    "libx264",
+                    "-c:a",
+                    "aac",
+                    str(independent),
+                ],
+                check=True,
+                timeout=60,
+            )
+            independent_probe = _independent_probe(independent)
+            assert abs(float(independent_probe["duration_s"]) - output_duration) <= tolerance_s, (
+                independent_probe,
+                output_probe,
+            )
+            assert independent_probe["width"] == profile.width, independent_probe
+            assert independent_probe["height"] == profile.height, independent_probe
+            assert abs(float(independent_probe["fps"] or 0) - float(profile.fps)) <= 0.01
+            assert independent_probe["sample_rate"] == output_probe["sample_rate"]
+
+            # M10–M13: the three digests, recomputed from bytes only.
+            result_digest = str(result["sha256"]).removeprefix("sha256:")
+            assert result_digest == output_digest, "result vs bytes recompute"
+            with closing(sqlite3.connect(tmp_path / "app.sqlite")) as conn:
+                version_id = None
+                row = conn.execute(
+                    "SELECT version_id, content_sha256 FROM assetversion WHERE content_sha256 = ?",
+                    (output_digest,),
+                ).fetchone()
+                assert row is not None, "output AssetVersion missing"
+                version_id = str(row[0])
+                assert str(row[1]) == output_digest, row
+            assert version_id.startswith("render_version_"), version_id
+            recompute_input = hashlib.sha256(source.read_bytes()).hexdigest()
+            assert recompute_input == source_digest, "input bytes vs claim"
+            assert output_digest != source_digest, "M12: input digest != output digest"
+            downloaded = await client.get(
+                f"/api/studio/projects/{PROJECT}/jobs/{job_id}/artifact",
+                headers={"Authorization": f"Bearer {DASHBOARD_TOKEN}"},
+            )
+            assert downloaded.status_code == 200, downloaded.text
+            assert hashlib.sha256(downloaded.content).hexdigest() == output_digest, (
+                "M13: downloaded bytes recompute"
+            )
+
+            # M14: a beyond-duration request is NOT silently accepted as the
+            # requested span: the independent oracle measures the documented
+            # clamp (output == source duration), which is the mismatch
+            # evidence against the requested 2.0s.
+            clamp_job, clamp_result = await run_job(
+                submit_body("m-clamp", 0, 2_000_000, "creative_m_clamp")
+            )
+            assert clamp_result.get("operation") == "timeline.trim", clamp_result
+            clamp_probe = _independent_probe(Path(str(clamp_result["artifact_path"])))
+            clamp_duration = float(clamp_probe["duration_s"])
+            assert abs(clamp_duration - 1.0) <= tolerance_s, clamp_probe
+            assert abs(clamp_duration - 2.0) > 0.5, (
+                "M14: independent evidence must show the clamp, not the request"
+            )
+
+            # M15: an inverted interval is a deterministic typed refusal at
+            # admission (Level handoff guard) — never a wrong-success and
+            # never a silent no-op, and nothing durable is enqueued for it.
+            with closing(sqlite3.connect(queue.db_path)) as conn:
+                jobs_before = conn.execute("SELECT COUNT(*) FROM nexus_job_queue").fetchone()
+            inverted_body = submit_body("m-inverted", 500_000, 250_000, "creative_m_inverted")
+            inverted = await client.post(
+                route, content=inverted_body, headers=_signed(inverted_body)
+            )
+            assert inverted.status_code == 400, inverted.text
+            detail = str(inverted.json()["detail"])
+            assert "invalid_points" in detail and "in_point_us < out_point_us" in detail, detail
+            with closing(sqlite3.connect(queue.db_path)) as conn:
+                jobs_after = conn.execute("SELECT COUNT(*) FROM nexus_job_queue").fetchone()
+            assert jobs_after == jobs_before, (jobs_before, jobs_after)

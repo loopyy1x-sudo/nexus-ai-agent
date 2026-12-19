@@ -2348,7 +2348,13 @@ def _studio_projection(
 
     root = Path(studio_workspace).resolve()
     component = attempt_component or attempt_id
-    job_component = str(payload.get("_queue_job_id"))
+    # The queue threads the job identity through the publish context (see the
+    # `_queue_job_id` sites below); the ORIGINAL submission payload never
+    # carries it, so the result context is the authoritative fallback —
+    # without it every job in a deployment would share ``jobs/None`` and a
+    # second job with the same artifact name would collide with a foreign
+    # artifact instead of projecting under its own job.
+    job_component = str(payload.get("_queue_job_id") or result.get("_queue_job_id"))
     destination = _studio_projection_root(root, job_component, component) / published.name
     try:
         # The chain is inspected BEFORE anything is created: ``mkdir(parents=True)``
