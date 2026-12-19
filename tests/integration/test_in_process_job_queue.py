@@ -884,3 +884,493 @@ async def test_typed_failure_dialect_persists_code_and_durable_state(
         "status": expected_status.value,
     }
     await queue.shutdown()
+
+
+# --------------------------------------------------------------------------- #
+# Wave 13 — barrier race: a revived stale worker fails closed everywhere
+# --------------------------------------------------------------------------- #
+async def test_revived_stale_worker_fails_closed_across_every_durable_surface(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Takeover race with Event barriers and no sleeps: worker A holds epoch 1
+    inside the final durable confirm, the row's (parked, then backdated)
+    heartbeat lets worker B take the row through the production recovery path
+    and complete epoch 2 for real, then A is released.  Every stale A
+    operation — ownership check, fenced terminal commit, fence predicate,
+    asset-registration fence, binding token CAS, studio read projection,
+    passport, provenance outbox, terminal result, download authorization —
+    must fail closed or observe only B's state, and every durable table in
+    both databases plus the causal journal must be identical before and
+    after A's release.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from nexus_ai_agent.adapters.in_process_job_queue import FencedAttemptCommitError
+    from nexus_ai_agent.creative.project_state.models import ArtifactBindingError
+    from nexus_ai_agent.creative.project_state.store import (
+        SqlArtifactBindingStore,
+        SqlProjectRevisionStore,
+    )
+    from nexus_ai_agent.creative.render_jobs import build_creative_render_publication
+    from nexus_ai_agent.creative.slideshow.ffmpeg import resolve_ffmpeg_bin
+    from nexus_ai_agent.creative.studio.models import (
+        AssetRecord,
+        Clip,
+        MediaRef,
+        Project,
+        Timeline,
+        TimeRangeUS,
+        Track,
+    )
+    from nexus_ai_agent.product.queue_job_read import QueueJobReadAdapter
+    from nexus_ai_agent.product.studio_read import StudioReadService
+    from nexus_ai_agent.product.studio_submit import (
+        StudioCanonicalFacts,
+        StudioRenderSubmission,
+        StudioRenderSubmissionService,
+    )
+    from nexus_ai_agent.provenance.journal import CausalJournal
+    from nexus_ai_agent.provenance.observer import QueueLedgerObserver
+    from nexus_ai_agent.provenance.paths import causal_journal_db_path, try_open_causal_journal
+    from nexus_ai_agent.storage.migrations import ensure_startup_schema
+    from nexus_ai_agent.worker import default_job_handlers
+
+    project = "proj-race"
+    db = tmp_path / "race.sqlite3"  # ONE durable sidecar both instances open
+    main_db = tmp_path / "app.sqlite"
+    for key, value in {
+        "NEXUS_DB_PATH": str(main_db),
+        "NEXUS_STUDIO_PROJECT_IDS": project,
+        "NEXUS_STUDIO_REQUIRE_PRINCIPAL": "0",
+        "NEXUS_API_HMAC_KEY": "race-hmac-key-0123456789abcdef0123456789abcdef",
+        "NEXUS_DASHBOARD_TOKEN": "race-dashboard-token",
+        "CREATIVE_TEMP_DIR": str(tmp_path),
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("NEXUS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    from nexus_ai_agent.config import settings as settings_module
+
+    settings_module.get_settings.cache_clear()
+
+    a_reached = asyncio.Event()  # A is inside its final durable confirm
+    a_release = asyncio.Event()  # barrier: A may resume only when released
+    a_confirm_failure: dict[str, str] = {}
+
+    def make_queue(worker_id: str, publication: ArtifactPublication) -> InProcessJobQueue:
+        journal = try_open_causal_journal(causal_journal_db_path(db))
+        queue = InProcessJobQueue(
+            db,
+            causal_observer=QueueLedgerObserver(journal) if journal is not None else None,
+            worker_id=worker_id,
+        )
+        for job_type, handler in default_job_handlers().items():
+            queue.register_handler(job_type, handler)
+        queue.register_artifact_publication("creative_render", publication)
+        return queue
+
+    queue_a: InProcessJobQueue | None = None
+    queue_b: InProcessJobQueue | None = None
+    try:
+        await asyncio.to_thread(ensure_startup_schema)
+
+        # Real media and a revision that declares it (input lineage included).
+        workspace = tmp_path / "creative_race"
+        workspace.mkdir()
+        source = workspace / "source.mp4"
+        import subprocess
+
+        subprocess.run(
+            [
+                resolve_ffmpeg_bin(),
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=160x96:rate=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                "1",
+                "-c:v",
+                "libx264",
+                str(source),
+            ],
+            check=True,
+            timeout=60,
+        )
+        source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        span = TimeRangeUS(start_us=0, end_us=1_000_000)
+        media = MediaRef(
+            asset_id="src", media_kind="video", content_sha256=source_digest, duration_us=1_000_000
+        )
+        await SqlProjectRevisionStore().commit(
+            Project(
+                project_id=project,
+                name="Race",
+                timeline=Timeline(
+                    timeline_id="main",
+                    duration_us=1_000_000,
+                    tracks=[
+                        Track(
+                            track_id="main",
+                            name="Video",
+                            kind="video",
+                            clips=[
+                                Clip(
+                                    clip_id="clip",
+                                    media_ref=media,
+                                    source_range=span,
+                                    timeline_range=span,
+                                )
+                            ],
+                        )
+                    ],
+                ),
+                assets=[
+                    AssetRecord(
+                        asset_id="src",
+                        media_kind="video",
+                        content_sha256=source_digest,
+                        duration_us=1_000_000,
+                    )
+                ],
+            ),
+            authorized_project_id=project,
+            expected_parent_revision_id=None,
+        )
+
+        real_publication = build_creative_render_publication(Path(f"{db}.artifacts"))
+
+        async def blocking_confirm(payload: dict[str, object], result: dict[str, object]) -> None:
+            a_reached.set()
+            await a_release.wait()
+            try:
+                await real_publication.confirm(payload, result)
+            except BaseException as exc:  # noqa: BLE001 - captured as race evidence
+                a_confirm_failure["error"] = f"{type(exc).__name__}: {exc}"
+                raise
+
+        blocking_publication = ArtifactPublication(
+            publish=real_publication.publish,
+            retract=real_publication.retract,
+            finalize=real_publication.finalize,
+            confirm=blocking_confirm,
+            retract_confirmation=real_publication.retract_confirmation,
+        )
+        queue_a = make_queue("worker-a", blocking_publication)
+
+        # Park A's heartbeat witness: the test establishes staleness explicitly
+        # (the production seam documents that tests may gate it).
+        async def parked_heartbeat() -> None:
+            await a_release.wait()
+
+        queue_a._wait_for_heartbeat = parked_heartbeat  # type: ignore[method-assign]
+
+        # Canonical principal identity from the SQL directory — the payload's
+        # CreativeRenderPayload validator requires a real prn_/cbn_ identity.
+        from nexus_ai_agent.adapters.sql_application_directory import (
+            SQLApplicationDirectory,
+            channel_binding_id,
+        )
+        from nexus_ai_agent.application.principal import ChannelBinding
+
+        directory = SQLApplicationDirectory()
+        owner_binding = ChannelBinding("cli", "race-owner")
+        principal = directory.resolve_or_create(owner_binding)
+        directory.ensure_project(project, principal)
+
+        # A admits through the submission service and starts executing.
+        service = StudioRenderSubmissionService(
+            queue_a,
+            StudioCanonicalFacts(str(principal), channel_binding_id(owner_binding)),
+            revision_store=SqlProjectRevisionStore(),
+        )
+        submission = StudioRenderSubmission.model_validate(
+            {
+                "operation": "trim",
+                "in_point_us": 0,
+                "out_point_us": 500_000,
+                "media_duration_us": 1_000_000,
+                "workspace_dir": str(workspace),
+                "input_path": str(source),
+                "idempotency_key": "race-k1",
+            }
+        )
+        admitted = await service.submit(project_id=project, submission=submission)
+        job_id = str(admitted["job_id"])
+
+        # enqueue() auto-schedules the execution — A is already running.
+        a_task = queue_a._tasks.get(job_id)  # noqa: SLF001
+        if a_task is None:
+            # A finished (and was forgotten) before the barrier: surface why.
+            early = await queue_a.get_job_facts_async(job_id)
+            raise AssertionError(
+                f"worker A terminated before the confirm barrier: "
+                f"status={early.status} error={early.error!r}"
+            )
+        a_reached_task = asyncio.ensure_future(a_reached.wait())
+        done, _pending = await asyncio.wait(
+            {a_task, a_reached_task}, timeout=60, return_when=asyncio.FIRST_COMPLETED
+        )
+        if a_reached_task in done and a_reached_task.result():
+            pass  # A is parked inside its final confirm — the barrier holds.
+        elif a_task in done:
+            exc = a_task.exception()
+            facts_now = await queue_a.get_job_facts_async(job_id)
+            raise AssertionError(
+                f"worker A terminated before the confirm barrier: task_exc={exc!r} "
+                f"status={facts_now.status} error={facts_now.error!r} "
+                f"result={facts_now.result!r}"
+            ) from exc
+        else:
+            raise AssertionError("timeout: neither the confirm barrier nor A completion")
+
+        # The row's heartbeat is now provably stale (witness parked + backdate).
+        stale_iso = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        with sqlite3.connect(db) as conn:
+            cursor = conn.execute(
+                "UPDATE nexus_job_queue SET heartbeat_at = ? "
+                "WHERE id = ? AND status IN ('processing', 'verifying')",
+                (stale_iso, job_id),
+            )
+            assert cursor.rowcount == 1, "A must be in-flight when its heartbeat is backdated"
+
+        # B: a second instance over the same sidecar takes the row through the
+        # production recovery path and completes epoch 2 for real.
+        queue_b = make_queue("worker-b", real_publication)
+        taken = await queue_b.resume_pending(stale_after=timedelta(seconds=1))
+        assert taken == [job_id], taken
+        await asyncio.wait_for(queue_b._tasks[job_id], timeout=120)  # noqa: SLF001
+        assert await queue_b.get_status(job_id) == JobStatus.COMPLETED
+
+        b_result = await queue_b.get_result(job_id)
+        b_facts = await queue_b.get_job_facts_async(job_id)
+        assert int(b_facts.attempt) == 2
+        artifact_path = Path(str(b_result["artifact_path"]))
+        artifact_digest = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
+
+        journal = CausalJournal(causal_journal_db_path(db))
+        queue_tables = (
+            "nexus_job_queue",
+            "nexus_attempt_leases",
+            "provenance_outbox",
+        )
+        lineage_tables = ("asset", "assetversion", "projectassetlink", "projectartifactbinding")
+
+        def snapshot() -> dict[str, object]:
+            with sqlite3.connect(db) as conn:
+                counts = {
+                    table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+                    for table in queue_tables
+                }
+                row = conn.execute(
+                    "SELECT status, attempt, result_json FROM nexus_job_queue WHERE id = ?",
+                    (job_id,),
+                ).fetchone()
+                leases = conn.execute(
+                    "SELECT attempt_epoch, status, worker_id FROM nexus_attempt_leases "
+                    "WHERE job_id = ? ORDER BY attempt_epoch",
+                    (job_id,),
+                ).fetchall()
+                outbox = conn.execute(
+                    "SELECT event_type, attempt_epoch FROM provenance_outbox ORDER BY rowid"
+                ).fetchall()
+            with sqlite3.connect(main_db) as conn:
+                lineage = {
+                    table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+                    for table in lineage_tables
+                }
+                bindings = conn.execute(
+                    "SELECT attempt, artifact_version_id FROM projectartifactbinding "
+                    "WHERE job_id = ? ORDER BY attempt",
+                    (job_id,),
+                ).fetchall()
+            return {
+                "counts": counts,
+                "journal_count": journal.count(),
+                "row": row,
+                "leases": leases,
+                "outbox": outbox,
+                "lineage": lineage,
+                "bindings": bindings,
+            }
+
+        before = snapshot()
+
+        # Release A: its final confirm resumes and must fail the dead fence.
+        a_release.set()
+        await asyncio.gather(queue_a._tasks[job_id], return_exceptions=True)  # noqa: SLF001
+        assert "fence" in a_confirm_failure.get("error", "").lower(), a_confirm_failure
+
+        # B's terminal state and result are untouched by A's revival.
+        assert await queue_b.get_status(job_id) == JobStatus.COMPLETED
+        assert await queue_b.get_result(job_id) == b_result
+
+        # 1) Attempt ownership: epoch 1 is fenced out.
+        with pytest.raises(FencedAttemptCommitError):
+            queue_a.assert_attempt_owner(job_id, 1, worker_id="worker-a")
+
+        # 2) The fenced terminal commit refuses the stale epoch.
+        with pytest.raises(FencedAttemptCommitError):
+            queue_a.fenced_commit_completion(
+                job_id=job_id,
+                attempt_id=creative_attempt_id(job_id, 1),
+                attempt_epoch=1,
+                result={"stale": True},
+                worker_id="worker-a",
+            )
+
+        # 3) The fence predicate itself is false for the revived owner —
+        #    the exact (claim, expected-state) shape production confirm uses.
+        from nexus_ai_agent.jobs.lifecycle import ExecutionClaim
+
+        stale_claim = ExecutionClaim(job_id=job_id, attempt=1)
+        assert queue_a._owns_execution(stale_claim, JobStatus.VERIFYING) is False  # noqa: SLF001
+
+        # 4) Asset registration with A's dead fence is refused before any write.
+        store = SqlArtifactBindingStore()
+        base_kwargs: dict[str, object] = {
+            "project_id": project,
+            "revision_id": str(
+                (await SqlProjectRevisionStore().load_head(project)).revision_id  # type: ignore[union-attr]
+            ),
+            "job_id": job_id,
+            "attempt_id": creative_attempt_id(job_id, 1),
+            "fencing_token": 1,
+            "content_sha256": artifact_digest,
+            "size_bytes": artifact_path.stat().st_size,
+            "media_type": "video/mp4",
+            "storage_uri": str(artifact_path),
+            "verifier_digest": "sha256:" + "a" * 64,
+            "passport_id": "passport-race",
+            "passport_digest": "sha256:" + "b" * 64,
+        }
+        with pytest.raises(ArtifactBindingError, match="execution fence"):
+            await store.register_verified_asset_version(
+                **base_kwargs,
+                fence_check=lambda: queue_a._owns_execution(  # noqa: SLF001
+                    stale_claim, JobStatus.VERIFYING
+                ),
+            )
+
+        # 5) Binding token CAS: a live fence with the stale token 1 cannot
+        #    replace B's successor binding (monotonic fencing).
+        with pytest.raises(ArtifactBindingError, match="stale fencing token"):
+            await store.register_verified_asset_version(**base_kwargs, fence_check=lambda: True)
+
+        # 6) The Studio read projection serves B's terminal state only.
+        projection = await QueueJobReadAdapter(queue_b).get_job(job_id)
+        assert projection is not None
+        assert projection["attempt"] == 2
+        assert projection["canonical_status"] == JobStatus.COMPLETED.value
+        view = await StudioReadService(QueueJobReadAdapter(queue_b)).read_job(
+            project_id=project, job_id=job_id
+        )
+        assert view.execution is not None
+        # The Studio execution projection keeps its own non-raising vocabulary:
+        # a successful terminal execution reads back as the state text "done"
+        # (the canonical queue vocabulary was asserted above as "completed").
+        assert view.execution.status == "done", view.execution.status
+
+        # 7) Passport: B's sealed evidence exists; A's attempt is superseded
+        #    and its history entry is interrupted, never completed.
+        passport = await queue_b.get_artifact_passport(job_id)
+        assert passport is not None and str(passport.get("passport_id"))
+        leases = [(row.attempt_epoch, row.status) for row in queue_b.list_attempt_leases(job_id)]
+        assert leases[0] == (1, "SUPERSEDED"), leases
+        assert leases[1] == (2, "COMPLETED"), leases
+        with sqlite3.connect(db) as conn:
+            history = json.loads(
+                str(
+                    conn.execute(
+                        "SELECT attempt_history_json FROM nexus_job_queue WHERE id = ?",
+                        (job_id,),
+                    ).fetchone()[0]
+                )
+            )
+        first_entry = next(entry for entry in history if int(entry["attempt"]) == 1)
+        # A's verification had already succeeded when the lease was stolen, so
+        # the ledger keeps the truthful "verified" state (a pre-verification
+        # takeover would record "interrupted" instead). The hard invariant for
+        # the stale epoch: it is NEVER recorded as completed — its authority
+        # moved through the SUPERSEDED lease above, not through a completion.
+        assert first_entry["status"] in {"verified", "interrupted"}, first_entry
+        assert first_entry["status"] != "completed", first_entry
+        # Epoch 1 kept its truthful "verified" state; epoch 2 completed through
+        # the reconciliation-recovery path: it re-verifies the prior durable
+        # evidence and re-commits the binding under its OWN fence before the
+        # terminal CAS — recorded as "reconciled" with the adopted attempt id.
+        by_attempt = {int(e["attempt"]): e for e in history}
+        assert by_attempt[2]["status"] == "reconciled", by_attempt[2]
+        assert by_attempt[2].get("reconciled_from_attempt_id") == creative_attempt_id(job_id, 1), (
+            by_attempt[2]
+        )
+
+        # 8) Provenance outbox: the supersede is recorded; A's pre-takeover
+        #    verification is truthful; JOB_COMPLETED exists ONLY for epoch 2 —
+        #    the stale epoch never completes.
+        with sqlite3.connect(db) as conn:
+            raw_events = conn.execute(
+                "SELECT event_type, attempt_epoch FROM provenance_outbox ORDER BY rowid"
+            ).fetchall()
+        events = [(kind, int(epoch) if epoch is not None else None) for kind, epoch in raw_events]
+        assert ("ATTEMPT_SUPERSEDED", 1) in events, events
+        # Epoch 1's verification happened while it still owned the lease — a
+        # truthful record. Epoch 2 reconciles that evidence (it does not
+        # re-emit ATTEMPT_VERIFIED) and is the only epoch that completes.
+        assert ("ATTEMPT_VERIFIED", 1) in events, events
+        for event_type, epoch in events:
+            if event_type == "JOB_COMPLETED":
+                assert epoch == 2, (event_type, epoch)
+
+        # 9) Download authorization: the only bound artifact is B's, and its
+        #    bytes hash to the recorded digest; epoch 1 never bound anything.
+        with sqlite3.connect(main_db) as conn:
+            binding_rows = conn.execute(
+                "SELECT attempt, artifact_version_id FROM projectartifactbinding "
+                "WHERE job_id = ? ORDER BY attempt",
+                (job_id,),
+            ).fetchall()
+        assert [int(row[0]) for row in binding_rows] == [2]
+        from nexus_ai_agent.creative.assets.blob_store import LocalContentAddressedBlobStore
+
+        with sqlite3.connect(main_db) as conn:
+            version_id = str(binding_rows[0][1])
+            assert version_id.startswith("render_version_"), version_id
+            ver_row = conn.execute(
+                "SELECT blob_key, content_sha256 FROM assetversion WHERE version_id = ?",
+                (version_id,),
+            ).fetchone()
+            assert ver_row is not None, version_id
+            assert str(ver_row[1]) == artifact_digest, ver_row
+            blob_key = str(ver_row[0])
+        blob_key_roots = [
+            Path(f"{db}.artifacts") / "asset-library",
+            artifact_path.parent / ".asset-library",
+        ]
+        stored_bytes = None
+        for blob_root in blob_key_roots:
+            try:
+                stored_bytes = LocalContentAddressedBlobStore(blob_root).open(blob_key)
+                break
+            except (OSError, KeyError, ValueError):
+                continue
+        assert stored_bytes is not None, (blob_key, blob_key_roots)
+        assert hashlib.sha256(stored_bytes).hexdigest() == artifact_digest
+
+        # 10) Nothing A did after release mutated any durable table.
+        after = snapshot()
+        assert after == before, {
+            key: (before[key], after[key]) for key in before if before[key] != after[key]
+        }
+    finally:
+        if queue_a is not None:
+            await queue_a.shutdown()
+        if queue_b is not None:
+            await queue_b.shutdown()
+        settings_module.get_settings.cache_clear()

@@ -3884,6 +3884,15 @@ class InProcessJobQueue:
         if not isinstance(result, dict):
             raise CreativePassportError("verified attempt result is malformed")
         result["artifact_passport_id"] = passport.passport_id
+        # The terminal path records the passport digest only AFTER the verified
+        # checkpoint is stored, so a reloaded prior result lacks the key and the
+        # recovery confirm would silently fall back to the version-less
+        # compatibility bind. Restore it from the same persisted bytes so the
+        # recovery takes the full AssetVersion registration path — identical
+        # formula to the terminal path.
+        result["artifact_passport_digest"] = (
+            "sha256:" + hashlib.sha256(stored_passport.encode("utf-8")).hexdigest()
+        )
         return (
             {str(key): value for key, value in result.items()},
             stored_passport,
@@ -3992,7 +4001,13 @@ class InProcessJobQueue:
                     )
                     if cursor.rowcount != 1:
                         continue
-                    connection.execute(
+                    superseded_lease = connection.execute(
+                        "SELECT attempt_id FROM nexus_attempt_leases "
+                        "WHERE job_id = ? AND attempt_epoch = ? "
+                        "AND status IN ('RUNNING', 'VERIFYING')",
+                        (job_id, current_attempt),
+                    ).fetchone()
+                    lease_cursor = connection.execute(
                         """
                         UPDATE nexus_attempt_leases
                         SET status = 'SUPERSEDED', updated_at = ?
@@ -4001,6 +4016,25 @@ class InProcessJobQueue:
                         """,
                         (now.isoformat(), job_id, current_attempt),
                     )
+                    if lease_cursor.rowcount == 1 and superseded_lease is not None:
+                        # Durable provenance for the takeover: the superseded
+                        # epoch is recorded in the outbox exactly as the
+                        # takeover primitive records it, so the applier can
+                        # mark the attempt node superseded in the graph.
+                        insert_outbox_event_tx(
+                            connection,
+                            event_type=OUTBOX_EVENT_ATTEMPT_SUPERSEDED,
+                            job_id=job_id,
+                            attempt_id=str(superseded_lease["attempt_id"]),
+                            attempt_epoch=int(current_attempt),
+                            payload={
+                                "superseded_by": creative_attempt_id(
+                                    job_id, int(current_attempt) + 1
+                                ),
+                                "new_worker_id": self._worker_id,
+                            },
+                            created_at=now.isoformat(),
+                        )
                     selected.append((job_id, job_type, current_attempt or None))
                 else:
                     selected.append((job_id, job_type, None))
