@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-18T00:15:52Z",
+  "updated_at": "2026-12-19T14:59:52Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1416,7 +1416,8 @@
         "src/nexus_ai_agent/creative/composition/",
         "src/nexus_ai_agent/creative/interop/",
         "src/nexus_ai_agent/creative/luts/",
-        "src/nexus_ai_agent/creative/otio/"
+        "src/nexus_ai_agent/creative/otio/",
+        "tests/creative/composition/test_rational_time.py"
       ]
     },
     {
@@ -9381,6 +9382,38 @@
         "The latest required CI conclusions and unresolved review threads on the exact HEAD."
       ],
       "exclusive_paths": []
+    },
+    {
+      "task": "nagar-exact-mixed-timebase-union",
+      "title": "Fix exact mixed-timebase adjacency in composition TimeRange.union",
+      "title_fa": "اصلاح اتصال دقیق بازه‌های دارای timebase متفاوت در TimeRange.union",
+      "zone": "pr-backlog-creative",
+      "priority": "P2",
+      "status": "active",
+      "scope": "Correct exact physical endpoint adjacency in composition.TimeRange.union for the two authorized files only. Preserve structural RationalTime equality and hashing, reject positive gaps, and implement only the owner-approved positioned-empty endpoint policy. No unrelated temporal redesign.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "Mixed-timebase adjacent ranges union in both operand orders with exact physical start, end, and duration.",
+        "Exact positive gaps continue to raise RationalTimeError; same-grid adjacency, overlap, containment, and representation identity remain compatible.",
+        "Different-grid empty ranges at either physical endpoint, and co-located empty pairs, are accepted; interior, exterior, and distinct-position empty cases remain refused.",
+        "A standard-library Fraction oracle and targeted regressions verify exact expected values without using production union or overlap to compute expectations.",
+        "Normal targeted pytest, applicable static checks, the Board referee, and isolated T1 mutation checks are recorded for the exact candidate SHA."
+      ],
+      "evidence_required": [
+        "Normal pytest baseline, genuine test-first RED evidence, and GREEN results for the same focused tests.",
+        "Exact independent oracle source, deterministic production comparison counts, and mismatch diagnostics.",
+        "Ruff, format, relevant mypy and coverage results; isolated mutation outcomes; exact source and claim identities."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/creative/composition/rational_time.py",
+        "tests/creative/composition/test_rational_time.py"
+      ],
+      "agent_branch": "arena/16d3254a-nexus-ai-agent",
+      "claimed_at": "2026-12-19T14:59:52Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "note": "",
+      "generation": 1
     },
     {
       "task": "pr-backlog-studio-2026-11-27",
