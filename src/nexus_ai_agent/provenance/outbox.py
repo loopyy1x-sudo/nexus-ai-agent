@@ -178,21 +178,40 @@ class OutboxReconcileReport:
 _PASS_PREFERENCE_LOCK = threading.Lock()
 _PASS_PREFERENCE_MODE = "alternate"  # "alternate" | "clean_first" | "failed_first"
 _PASS_PREFERENCE_ALTERNATOR = False
+#: Ordering WITHIN the failing bucket, independent of class direction:
+#: ``attempts_first`` surfaces low-attempt (possibly recoverable) rows,
+#: ``created_first`` surfaces the oldest rows. The default alternates both
+#: dimensions per pass so NEITHER ordering can starve the other class of
+#: row under a supported workload (F03: continuous arrivals of new
+#: low-attempt failures must not bury older recoverable rows, and CE2's
+#: >batch-limit permanent failures must not bury later recoverable ones).
+_FAILED_ORDER_MODE = "alternate"  # "alternate" | "attempts_first" | "created_first"
+_FAILED_ORDER_ALTERNATOR = False
 
 
-def set_provenance_pass_preference(mode: str | None) -> None:
-    """Pin (``clean_first`` / ``failed_first``) or restore (``None``) alternation."""
-    global _PASS_PREFERENCE_MODE
+def set_provenance_pass_preference(mode: str | None, *, failed_order: str | None = None) -> None:
+    """Pin or restore the two independent selection dimensions.
+
+    ``mode``: ``clean_first`` / ``failed_first`` / ``None`` (alternate).
+    ``failed_order``: ``attempts_first`` / ``created_first`` / ``None``
+    (alternate) — ordering within the failing bucket.
+    """
+    global _PASS_PREFERENCE_MODE, _FAILED_ORDER_MODE
     if mode is None:
         mode = "alternate"
     if mode not in {"alternate", "clean_first", "failed_first"}:
         raise ValueError(f"unknown pass preference: {mode!r}")
+    if failed_order is None:
+        failed_order = "alternate"
+    if failed_order not in {"alternate", "attempts_first", "created_first"}:
+        raise ValueError(f"unknown failed-bucket order: {failed_order!r}")
     with _PASS_PREFERENCE_LOCK:
         _PASS_PREFERENCE_MODE = mode
+        _FAILED_ORDER_MODE = failed_order
 
 
 def _next_pass_failed_first() -> bool:
-    """Consume one selection preference (under the module lock)."""
+    """Consume one class-direction preference (under the module lock)."""
     global _PASS_PREFERENCE_ALTERNATOR
     with _PASS_PREFERENCE_LOCK:
         if _PASS_PREFERENCE_MODE == "failed_first":
@@ -201,6 +220,18 @@ def _next_pass_failed_first() -> bool:
             return False
         _PASS_PREFERENCE_ALTERNATOR = not _PASS_PREFERENCE_ALTERNATOR
         return _PASS_PREFERENCE_ALTERNATOR
+
+
+def _next_failed_order_attempts_first() -> bool:
+    """Consume one within-failed-bucket ordering preference (F03)."""
+    global _FAILED_ORDER_ALTERNATOR
+    with _PASS_PREFERENCE_LOCK:
+        if _FAILED_ORDER_MODE == "attempts_first":
+            return True
+        if _FAILED_ORDER_MODE == "created_first":
+            return False
+        _FAILED_ORDER_ALTERNATOR = not _FAILED_ORDER_ALTERNATOR
+        return _FAILED_ORDER_ALTERNATOR
 
 
 class ProvenanceOutboxStore:
@@ -304,13 +335,14 @@ class ProvenanceOutboxStore:
           full batch: endless clean arrivals cannot starve recoverable
           failures (counterexample 1) and a failing batch can never occupy
           the whole batch and starve independent, currently-healthy later
-          events (counterexamples 2/4). Inside the failing bucket rows are
-          ordered least-tried (``attempts`` ASC) first, so a recoverable
-          failure that has burned few retries surfaces ahead of rows that
-          keep failing (counterexample 2: >batch-limit permanent failures
-          can no longer bury later recoverable ones). Within the healthy
-          bucket the durable ``created_at, outbox_id`` order is preserved,
-          so a healthy chain still drains head-first in one pass.
+          events (counterexamples 2/4). Ordering WITHIN the failing bucket
+          alternates per pass between least-tried (``attempts`` ASC — so
+          recoverable rows surface ahead of rows that keep burning retries,
+          counterexample 2) and oldest-first (``created_at`` — so older
+          recoverable rows are never buried by a continuous stream of fresh
+          low-attempt failures, F03). Within the healthy bucket the durable
+          ``created_at, outbox_id`` order is always preserved, so a healthy
+          chain still drains head-first in one pass.
 
         * **Failing-predecessor guard** — within one ``job_id``, a row whose
           earlier event is still PENDING *and currently failing*
@@ -329,8 +361,13 @@ class ProvenanceOutboxStore:
             raise ValueError("limit must be >= 1")
         if failed_first is None:
             failed_first_param = _next_pass_failed_first()
+            attempts_first_param = _next_failed_order_attempts_first()
         else:
             failed_first_param = bool(failed_first)
+            # Explicit class direction keeps the within-bucket dimension on
+            # its own default alternation unless the caller pins it via the
+            # module setter (tests pin both for determinism).
+            attempts_first_param = _next_failed_order_attempts_first()
         with self._connection(write=False) as conn:
             rows = conn.execute(
                 """
@@ -349,11 +386,17 @@ class ProvenanceOutboxStore:
                             CASE WHEN ? THEN 1 ELSE 0 END
                             ELSE CASE WHEN ? THEN 0 ELSE 1 END END,
                          CASE WHEN head.last_error IS NULL THEN 0
-                              ELSE head.attempts END ASC,
+                              ELSE CASE WHEN ? THEN head.attempts ELSE 0 END
+                         END ASC,
                          head.created_at ASC, head.outbox_id ASC
                 LIMIT ?
                 """,
-                (int(failed_first_param), int(failed_first_param), limit),
+                (
+                    int(failed_first_param),
+                    int(failed_first_param),
+                    int(attempts_first_param),
+                    limit,
+                ),
             ).fetchall()
         return [self._from_row(row) for row in rows]
 

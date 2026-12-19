@@ -6,6 +6,7 @@ import os
 import secrets
 import sqlite3
 import tempfile
+import threading
 import time
 from collections.abc import AsyncIterator
 from concurrent.futures import Future as ConcurrentFuture
@@ -193,6 +194,12 @@ _PROVENANCE_DRAIN_JOIN_TIMEOUT_S = 10.0
 #: no fan-out; refused outright while no lifespan is active (shutdown).
 _PROVENANCE_REARM_BASE_INTERVAL_S = 2.0
 _PROVENANCE_REARM_MAX_INTERVAL_S = 60.0
+#: Guards ``_rearm_tasks`` and ``_lifespans_active`` (E02/E05): schedulers
+#: may run on different loops/threads. Tasks are always CREATED on the
+#: caller's running loop (asyncio loop-ownership rules, E06) while the
+#: registry mutations happen under this lock; it is never nested inside
+#: ``_drain_registry_lock`` (single-level ordering, D18).
+_rearm_registry_lock = threading.Lock()
 _rearm_tasks: dict[str, asyncio.Task[None]] = {}
 _lifespans_active = 0
 
@@ -214,30 +221,46 @@ class _ProvenanceDrainSlot:
 
 
 _drain_slots: dict[str, _ProvenanceDrainSlot] = {}
+#: Guards the slot REGISTRY and every ``slot.worker`` / ``join_waiters``
+#: transition. Different event loops run in different OS threads, so the
+#: start critical section (check -> submit -> publish) must be atomic across
+#: threads, not merely free of ``await``. The lock is held only for these
+#: bounded registry operations — never across a join, an await, a database
+#: or filesystem call (linearization points are documented at each use).
+#: Lock ordering: this registry lock may be taken before the executor's
+#: internal lock (inside ``submit``); the reverse order never occurs here.
+_drain_registry_lock = threading.Lock()
 _DRAIN_SLOT_PURGE_AT = 256
 
 
 def _drain_slot_key(db_path: Path) -> str:
+    # ``resolve()`` folds symlinks/relative segments so every supported
+    # alias of one database file maps to one slot (D19).
     return str(Path(db_path).resolve())
 
 
 def _get_drain_slot(db_path: Path) -> _ProvenanceDrainSlot:
     """Return (creating as needed) the slot for this database path.
 
-    The registry is opportunistically purged once oversized: finished slots
-    carry only tiny state, and no entry can retain an event loop.
+    Registry lookup and creation are atomic (D01). The registry is
+    opportunistically purged once oversized under the same lock (D12/D14):
+    finished slots carry only tiny state, no entry can retain an event loop
+    (D13), and an active (unfinished) worker's slot is never retired.
     """
-    if len(_drain_slots) > _DRAIN_SLOT_PURGE_AT:
-        for stale_key in [
-            key for key, slot in _drain_slots.items() if slot.worker is None or slot.worker.done()
-        ]:
-            del _drain_slots[stale_key]
-    key = _drain_slot_key(db_path)
-    slot = _drain_slots.get(key)
-    if slot is None:
-        slot = _ProvenanceDrainSlot(key)
-        _drain_slots[key] = slot
-    return slot
+    with _drain_registry_lock:
+        if len(_drain_slots) > _DRAIN_SLOT_PURGE_AT:
+            for stale_key in [
+                key
+                for key, slot in _drain_slots.items()
+                if slot.worker is None or slot.worker.done()
+            ]:
+                del _drain_slots[stale_key]
+        key = _drain_slot_key(db_path)
+        slot = _drain_slots.get(key)
+        if slot is None:
+            slot = _ProvenanceDrainSlot(key)
+            _drain_slots[key] = slot
+        return slot
 
 
 def _sanitize_drain_errors(errors: tuple[str, ...]) -> list[str]:
@@ -365,29 +388,82 @@ async def _drain_provenance(
 ) -> dict[str, object]:
     """Single-flight, bounded, multi-pass drain of the queue-owned outbox.
 
-    The single-flight boundary is the per-database worker handle, not a
-    coroutine lock: a new sync worker is only ever started when the previous
-    one has actually finished (checked and set with no ``await`` in between,
-    which is atomic inside one event loop). Callers that are cancelled join
-    their worker (bounded) before propagating; if the join budget is spent
-    the worker stays owned by the slot and every later caller keeps waiting
-    or refusing — never running concurrently. Domain: per process, per
-    database path (see the registry note above).
+    Ownership invariant: for every (process, database path),
+    ``active_drain_workers <= 1`` — across threads AND event loops. Linearization
+    points, all under ``_drain_registry_lock``:
+
+    * **acquire** — the ``slot.worker = worker`` assignment after a
+      successful ``submit`` (the check/submit/publish sequence is one
+      critical section, so simultaneous first entries from distinct loops
+      cannot both publish);
+    * **publish** — same assignment; a worker that already finished is still
+      a valid published handle (``done()`` is polled, never awaited via
+      callbacks, so completion-before-publication is harmless — D05);
+    * **join** — callers await the published handle *outside* the lock
+      (never while holding it — D17); waiter counters change only under
+      the lock (D06);
+    * **release** — ownership ends when a later start section observes
+      ``previous.done()`` and replaces the handle; cancellation and join
+      timeouts never clear a still-running handle (D07/D08), so no stale
+      completion callback can remove or overwrite a newer worker
+      (D09/D10/D11 — there are no slot-mutating callbacks at all);
+    * **retire** — registry purge removes only ``done`` slots, under the
+      same lock (D12), keeping registry growth bounded (D14).
+
+    An executor ``RuntimeError`` (shut-down) fails the start section
+    without publishing anything — no reservation to roll back (D04).
+    Callers that are cancelled join their worker (bounded) before
+    propagating; a spent join budget refuses rather than double-running.
+    Domain: per process, per database path — never a cross-process claim
+    (D20; cross-process safety is the store's ``BEGIN IMMEDIATE`` +
+    idempotent projection).
     """
     slot = _get_drain_slot(db_path)
     while True:
-        previous = slot.worker
-        if previous is None or previous.done():
-            # No await between check and submit: atomic in this loop.
-            worker = _DRAIN_EXECUTOR.submit(_sync_drain_passes, Path(db_path), trigger)
-            slot.worker = worker
-            break
-        # Another owned worker still runs for this database — account for it.
-        slot.join_waiters += 1
+        submit_error: str | None = None
+        with _drain_registry_lock:
+            previous = slot.worker
+            if previous is None or previous.done():
+                try:
+                    # Bounded queue insertion only — no DB/FS I/O under the
+                    # lock (D16/D17); lock order: registry -> executor.
+                    worker = _DRAIN_EXECUTOR.submit(_sync_drain_passes, Path(db_path), trigger)
+                except RuntimeError as exc:  # executor unavailable (D04)
+                    submit_error = f"{type(exc).__name__}"
+                else:
+                    slot.worker = worker  # linearization: acquire+publish
+                    break
+            else:
+                slot.join_waiters += 1  # thread-safe accounting (D06)
+        if submit_error is not None:
+            refused_stats: dict[str, object] = {
+                "trigger": trigger,
+                "rearm_depth": rearm_depth,
+                "refused": "executor_unavailable",
+                "passes": 0,
+                "scanned": 0,
+                "applied": 0,
+                "already_applied": 0,
+                "failed": 0,
+                "errors": [f"executor:{submit_error}"],
+                "pending_remaining": _pending_outbox_count(db_path),
+                "elapsed_ms": 0,
+            }
+            logger.warning(
+                "provenance_drain_executor_unavailable",
+                trigger=trigger,
+                db=slot.db_key,
+                error=submit_error,
+            )
+            _schedule_provenance_progress(db_path, refused_stats)
+            return refused_stats
+        # Join path — OUTSIDE the registry lock (D17).
+        assert previous is not None  # narrowed: else-branch read a live handle
         try:
             finished = await _await_worker(previous, timeout=_PROVENANCE_DRAIN_JOIN_TIMEOUT_S)
         finally:
-            slot.join_waiters -= 1
+            with _drain_registry_lock:
+                slot.join_waiters -= 1
         if not finished:
             stats: dict[str, object] = {
                 "trigger": trigger,
@@ -470,8 +546,11 @@ async def _drain_provenance(
 
 
 def _log_rearm_task_done(db_key: str, task: asyncio.Task[None]) -> None:
-    if _rearm_tasks.get(db_key) is task:
-        del _rearm_tasks[db_key]
+    # Identity-checked removal (E04): a stale generation's callback can
+    # never delete a newer generation's task.
+    with _rearm_registry_lock:
+        if _rearm_tasks.get(db_key) is task:
+            del _rearm_tasks[db_key]
     if task.cancelled():
         return
     exc = task.exception()
@@ -480,9 +559,14 @@ def _log_rearm_task_done(db_key: str, task: asyncio.Task[None]) -> None:
 
 
 def _note_lifespan_start() -> None:
-    """Mark a lifespan active so drain re-arm scheduling is allowed."""
+    """Mark a lifespan active so drain re-arm scheduling is allowed.
+
+    Counted (not a boolean): one lifespan shutting down can never disable
+    recovery still required by another active lifespan (E05).
+    """
     global _lifespans_active
-    _lifespans_active += 1
+    with _rearm_registry_lock:
+        _lifespans_active += 1
 
 
 def _schedule_provenance_progress(db_path: Path, stats: dict[str, object]) -> None:
@@ -495,15 +579,10 @@ def _schedule_provenance_progress(db_path: Path, stats: dict[str, object]) -> No
     job ever arrives. Refused outright while no lifespan is active, so a
     shutdown can never race a fresh schedule.
     """
-    if _lifespans_active <= 0:
-        return
     pending = stats.get("pending_remaining")
     if not isinstance(pending, int) or pending <= 0:
         return
     db_key = _drain_slot_key(db_path)
-    existing = _rearm_tasks.get(db_key)
-    if existing is not None and not existing.done():
-        return  # one owned rearm per database — no task fan-out
     raw_depth = stats.get("rearm_depth", 0)
     depth = raw_depth if isinstance(raw_depth, int) else 0
     progressed = 0
@@ -524,8 +603,9 @@ def _schedule_provenance_progress(db_path: Path, stats: dict[str, object]) -> No
         # round). Any concurrent scheduler that wins the empty slot first is
         # respected — still exactly one owned re-arm per database.
         current = asyncio.current_task()
-        if _rearm_tasks.get(db_key) is current:
-            del _rearm_tasks[db_key]
+        with _rearm_registry_lock:
+            if _rearm_tasks.get(db_key) is current:
+                del _rearm_tasks[db_key]
         progress_stats = await _drain_provenance(
             db_path,
             trigger=f"{stats.get('trigger', 'unknown')}+progress",
@@ -533,8 +613,29 @@ def _schedule_provenance_progress(db_path: Path, stats: dict[str, object]) -> No
         )
         _schedule_provenance_progress(db_path, progress_stats)
 
-    task = asyncio.get_running_loop().create_task(_progress())
-    _rearm_tasks[db_key] = task
+    with _rearm_registry_lock:
+        if _lifespans_active <= 0:
+            return  # no active lifespan: never schedule during shutdown (E08)
+        existing = _rearm_tasks.get(db_key)
+        if existing is not None:
+            if not existing.done() and not existing.get_loop().is_closed():
+                return  # one owned rearm per database — no fan-out (E01/E03)
+            # Stale generation: task finished or its loop closed (E07) —
+            # safe to replace; a stale DONE callback can never remove the
+            # replacement because every removal checks identity (E04).
+            del _rearm_tasks[db_key]
+        try:
+            # Created on the CALLER's running loop (E06), under the registry
+            # lock so two schedulers cannot both publish (E02/E03).
+            task = asyncio.get_running_loop().create_task(_progress())
+        except RuntimeError as exc:  # no running loop / closed loop (E09)
+            logger.warning(
+                "provenance_drain_rearm_schedule_failed",
+                db=db_key,
+                error=f"{type(exc).__name__}",
+            )
+            return
+        _rearm_tasks[db_key] = task
 
     def _on_rearm_done(done: asyncio.Task[None], *, key: str = db_key) -> None:
         _log_rearm_task_done(key, done)
@@ -545,15 +646,20 @@ def _schedule_provenance_progress(db_path: Path, stats: dict[str, object]) -> No
 def _cancel_provenance_progress() -> None:
     """Shutdown path: stop scheduling, then cancel and clear owned re-arms.
 
-    Called after the lifespan-active counter drops, so a drain finishing
-    concurrently can no longer schedule a replacement task (the scheduling
-    race is closed by the counter, not by timing).
+    The counter drop and registry clear happen under the registry lock, so a
+    drain finishing concurrently either sees ``lifespans_active == 0`` and
+    refuses to schedule, or its task is already in the collected set —
+    shutdown cannot resurrect a stale chain (E08) and cannot lose a
+    concurrently-published one. ``cancel()`` runs outside the lock (E06:
+    never hold a threading lock across loop operations).
     """
     global _lifespans_active
-    _lifespans_active = max(0, _lifespans_active - 1)
-    for task in list(_rearm_tasks.values()):
+    with _rearm_registry_lock:
+        _lifespans_active = max(0, _lifespans_active - 1)
+        tasks = list(_rearm_tasks.values())
+        _rearm_tasks.clear()
+    for task in tasks:
         task.cancel()
-    _rearm_tasks.clear()
 
 
 @asynccontextmanager

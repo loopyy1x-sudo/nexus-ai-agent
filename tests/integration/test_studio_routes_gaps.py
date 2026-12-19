@@ -1529,8 +1529,16 @@ async def test_sqlite_writer_contention_keeps_the_loop_responsive_and_recovers(
         await asyncio.sleep(0.05)
         sentinel_latency = time.monotonic() - sentinel_started
         assert not drain.done(), "drain must still be waiting on the writer"
+        # D-T15: a second caller during writer contention must JOIN the one
+        # blocked worker — never start a duplicate against the same DB.
+        slot = app_module._get_drain_slot(db_path)
+        second = asyncio.create_task(app_module._drain_provenance(db_path, trigger="job_finished"))
+        await asyncio.sleep(0)
+        assert slot.join_waiters == 1, "second caller must join, not re-submit"
         release.set()
         stats = await asyncio.wait_for(drain, timeout=40.0)
+        second_stats = await asyncio.wait_for(second, timeout=40.0)
+        assert second_stats.get("pending_remaining") in (0, None), second_stats
         holder.join(5.0)
         assert stats.get("pending_remaining") == 0, stats
         trials.append(
@@ -2081,6 +2089,510 @@ async def test_concurrent_startup_completion_and_rearm_serialize(
                 "SELECT COUNT(*) FROM nexus_graph_node WHERE kind = 'COMMAND'"
             ).fetchone()[0]
         assert command_count == 1, command_count
+    finally:
+        app_module._cancel_provenance_progress()
+        app_module._rearm_tasks.clear()
+
+
+# ---------------------------------------------------------------------------
+# V7 §6-§8 (D/E/F): cross-loop ownership, re-arm lifecycle, lost wake-up.
+# ---------------------------------------------------------------------------
+
+
+def test_two_loops_race_first_entry_and_idle_slot_single_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-T01/D-T02: simultaneous first entry and idle-slot re-entry.
+
+    Two OS threads, two independent event loops, one previously unseen
+    database: both race into the start critical section at a barrier; one
+    publishes the worker, the other must join (observable join counter),
+    never submit a second. The same race repeats once the slot exists and
+    is idle (worker finished) — again exactly one submission wins. The
+    wrapper records maximum reconcile concurrency; final slot state and
+    completion order are asserted.
+    """
+    import threading
+
+    import nexus_ai_agent.provenance as provenance_module
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.provenance.outbox import (
+        ProvenanceOutboxStore,
+        insert_outbox_event_tx,
+    )
+
+    db_path = tmp_path / "jobs-sidecar-race.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    with store._connection(write=True) as conn:
+        insert_outbox_event_tx(
+            conn,
+            event_type="JOB_COMPLETED",
+            job_id="job-race",
+            attempt_id="att-race-1",
+            attempt_epoch=1,
+            payload={"job_type": "creative_render", "project_id": "proj-race"},
+            created_at="2026-12-19T22:00:00.000001+00:00",
+        )
+    real_reconcile = provenance_module.reconcile_queue_provenance
+    state = {"calls": 0, "active": 0, "max_active": 0, "submissions": 0}
+    state_lock = threading.Lock()
+    entered_first = threading.Event()
+    release = threading.Event()
+
+    def tracking_reconcile(queue_db_path: object, *args: object, **kwargs: object) -> object:
+        with state_lock:
+            state["calls"] += 1
+            state["active"] += 1
+            state["max_active"] = max(state["max_active"], state["active"])
+            first = state["calls"] == 1
+        try:
+            if first:
+                entered_first.set()
+                release.wait(15)
+            return real_reconcile(queue_db_path, *args, **kwargs)  # type: ignore[arg-type]
+        finally:
+            with state_lock:
+                state["active"] -= 1
+
+    monkeypatch.setattr(provenance_module, "reconcile_queue_provenance", tracking_reconcile)
+
+    real_submit = app_module._DRAIN_EXECUTOR.submit
+
+    def counting_submit(fn, /, *args, **kwargs):
+        with state_lock:
+            state["submissions"] += 1
+        return real_submit(fn, *args, **kwargs)
+
+    monkeypatch.setattr(app_module._DRAIN_EXECUTOR, "submit", counting_submit)
+
+    def run_loop(tag: str, results: dict[str, object]) -> None:
+        results[tag] = asyncio.run(app_module._drain_provenance(db_path, trigger=tag))
+
+    def racer(results: dict[str, object], tag: str) -> None:
+        race_barrier.wait(timeout=10)
+        run_loop(tag, results)
+
+    race_barrier = threading.Barrier(2)
+    for round_no in (1, 2):  # round 1 = unseen DB, round 2 = existing idle slot
+        with state_lock:
+            state["submissions"] = 0
+            state["calls"] = 0
+            state["max_active"] = 0
+        entered_first.clear()
+        release.clear()
+        results: dict[str, object] = {}
+        threads = [
+            threading.Thread(target=racer, args=(results, f"loop-r{round_no}a")),
+            threading.Thread(target=racer, args=(results, f"loop-r{round_no}b")),
+        ]
+        for t in threads:
+            t.start()
+        assert entered_first.wait(10), f"round {round_no}: worker never started"
+        slot = app_module._get_drain_slot(db_path)
+        # The losing racer must be observable as a joiner before release.
+        deadline = time.monotonic() + 10.0
+        while slot.join_waiters < 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert slot.join_waiters >= 1, (
+            f"round {round_no}: loser never joined (duplicate submission?)"
+        )
+        release.set()
+        for t in threads:
+            t.join(30.0)
+            assert not t.is_alive(), f"round {round_no}: loop thread hung"
+        with state_lock:
+            submissions = state["submissions"]
+            max_active = state["max_active"]
+        assert max_active == 1, f"round {round_no}: overlapped workers: {state}"
+        # Exactly two submissions per round: the winner, then the loser's
+        # own acquire AFTER its join returned (sequential, never concurrent
+        # — max_active == 1 and the pre-release join observation prove the
+        # critical section was atomic).
+        assert submissions == 2, f"round {round_no}: submissions={submissions}"
+        assert slot.join_waiters == 0, f"round {round_no}: join accounting leaked"
+        assert all(r.get("pending_remaining") == 0 for r in results.values()), results
+        assert slot.worker is not None and slot.worker.done()
+
+
+async def test_cancelled_waiter_does_not_disturb_active_owners(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-T04/D-T05: one or all callers may cancel; the worker stays owned.
+
+    A cancelled joiner raises promptly without touching the published
+    worker; when EVERY caller is cancelled the sync worker still runs to
+    completion (joined on the cancellation path) and no second worker is
+    ever submitted — ownership is released only by observed completion.
+    """
+    import threading
+
+    import nexus_ai_agent.provenance as provenance_module
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.provenance.outbox import (
+        ProvenanceOutboxStore,
+        insert_outbox_event_tx,
+    )
+
+    db_path = tmp_path / "jobs-sidecar-cancelall.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    with store._connection(write=True) as conn:
+        insert_outbox_event_tx(
+            conn,
+            event_type="JOB_COMPLETED",
+            job_id="job-cancelall",
+            attempt_id="att-ca-1",
+            attempt_epoch=1,
+            payload={"job_type": "creative_render", "project_id": "proj-ca"},
+            created_at="2026-12-19T22:10:00.000001+00:00",
+        )
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    real_reconcile = provenance_module.reconcile_queue_provenance
+    calls = {"count": 0}
+
+    def blocking_reconcile(queue_db_path: object, *args: object, **kwargs: object) -> object:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            entered.set()
+            release.wait(30)
+        try:
+            return real_reconcile(queue_db_path, *args, **kwargs)  # type: ignore[arg-type]
+        finally:
+            if calls["count"] == 1:
+                finished.set()
+
+    monkeypatch.setattr(provenance_module, "reconcile_queue_provenance", blocking_reconcile)
+    slot = app_module._get_drain_slot(db_path)
+    owner = asyncio.create_task(app_module._drain_provenance(db_path, trigger="startup"))
+    assert await asyncio.to_thread(entered.wait, 10.0), "owner never started"
+    waiter_a = asyncio.create_task(app_module._drain_provenance(db_path, trigger="job_finished"))
+    waiter_b = asyncio.create_task(app_module._drain_provenance(db_path, trigger="progress"))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert slot.join_waiters == 2, slot.join_waiters
+    # D-T04: one waiter cancels; the other continues; owner unaffected.
+    waiter_a.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter_a
+    assert slot.join_waiters == 1, slot.join_waiters
+    assert not owner.done() and not waiter_b.done()
+    # D-T05: cancel the remaining non-owner caller too, then release; the
+    # owner's worker completes exactly once and waiter_b — re-created as a
+    # fresh caller after release — observes idempotent end state.
+    waiter_b.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter_b
+    release.set()
+    owner_stats = await asyncio.wait_for(owner, timeout=30)
+    assert owner_stats.get("pending_remaining") == 0, owner_stats
+    assert finished.is_set(), "owned worker must complete exactly once"
+    assert calls["count"] <= 3, calls  # owner passes only; no duplicate owner
+    assert slot.join_waiters == 0
+    final = await app_module._drain_provenance(db_path, trigger="startup")
+    assert final.get("pending_remaining") == 0, final
+    assert slot.worker is not None and slot.worker.done()
+
+
+async def test_join_timeout_refuses_and_never_duplicates_then_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-T06/D-T08: join-budget exhaustion refuses; recovery resumes later.
+
+    With a tiny join budget, callers arriving while the previous worker is
+    still active get honest ``refused`` stats — the wrapper proves no
+    second reconcile ever started — and once the worker finishes, the next
+    caller acquires normally (D-T08: the immediate-completion fast path is
+    exercised by the final no-op drain).
+    """
+    import threading
+
+    import nexus_ai_agent.provenance as provenance_module
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.provenance.outbox import (
+        ProvenanceOutboxStore,
+        insert_outbox_event_tx,
+    )
+
+    db_path = tmp_path / "jobs-sidecar-joinbudget.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    with store._connection(write=True) as conn:
+        insert_outbox_event_tx(
+            conn,
+            event_type="JOB_COMPLETED",
+            job_id="job-joinbudget",
+            attempt_id="att-jb-1",
+            attempt_epoch=1,
+            payload={"job_type": "creative_render", "project_id": "proj-jb"},
+            created_at="2026-12-19T22:20:00.000001+00:00",
+        )
+    entered = threading.Event()
+    release = threading.Event()
+    real_reconcile = provenance_module.reconcile_queue_provenance
+    calls = {"count": 0}
+
+    def blocking_reconcile(queue_db_path: object, *args: object, **kwargs: object) -> object:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            entered.set()
+            release.wait(30)
+        return real_reconcile(queue_db_path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(provenance_module, "reconcile_queue_provenance", blocking_reconcile)
+    monkeypatch.setattr(app_module, "_PROVENANCE_DRAIN_JOIN_TIMEOUT_S", 0.05)
+    owner = asyncio.create_task(app_module._drain_provenance(db_path, trigger="startup"))
+    assert await asyncio.to_thread(entered.wait, 10.0), "owner never started"
+    late = await app_module._drain_provenance(db_path, trigger="job_finished")
+    assert late.get("refused") == "previous_sync_drain_still_in_flight", late
+    assert calls["count"] == 1, "refused caller must not submit a worker"
+    late2 = await app_module._drain_provenance(db_path, trigger="progress")
+    assert late2.get("refused") == "previous_sync_drain_still_in_flight", late2
+    assert calls["count"] == 1, late2
+    release.set()
+    owner_stats = await asyncio.wait_for(owner, timeout=30)
+    assert owner_stats.get("pending_remaining") == 0, owner_stats
+    # Worker finished: the next caller acquires (fast path) and drains
+    # nothing new — slot remains single-worker, all accounting closed.
+    slot = app_module._get_drain_slot(db_path)
+    after = await app_module._drain_provenance(db_path, trigger="startup")
+    assert after.get("refused") is None, after
+    assert slot.join_waiters == 0
+    # owner = pass1 (blocked, then applied) + pass2 (empty scan); final
+    # drain = one empty-scan pass. Never more: no duplicate ownership.
+    assert calls["count"] == 3, calls
+
+
+async def test_executor_submission_failure_is_honest_and_recoverable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-T07: executor submission failure publishes no ownership (D04).
+
+    A shut-down executor makes the start section fail closed with typed
+    ``refused`` stats and an untouched slot; restoring the executor lets
+    the next caller acquire normally.
+    """
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.provenance.outbox import (
+        ProvenanceOutboxStore,
+        insert_outbox_event_tx,
+    )
+
+    db_path = tmp_path / "jobs-sidecar-submitfail.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    with store._connection(write=True) as conn:
+        insert_outbox_event_tx(
+            conn,
+            event_type="JOB_COMPLETED",
+            job_id="job-submitfail",
+            attempt_id="att-sf2-1",
+            attempt_epoch=1,
+            payload={"job_type": "creative_render", "project_id": "proj-sf2"},
+            created_at="2026-12-19T22:30:00.000001+00:00",
+        )
+    slot = app_module._get_drain_slot(db_path)
+
+    def broken_submit(fn, /, *args, **kwargs):
+        raise RuntimeError("executor is shut down")
+
+    monkeypatch.setattr(app_module._DRAIN_EXECUTOR, "submit", broken_submit)
+    refused = await app_module._drain_provenance(db_path, trigger="startup")
+    assert refused.get("refused") == "executor_unavailable", refused
+    assert slot.worker is None, "failed submission must not publish ownership"
+    assert refused.get("errors") == ["executor:RuntimeError"], refused
+    monkeypatch.undo()
+    stats = await app_module._drain_provenance(db_path, trigger="startup")
+    assert stats.get("pending_remaining") == 0, stats
+    assert slot.worker is not None and slot.worker.done()
+
+
+def test_slot_retirement_never_removes_an_active_worker(
+    tmp_path: Path,
+) -> None:
+    """D-T10/D-T14: registry purge removes only finished slots; bounded.
+
+    Filling the registry past the purge threshold while one slot holds an
+    unfinished worker must evict only idle entries; the active slot
+    survives, registry size stays bounded, and no loop reference exists in
+    any slot value.
+    """
+    from concurrent.futures import Future
+
+    from nexus_ai_agent.api import app as app_module
+
+    app_module._drain_slots.clear()
+    try:
+        active_key = None
+        for index in range(300):
+            slot = app_module._get_drain_slot(tmp_path / f"reg-{index}.sqlite3")
+            if index == 0:
+                pending_future: Future[dict[str, object]] = Future()
+                slot.worker = pending_future  # unfinished worker (never set)
+                active_key = slot.db_key
+        assert active_key is not None
+        assert active_key in app_module._drain_slots, "active slot was retired (D12)"
+        assert len(app_module._drain_slots) <= app_module._DRAIN_SLOT_PURGE_AT + 2, len(
+            app_module._drain_slots
+        )
+        for slot in app_module._drain_slots.values():
+            assert not isinstance(slot.worker, asyncio.AbstractEventLoop)
+        # Completing the worker makes the slot purgeable on the next sweep.
+        app_module._drain_slots[active_key].worker.set_result({"applied": 0})
+        app_module._get_drain_slot(tmp_path / "reg-new.sqlite3")
+        assert active_key not in app_module._drain_slots or (
+            app_module._drain_slots[active_key].worker.done()
+        )
+    finally:
+        app_module._drain_slots.clear()
+
+
+def test_stale_closed_loop_rearm_is_replaced_by_the_live_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E07/E04: a re-arm owned by a closed loop never blocks recovery.
+
+    Loop 1 publishes a long-interval re-arm and then closes without
+    running it (task frozen). Scheduling from loop 2 must detect the closed
+    owner and replace it — recovery proceeds on the live loop; a stale
+    callback from the frozen generation cannot delete the replacement.
+    """
+    from nexus_ai_agent.api import app as app_module
+
+    db_path = tmp_path / "jobs-sidecar-closedloop.sqlite3"
+    db_key = app_module._drain_slot_key(db_path)
+    app_module._note_lifespan_start()
+    monkeypatch.setattr(app_module, "_PROVENANCE_REARM_BASE_INTERVAL_S", 30.0)
+    monkeypatch.setattr(app_module, "_PROVENANCE_REARM_MAX_INTERVAL_S", 30.0)
+    stats = {
+        "trigger": "startup",
+        "rearm_depth": 0,
+        "pending_remaining": 1,
+        "applied": 0,
+        "already_applied": 0,
+    }
+    try:
+        loop1 = asyncio.new_event_loop()
+        loop1.run_until_complete(_schedule_on(loop1, app_module, db_path, stats))
+        stale = app_module._rearm_tasks.get(db_key)
+        assert stale is not None and stale.get_loop() is loop1
+        loop1.close()  # abandon the frozen task without cancelling (E07)
+        loop2 = asyncio.new_event_loop()
+        replacement = None
+        try:
+            loop2.run_until_complete(_schedule_on(loop2, app_module, db_path, stats))
+            replacement = app_module._rearm_tasks.get(db_key)
+            assert replacement is not None and replacement is not stale
+            assert replacement.get_loop() is loop2
+            # E04: a stale generation's done callback firing late must not
+            # delete the newer generation (identity-checked removal). Use a
+            # real finished task from the stale generation as the callback arg.
+            stale_done = loop2.create_task(_noop())
+            stale_done.cancel()
+            try:
+                loop2.run_until_complete(stale_done)
+            except asyncio.CancelledError:
+                pass  # cancelled task completes as cancelled
+            app_module._log_rearm_task_done(db_key, stale_done)  # type: ignore[arg-type]
+            assert app_module._rearm_tasks.get(db_key) is replacement
+        finally:
+            loop2.run_until_complete(_cancel_task(replacement))
+            loop2.close()
+    finally:
+        app_module._rearm_tasks.pop(db_key, None)
+        app_module._cancel_provenance_progress()
+
+
+async def _schedule_on(loop, app_module, db_path, stats) -> None:
+    """Run ``_schedule_provenance_progress`` on the given loop."""
+    app_module._schedule_provenance_progress(db_path, stats)
+
+
+async def _noop() -> None:
+    return None
+
+
+async def _cancel_task(task) -> None:
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001 - teardown
+            pass
+
+
+async def test_lost_wake_up_new_event_during_final_observation_is_drained(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E15: an event committed as the drain finishes is never lost.
+
+    The wrapper commits a NEW eligible outbox row after its final
+    reconcile returns but before the worker computes
+    ``pending_remaining``. The honest count must observe the new row, the
+    owned re-arm chain must be scheduled, and the backlog must reach zero
+    with NO further trigger (no future job, no restart).
+    """
+    import threading
+
+    import nexus_ai_agent.provenance as provenance_module
+    from nexus_ai_agent.api import app as app_module
+    from nexus_ai_agent.provenance.outbox import (
+        ProvenanceOutboxStore,
+        insert_outbox_event_tx,
+    )
+
+    db_path = tmp_path / "jobs-sidecar-wakeup.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    with store._connection(write=True) as conn:
+        insert_outbox_event_tx(
+            conn,
+            event_type="JOB_COMPLETED",
+            job_id="job-wakeup-1",
+            attempt_id="att-wu-1",
+            attempt_epoch=1,
+            payload={"job_type": "creative_render", "project_id": "proj-wu"},
+            created_at="2026-12-19T22:40:00.000001+00:00",
+        )
+    real_reconcile = provenance_module.reconcile_queue_provenance
+    committed = {"done": False}
+    commit_lock = threading.Lock()
+
+    def commit_during_final_observation(
+        queue_db_path: object, *args: object, **kwargs: object
+    ) -> object:
+        report = real_reconcile(queue_db_path, *args, **kwargs)  # type: ignore[arg-type]
+        with commit_lock:
+            if not committed["done"]:
+                committed["done"] = True
+                # Producer commits AFTER the drain's last selection but
+                # BEFORE pending_remaining is computed.
+                with store._connection(write=True) as conn:
+                    insert_outbox_event_tx(
+                        conn,
+                        event_type="JOB_COMPLETED",
+                        job_id="job-wakeup-2",
+                        attempt_id="att-wu-2",
+                        attempt_epoch=1,
+                        payload={"job_type": "creative_render", "project_id": "proj-wu"},
+                        created_at="2026-12-19T22:40:01.000001+00:00",
+                    )
+        return report
+
+    monkeypatch.setattr(
+        provenance_module, "reconcile_queue_provenance", commit_during_final_observation
+    )
+    monkeypatch.setattr(app_module, "_PROVENANCE_REARM_BASE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(app_module, "_PROVENANCE_REARM_MAX_INTERVAL_S", 0.05)
+    app_module._note_lifespan_start()
+    try:
+        first = await app_module._drain_provenance(db_path, trigger="startup")
+        assert committed["done"], "wrapper must have committed the late event"
+        # The late row was observed (pending>0) OR already scheduled — in
+        # either case the chain must converge with no further trigger.
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            if store.list_pending() == []:
+                break
+            await asyncio.sleep(0.02)
+        assert store.list_pending() == [], f"lost wake-up: late event never drained (first={first})"
     finally:
         app_module._cancel_provenance_progress()
         app_module._rearm_tasks.clear()

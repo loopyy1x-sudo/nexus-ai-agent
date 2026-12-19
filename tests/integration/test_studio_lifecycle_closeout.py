@@ -2184,7 +2184,7 @@ def test_failed_rows_beyond_batch_limit_cannot_starve_later_recoverable_rows(
 
     monkeypatch.setattr(CreativeGraph, "put_node", failing_put)
     reconciler = OutboxReconciler(store, graph)
-    set_provenance_pass_preference("failed_first")
+    set_provenance_pass_preference("failed_first", failed_order="attempts_first")
     try:
         # Warmup: one full failed-batch pass retries the 100 earliest
         # permanent rows (attempts -> 2); the later recoverable rows are
@@ -2506,3 +2506,90 @@ async def test_input_version_identity_is_content_derived_idempotent_and_distinct
     assert first.asset_id == f"source_asset_{suffix}"
     assert third.asset_id != first.asset_id
     assert first.link_id != third.link_id
+
+
+def test_continuous_new_failures_do_not_bury_older_recoverable_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(§9 F03) Fresh low-attempt failures cannot starve an old recoverable row.
+
+    An older row with many failed attempts sits in the failing bucket while
+    a stream of newly-failed low-attempt rows (persistent defect) keeps
+    arriving. With the within-bucket ordering alternating per pass, the old
+    row is selected on an oldest-first pass and applies within a bounded
+    number of passes — under a pure least-tried ordering it would never be
+    selected while attempts=1 arrivals keep refilling the front of the
+    queue.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import (
+        OutboxReconciler,
+        ProvenanceOutboxStore,
+        set_provenance_pass_preference,
+    )
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-f03.sqlite3"
+    store = ProvenanceOutboxStore(db_path)
+    old_job = "job-f03-old-recoverable"
+    _enqueue_drain_event(
+        store,
+        job_id=old_job,
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T23:00:00.000001+00:00",
+    )
+    new_jobs = [f"job-f03-new-{i}" for i in range(6)]
+    for index, job_id in enumerate(new_jobs):
+        _enqueue_drain_event(
+            store,
+            job_id=job_id,
+            event_type="JOB_COMPLETED",
+            created_at=f"2026-12-19T23:01:00.{index:06d}+00:00",
+        )
+    # Old row: burned 5 retries (attempts=5), now recoverable — its put
+    # succeeds. New rows: attempts=1, permanently failing (defect).
+    for _ in range(5):
+        rows = {ev.job_id: ev for ev in store.list_all()}
+        assert store.record_failure(rows[old_job].outbox_id, error="transient")
+
+    graph_path = creative_graph_db_path(db_path)
+    graph = CreativeGraph(graph_path)
+    real_put = CreativeGraph.put_node
+
+    def failing_put(self, kind, identity, **kwargs):
+        if str(identity.get("job_id") or "").startswith("job-f03-new-"):
+            raise RuntimeError("persistent defect for fresh failures")
+        return real_put(self, kind, identity, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(CreativeGraph, "put_node", failing_put)
+    reconciler = OutboxReconciler(store, graph)
+    set_provenance_pass_preference("failed_first")  # class pinned; order alternates
+    try:
+        # Small batches so the ordering dimension decides selection.
+        passes_used = 0
+        for _ in range(6):
+            passes_used += 1
+            reconciler.reconcile_pending(limit=2)
+            rows = {ev.job_id: ev for ev in store.list_all()}
+            if rows[old_job].status == "APPLIED":
+                break
+        rows = {ev.job_id: ev for ev in store.list_all()}
+        assert rows[old_job].status == "APPLIED", (
+            f"old recoverable row starved for {passes_used} passes: "
+            f"attempts={rows[old_job].attempts}"
+        )
+        assert passes_used <= 4, passes_used
+        # The permanently-failing fresh rows keep honest state, never fake
+        # acks. Batches are small (limit=2), so not every fresh row must
+        # have been attempted within the bound — but the ones that were
+        # carry visible failure state, and none may be applied.
+        attempted_new = 0
+        for job_id in new_jobs:
+            row = rows[job_id]
+            assert row.status == "PENDING", (job_id, row.status)
+            if row.attempts > 0:
+                attempted_new += 1
+                assert row.last_error, (job_id, row.attempts)
+        assert attempted_new >= 1, "fresh failures must be retried at least once"
+    finally:
+        set_provenance_pass_preference(None)
