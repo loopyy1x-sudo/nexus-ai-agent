@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-19T19:57:27Z",
+  "updated_at": "2026-12-19T21:45:40Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10436,7 +10436,7 @@
       "zone": "pr-backlog-security",
       "priority": "P1",
       "status": "active",
-      "scope": "Establish S1 workspace and file-tool trust boundary inside the 9 authorized exact paths (Option A-core delegation approved by owner): replace default '.' workspace root with dedicated 'data/workspace'; fail closed on missing/empty/unsafe workspace config without CWD fallback; remove process-global NEXUS_WORKSPACE_ROOT mutation in CLI startup/smoke; harden WorkspaceFilesystem with O_NONBLOCK/S_ISREG checks, bounded read_text/write_text/list_names limits, atomic staging+replace write_text, and sanitized errors without absolute path disclosure; add optional fail-closed PrincipalId/capability enforcement in ToolRegistry while keeping existing callers compatible. Excludes PR #39, PR #40, blob_store.py, Wave 9 regeneration, and F1/S4 redesign.",
+      "scope": "Establish S1 workspace and file-tool trust boundary inside the 9 authorized exact paths (Option A-core delegation approved by owner): replace default '.' workspace root with dedicated 'data/workspace'; fail closed on missing/empty/unsafe workspace config without CWD fallback; remove process-global NEXUS_WORKSPACE_ROOT mutation in CLI startup/smoke; harden WorkspaceFilesystem with O_NONBLOCK/S_ISREG checks, bounded read_text/write_text/list_names limits, atomic staging+replace write_text, and sanitized errors without absolute path disclosure; add optional fail-closed PrincipalId/capability enforcement in ToolRegistry while keeping existing callers compatible. Excludes PR #39, PR #40, blob_store.py, Wave 9 regeneration, and F1/S4 redesign Extended (V5, generation 2, zero zone overlap expansion) to add src/nexus_ai_agent/orchestration/graph.py and src/nexus_ai_agent/agents/executor_agent.py for minimal S1.5 trusted PrincipalId/capability propagation and preservation of typed tool error_code/published/stage/retryable outcomes.",
       "scope_fa": "ایجاد مرز اعتماد S1 برای workspace و ابزارهای فایل فقط در ۹ مسیر دقیق مجاز (Option A-core مورد تأیید مالک)، بدون دستکاری PR #39، PR #40، blob_store.py یا بازتولید Wave 9.",
       "prerequisites": [],
       "acceptance_criteria": [
@@ -10461,15 +10461,17 @@
         ".env.example",
         "tests/unit/test_tools_sandbox.py",
         "tests/unit/test_filesystem_boundary.py",
-        "tests/unit/test_w5_filesystem_boundaries.py"
+        "tests/unit/test_w5_filesystem_boundaries.py",
+        "src/nexus_ai_agent/orchestration/graph.py",
+        "src/nexus_ai_agent/agents/executor_agent.py"
       ],
       "owner_hint": "ARENA-03",
       "agent_branch": "arena/7170cd83-nexus-ai-agent",
-      "claimed_at": "2026-12-19T19:57:27Z",
+      "claimed_at": "2026-12-19T21:45:40Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 1,
-      "note": "Owner-approved Option A-core delegation (4 exact files added to pr-backlog-security, +17 advisory overlap tuples, 0 removed). Wave9 regeneration locked (FALSE)."
+      "generation": 2,
+      "note": "Owner-approved Option A-core (4 files added to pr-backlog-security, +17 advisory overlaps, 0 removed). V5 generation 2 adds orchestration/graph.py and agents/executor_agent.py (already inside pr-backlog-security, +0 zone overlaps). Wave9 regeneration locked (FALSE)."
     }
   ],
   "deferred_log": [
