@@ -447,8 +447,10 @@ def test_cli_does_not_mutate_process_workspace_env(
     assert ok_run.exit_code == 0
     assert ws_run.is_dir()
     assert (ws_run.stat().st_mode & 0o777) == 0o700
-    assert mock_compile.call_args.args[3].workspace_root == ws_run.resolve()
     assert os.environ.get("NEXUS_WORKSPACE_ROOT") == "sentinel/keep-me"
+    run_registry = mock_compile.call_args.args[3]
+    assert run_registry.workspace_root == ws_run.resolve()
+    assert run_registry._require_authorization is True
 
 
 @pytest.mark.asyncio
@@ -560,6 +562,268 @@ async def test_workspace_parent_symlink_owner_mode_toctou_and_provisioning(
     with pytest.raises(WorkspaceConfigurationError, match="opened safely"):
         provision_workspace_root(tmp_path / "denied_ws")
 
-    # 9. canonical_app_root falls back to cwd when installed in site-packages
-    with patch.object(Path, "resolve", return_value=Path("/usr/lib/site-packages/a/b/c/d")):
-        assert canonical_app_root() == Path("/usr/lib/site-packages/a/b/c/d")
+    # 9. Installed-package layout refuses relative paths (no silent cwd or lib/ fallback)
+    #    while still accepting an explicit valid absolute path.
+    installed_ws = tmp_path / "explicit_installed_ws"
+    installed_ws.mkdir(mode=0o700)
+    with patch.object(
+        Path,
+        "resolve",
+        return_value=Path("/usr/lib/python3.11/site-packages/nexus_ai_agent/tools/files.py"),
+    ):
+        with pytest.raises(WorkspaceConfigurationError, match="installed packages"):
+            canonical_app_root()
+        with pytest.raises(WorkspaceConfigurationError, match="installed packages"):
+            resolve_configured_workspace_root("data/workspace")
+    with patch(
+        "nexus_ai_agent.tools.files.canonical_app_root",
+        side_effect=WorkspaceConfigurationError("installed packages"),
+    ):
+        assert resolve_configured_workspace_root(installed_ws) == installed_ws.resolve()
+
+    # 10. Leaf lstat permission error and mid-loop provision open error fail closed
+    real_lstat2 = os.lstat
+
+    def fail_leaf_lstat(path, *args, **kwargs):
+        if Path(path) == installed_ws:
+            raise PermissionError(13, "denied")
+        return real_lstat2(path, *args, **kwargs)
+
+    # Bypass ancestor check so the leaf lstat branch itself is exercised
+    with (
+        patch("nexus_ai_agent.tools.files._reject_symlink_ancestors"),
+        patch("nexus_ai_agent.tools.files.os.lstat", side_effect=fail_leaf_lstat),
+    ):
+        with pytest.raises(WorkspaceConfigurationError, match="inspected safely"):
+            resolve_configured_workspace_root(installed_ws)
+
+    call_count = {"n": 0}
+    real_open_dir = files_mod._open_directory
+
+    def fail_second_open(name, *, dir_fd=None):
+        call_count["n"] += 1
+        if call_count["n"] == 2:
+            raise PermissionError(13, "denied")
+        return real_open_dir(name, dir_fd=dir_fd)
+
+    with patch("nexus_ai_agent.tools.files._open_directory", side_effect=fail_second_open):
+        with pytest.raises(WorkspaceConfigurationError, match="opened safely"):
+            provision_workspace_root(tmp_path / "open_fail_ws")
+
+
+@pytest.mark.asyncio
+async def test_s1_5_graph_and_executor_principal_propagation_and_durability(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    from langgraph.checkpoint.memory import MemorySaver
+
+    from nexus_ai_agent.agents.executor_agent import ExecutorAgent
+    from nexus_ai_agent.llm.fake_llm import FakeLLMProvider
+    from nexus_ai_agent.memory.long_term import LongTermMemory
+    from nexus_ai_agent.orchestration.graph import _executor_agent, compile_graph
+    from nexus_ai_agent.tools.filesystem_policy import WorkspaceFilesystem
+
+    ws = tmp_path / "s15_ws"
+    ws.mkdir(mode=0o700)
+    (ws / "سلام.txt").write_text("سلام نگار", encoding="utf-8")
+
+    alice = PrincipalId.new()
+    bob = PrincipalId.new()
+    llm = FakeLLMProvider()
+
+    registry = ToolRegistry(workspace_root=ws, require_authorization=True)
+    registry.register(ReadFileTool())
+    registry.register(WriteFileTool())
+    registry.register(ListDirTool())
+
+    def _state(
+        tool: str,
+        inputs: dict,
+        *,
+        user_id: int = 1,
+        confirmed: bool = False,
+    ) -> dict:
+        step: dict = {"id": 1, "tool": tool, "inputs": inputs, "status": "pending"}
+        if confirmed:
+            step["confirmed"] = True
+        return {
+            "thread_id": f"t-{user_id}",
+            "chat_id": user_id,
+            "user_id": user_id,
+            "correlation_id": f"c-{user_id}",
+            "messages": [{"role": "user", "content": "run task"}],
+            "intent": "task",
+            "active_persona": "gemma",
+            "current_task": {"goal": "file op", "steps": [step]},
+            "tool_results": [],
+            "memory_context": "",
+            "response": "",
+            "error": None,
+            "turn_count": 0,
+            "moderation_passed": True,
+        }
+
+    # 1. Direct _executor_agent: valid principal + read capability reads Unicode file
+    ok_read = await _executor_agent(
+        _state("read_file", {"path": "سلام.txt"}),
+        tool_registry=registry,
+        principal=alice,
+        granted_capabilities={CAPABILITY_FILE_READ},
+    )
+    assert ok_read["tool_results"][0]["success"] is True
+    assert ok_read["response"] == "سلام نگار"
+
+    # 2. Missing principal fails closed and preserves error_code (not clobbered to tool_failure)
+    no_auth = await _executor_agent(
+        _state("read_file", {"path": "سلام.txt", "principal": str(alice)}),
+        tool_registry=registry,
+    )
+    assert no_auth["tool_results"][0]["success"] is False
+    assert no_auth["tool_results"][0]["error_code"] == "authorization_required"
+    assert no_auth["error"].startswith("authorization_required:")
+
+    # 3. Read capability cannot execute write_file
+    no_write = await _executor_agent(
+        _state("write_file", {"path": "x.txt", "content": "no"}, confirmed=True),
+        tool_registry=registry,
+        principal=alice,
+        granted_capabilities={CAPABILITY_FILE_READ},
+    )
+    assert no_write["tool_results"][0]["error_code"] == "permission_denied"
+    assert not (ws / "x.txt").exists()
+
+    # 4. Concurrent independent requests stay isolated
+    res_alice, res_bob = await asyncio.gather(
+        _executor_agent(
+            _state("read_file", {"path": "سلام.txt"}, user_id=10),
+            tool_registry=registry,
+            principal=alice,
+            granted_capabilities={CAPABILITY_FILE_READ},
+        ),
+        _executor_agent(
+            _state("read_file", {"path": "سلام.txt"}, user_id=20),
+            tool_registry=registry,
+            principal=bob,
+            granted_capabilities=set(),
+        ),
+    )
+    assert res_alice["tool_results"][0]["success"] is True
+    assert res_bob["tool_results"][0]["error_code"] == "permission_denied"
+
+    # 5. ExecutorAgent propagates principal/capabilities and retains ZERO mutable auth state
+    agent = ExecutorAgent(llm, registry=registry)
+    ea_ok = await agent.run(
+        _state("write_file", {"path": "ea.txt", "content": "ok"}, confirmed=True),
+        principal=alice,
+        granted_capabilities={CAPABILITY_FILE_WRITE},
+    )
+    assert ea_ok["tool_results"][0]["success"] is True
+    ea_after = await agent.run(_state("read_file", {"path": "ea.txt"}))
+    assert ea_after["tool_results"][0]["success"] is False
+    assert ea_after["tool_results"][0]["error_code"] == "authorization_required"
+
+    # 6. Post-publish durability error survives Registry -> _executor_agent -> ExecutorAgent
+    monkeypatch.setattr(
+        WorkspaceFilesystem,
+        "_fsync_dir_fd",
+        staticmethod(lambda _fd: (_ for _ in ()).throw(OSError(errno.EIO, f"boom {ws}"))),
+    )
+    g_post = await _executor_agent(
+        _state("write_file", {"path": "g_pub.txt", "content": "persisted"}, confirmed=True),
+        tool_registry=registry,
+        principal=alice,
+        granted_capabilities={CAPABILITY_FILE_WRITE},
+    )
+    assert g_post["tool_results"][0]["error_code"] == "post_publish_durability_error"
+    assert g_post["tool_results"][0]["published"] is True
+    assert g_post["tool_results"][0]["retryable"] is False
+    assert g_post["tool_results"][0]["stage"] == "dir_fsync"
+    assert str(ws) not in g_post["response"]
+    assert (ws / "g_pub.txt").read_text(encoding="utf-8") == "persisted"
+
+    ea_post = await agent.run(
+        _state("write_file", {"path": "e_pub.txt", "content": "persisted"}, confirmed=True),
+        principal=alice,
+        granted_capabilities={CAPABILITY_FILE_WRITE},
+    )
+    assert ea_post["tool_results"][0]["error_code"] == "post_publish_durability_error"
+    assert ea_post["tool_results"][0]["published"] is True
+    assert ea_post["tool_results"][0]["retryable"] is False
+    assert ea_post["tool_results"][0]["stage"] == "dir_fsync"
+    assert (ws / "e_pub.txt").read_text(encoding="utf-8") == "persisted"
+    monkeypatch.undo()
+
+    # 7. compile_graph(..., authorization_provider=...) fails closed on bad/raising provider
+    long_term = LongTermMemory(":memory:", llm)
+    cp = MemorySaver()
+    bad_graph = compile_graph(
+        llm,
+        cp,
+        long_term,
+        registry,
+        authorization_provider=lambda _s: (_ for _ in ()).throw(
+            RuntimeError("SECRET_AUTH_BACKEND_FAIL /srv/key")
+        ),
+    )
+    # Invoke executor node directly via the compiled graph structure
+    exec_fn = bad_graph.nodes["executor_agent"].bound.afunc
+    bad_out = await exec_fn(_state("read_file", {"path": "سلام.txt"}))
+    assert bad_out["tool_results"][0]["error_code"] == "authorization_error"
+    assert "SECRET_AUTH_BACKEND_FAIL" not in str(bad_out)
+    assert "/srv/key" not in str(bad_out)
+
+    malformed_graph = compile_graph(
+        llm,
+        cp,
+        long_term,
+        registry,
+        authorization_provider=lambda _s: "not-a-tuple",  # type: ignore[arg-type,return-value]
+    )
+    mal_out = await malformed_graph.nodes["executor_agent"].bound.afunc(
+        _state("read_file", {"path": "سلام.txt"})
+    )
+    assert mal_out["tool_results"][0]["error_code"] == "authorization_error"
+
+    # Bad authorization_provider with no pending step also fails closed cleanly
+    no_pending_state = _state("read_file", {"path": "سلام.txt"})
+    no_pending_state["current_task"] = {"goal": "done", "steps": []}
+    mal_empty = await malformed_graph.nodes["executor_agent"].bound.afunc(no_pending_state)
+    assert mal_empty["tool_results"][0]["error_code"] == "authorization_error"
+    assert mal_empty["tool_results"][0]["step_id"] is None
+
+    # Post-publish result without stage key still preserves published=True, retryable=False
+    class _PostPublishNoStageRegistry:
+        async def run(self, *_a, **_kw):
+            return {
+                "success": False,
+                "output": "",
+                "error": "Post-publish failure.",
+                "error_code": "post_publish_durability_error",
+                "published": True,
+            }
+
+    no_stage_out = await _executor_agent(
+        _state("write_file", {"path": "ns.txt", "content": "x"}, confirmed=True),
+        tool_registry=_PostPublishNoStageRegistry(),  # type: ignore[arg-type]
+    )
+    assert no_stage_out["tool_results"][0]["published"] is True
+    assert no_stage_out["tool_results"][0]["retryable"] is False
+    assert "stage" not in no_stage_out["tool_results"][0]
+
+    ok_graph = compile_graph(
+        llm,
+        cp,
+        long_term,
+        registry,
+        authorization_provider=lambda s: (
+            (alice, {CAPABILITY_FILE_READ}) if s.get("user_id") == 1 else (bob, set())
+        ),
+    )
+    ok_exec = ok_graph.nodes["executor_agent"].bound.afunc
+    g_ok = await ok_exec(_state("read_file", {"path": "سلام.txt"}, user_id=1))
+    g_deny = await ok_exec(_state("read_file", {"path": "سلام.txt"}, user_id=2))
+    assert g_ok["tool_results"][0]["success"] is True
+    assert g_ok["response"] == "سلام نگار"
+    assert g_deny["tool_results"][0]["error_code"] == "permission_denied"

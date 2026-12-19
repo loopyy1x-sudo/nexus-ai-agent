@@ -305,3 +305,37 @@ async def test_write_file_reports_post_publish_durability_error_honestly(
         )["error_code"]
         == "workspace_invalid_config"
     )
+    assert (
+        files_mod._format_tool_error(FilesystemBoundaryError("file already exists"))["error_code"]
+        == "already_exists"
+    )
+
+
+@pytest.mark.asyncio
+async def test_repeated_operations_do_not_leak_file_descriptors(tmp_path: Path) -> None:
+    import os
+
+    ws = tmp_path / "fd_ws"
+    ws.mkdir(mode=0o700)
+    writer = WriteFileTool(ws)
+    reader = ReadFileTool(ws)
+    lister = ListDirTool(ws)
+
+    def _open_fd_count() -> int:
+        return len(os.listdir("/proc/self/fd"))
+
+    # Warm up
+    await writer.execute({"path": "f.txt", "content": "ok"})
+    await reader.execute({"path": "f.txt"})
+    await lister.execute({"path": "."})
+    before = _open_fd_count()
+
+    for i in range(20):
+        assert (await writer.execute({"path": "f.txt", "content": f"v{i}"}))["success"] is True
+        assert (await reader.execute({"path": "f.txt"}))["output"] == f"v{i}"
+        assert (await lister.execute({"path": "."}))["success"] is True
+        assert (await reader.execute({"path": "missing.txt"}))["success"] is False
+        assert (await reader.execute({"path": "../escape"}))["success"] is False
+
+    after = _open_fd_count()
+    assert after == before, f"FD leak detected: before={before}, after={after}"
