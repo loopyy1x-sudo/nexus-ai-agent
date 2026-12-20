@@ -1794,18 +1794,25 @@ async def creative_render_binding_confirm(
             )
             result["asset_version_id"] = registration.asset_version_id
             result["base_revision_id"] = revision_id
-            result["accepted_revision_id"] = registration.binding.revision_id
+            # F39/F40: completion never *accepts* anything. The binding's
+            # revision is the PINNED input revision (a lineage fact); explicit
+            # authorized acceptance is the separate durable AcceptedRevision
+            # CAS transition (SqlProjectRevisionStore.accept_revision via
+            # POST …/revisions/{revision_id}/acceptance). The queue's completed
+            # outbox payload still projects base_revision_id under the
+            # revision-bound passport's accepted_revision_id field (that field
+            # is the envelope's lineage binding, compare stage2b), but this
+            # result no longer claims an acceptance decision.
             result["verification_proof_digest"] = verifier_digest
             intent["artifact_version_id"] = registration.asset_version_id
             intent["base_revision_id"] = revision_id
-            intent["accepted_revision_id"] = registration.binding.revision_id
             intent["verification_proof_digest"] = verifier_digest
             intent["derived_receipt_ref"] = registration.binding.derived_receipt_ref
         else:
             # Compatibility for payload schemas that carry no persisted
             # ArtifactPassport: those keep the established revision binding and
             # are never presented as first-class AssetVersion lineage.
-            bound = await store.bind(
+            await store.bind(
                 project_id=project_id,
                 revision_id=revision_id,
                 artifact_id=measured,
@@ -1815,10 +1822,11 @@ async def creative_render_binding_confirm(
                 artifact_version_id=intent.get("artifact_version_id") or None,
                 attempt=fencing_token,
             )
+            # F39/F40 (compat branch): same rule — the bound revision is the
+            # pin, never an acceptance; the explicit CAS lives in
+            # SqlProjectRevisionStore.accept_revision.
             result["base_revision_id"] = revision_id
-            result["accepted_revision_id"] = bound.revision_id
             intent["base_revision_id"] = revision_id
-            intent["accepted_revision_id"] = bound.revision_id
         from nexus_ai_agent.provenance.graph import node_identity
 
         raw_inputs = payload.get("input_asset_version_ids") or result.get("input_asset_version_ids")

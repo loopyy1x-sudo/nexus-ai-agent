@@ -385,6 +385,16 @@ class StudioRenderSubmissionService:
             )
         except CreativeRequestConflictError:
             raise StudioSubmissionRefused("idempotency_conflict") from None
+        except Exception as exc:  # noqa: BLE001 - a queue outage is a typed refusal
+            # F44 contract: the input AssetVersion above is ALREADY committed
+            # (registration precedes enqueue by design).  An enqueue failure
+            # leaves that registration as recoverable residue with NO job —
+            # never a half-admitted row.  Retrying the identical submission is
+            # idempotent: register_input_asset_version returns the same
+            # content-addressed ids and enqueue admits exactly one job, so the
+            # window cannot split-brain.  The caller gets the stable reason
+            # code ONLY — storage internals never reach the response body.
+            raise StudioSubmissionRefused("queue_unavailable") from exc
         facts_row = await self._queue.get_job_facts_async(job_id)
         attempt = int(getattr(facts_row, "attempt", 0) or 0)
         status = str(getattr(facts_row, "status", "pending") or "pending")
@@ -419,6 +429,20 @@ class StudioRenderSubmissionService:
         claim (exactly as they did before this binding existed), while a
         measured file whose bytes disagree with the admitted digest is a typed
         refusal: a stale or corrupt claim never becomes durable state.
+
+        F43 crash/GC contract (blob publish BEFORE SQL commit):
+        ``register_input_asset_version`` publishes the content-addressed blob
+        first and commits the AssetVersion/link rows second.  A failure in
+        between (crash, storage error, revision load failure) leaves exactly
+        the published blob and ZERO SQL rows — an orphan blob, which is safe
+        by construction: blobs are keyed by their own digest, every failure
+        path removes only *staging* keys (never a published blob), and a
+        published blob may already be referenced by another project's
+        committed AssetVersion, so no failure path may delete or rewrite it.
+        Retry re-runs the same idempotent registration: ``store`` of identical
+        bytes under the same key is a no-op, the readback re-verifies, and the
+        SQL transaction commits — converging to one AssetVersion without ever
+        touching shared content.
         """
         if canonical_operation != TRIM_OPERATION or head is None:
             return payload
@@ -557,10 +581,31 @@ class StudioRenderSubmissionService:
         )
 
 
+#: Domain tag for the request-envelope metadata digest (F42).  The digest is
+#: deliberately NOT a bare hash of the request fields: without this tag its
+#: ``sha256:<hex>`` spelling is indistinguishable from an artifact byte
+#: SHA-256 (or any other bare-hex digest in the pipeline) and could be
+#: presented as, or substituted for, one.  The tag makes the two domains
+#: disjoint by construction: an envelope digest is sha256 over
+#: ``TAG|fields`` and can never equal sha256 over the untagged fields, nor
+#: sha256 over any artifact bytes.
+ENVELOPE_DIGEST_DOMAIN = "NAGAR/STUDIO/SUBMISSION_ENVELOPE/v1"
+
+
 def _envelope_digest(submission: StudioRenderSubmission) -> str:
-    """A stable digest of the admitted request (audit/debug aid, never authority)."""
+    """A domain-separated digest of the admitted request (audit/debug aid).
+
+    Never authority: it identifies *this request's metadata* under the
+    ``ENVELOPE_DIGEST_DOMAIN`` tag only.  Byte digests of inputs/artifacts,
+    revision content addresses, verification proofs and passport payload
+    digests each live in their own construction (canonical state bytes,
+    blob content addressing, verifier-fact JSON, JCS with the provenance
+    passport domain tag) — this function can neither collide with them nor
+    stand in for them.
+    """
     material = "|".join(
         [
+            ENVELOPE_DIGEST_DOMAIN,
             submission.operation,
             str(submission.in_point_us),
             str(submission.out_point_us),

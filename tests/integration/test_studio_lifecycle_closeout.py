@@ -858,7 +858,55 @@ async def main() -> None:
             # spelling map (queue_job_read: completed -> "done").
             assert state_payload["execution"]["status"] == "done"
 
+            if phase == "a":
+                # F69: EXPLICIT authorized acceptance — the one durable CAS
+                # decision of the lifecycle, performed over HTTP only after
+                # the job completed and verified.  Completion itself never
+                # accepts anything (F39): the durable result carries the
+                # pinned revision, not an acceptance claim.
+                accept_url = (
+                    f"/api/studio/projects/{PROJECT}/revisions/"
+                    f"{revision.revision_id}/acceptance"
+                )
+                accept = await client.post(
+                    accept_url,
+                    json={"job_id": job_id, "expected_prev_revision_id": None},
+                    headers=bearer,
+                )
+                assert accept.status_code == 200, accept.text
+                acceptance = accept.json()["acceptance"]
+                assert acceptance["project_id"] == PROJECT
+                assert acceptance["revision_id"] == revision.revision_id
+                assert acceptance["job_id"] == job_id
+                assert acceptance["decision"] == "ACCEPT"
+                assert acceptance["cas_seq"] == 1
+                assert isinstance(acceptance["actor_id"], str) and acceptance["actor_id"]
+                facts["acceptance"] = acceptance
+
+            if phase == "b":
+                # F69 readback: the fresh interpreter reads the SAME
+                # acceptance row over HTTP — AcceptedRevision durability is
+                # proven by an independent process, not by process A's memory.
+                accept_read = await client.get(
+                    f"/api/studio/projects/{PROJECT}/acceptance", headers=bearer
+                )
+                assert accept_read.status_code == 200, accept_read.text
+                acceptance_b = accept_read.json()["acceptance"]
+                assert acceptance_b is not None, accept_read.text
+                assert acceptance_b["project_id"] == PROJECT
+                assert acceptance_b["job_id"] == job_id
+                assert acceptance_b["decision"] == "ACCEPT"
+                assert acceptance_b["cas_seq"] == 1
+                assert isinstance(acceptance_b["revision_id"], str)
+                assert acceptance_b["revision_id"]
+                assert isinstance(acceptance_b["actor_id"], str) and acceptance_b["actor_id"]
+                facts["acceptance_readback"] = acceptance_b
+
             result = await queue.get_result(job_id)
+            # F39: completion never writes an acceptance claim into the
+            # durable result — the accepted_revision_id field exists only in
+            # the queue's outbox projection, as the envelope's lineage pin.
+            assert "accepted_revision_id" not in result, sorted(result)
             identity = await queue.get_request_identity(job_id)
             binding_row = result["artifact_binding"]
             passport = await queue.get_artifact_passport(job_id)
@@ -1169,6 +1217,29 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
     assert facts_a["passport_record_count"] >= 4
     assert facts_b["passport_record_count"] >= 4
 
+    # F69: the explicit acceptance (AcceptedRevision CAS) written by process
+    # A over HTTP is read back byte-for-field by process B after its own
+    # startup, and the parent re-reads the SAME row from SQLite itself.
+    acceptance_a = facts_a.get("acceptance")
+    acceptance_b = facts_b.get("acceptance_readback")
+    assert isinstance(acceptance_a, dict), acceptance_a
+    assert isinstance(acceptance_b, dict), acceptance_b
+    for field in (
+        "project_id",
+        "revision_id",
+        "job_id",
+        "asset_version_id",
+        "actor_id",
+        "decision",
+        "cas_seq",
+        "accepted_at",
+    ):
+        assert acceptance_a[field] == acceptance_b[field], field
+    assert acceptance_a["decision"] == "ACCEPT"
+    assert acceptance_a["cas_seq"] == 1
+    assert acceptance_a["revision_id"] == facts_a["revision_id"]
+    assert acceptance_a["job_id"] == facts_a["job_id"]
+
     # No duplicate job or AssetVersion; the outbox chain is the same
     # canonical set in both processes.  Exactly two versions exist: the
     # OUTPUT artifact and the INPUT source admitted with the submission
@@ -1198,11 +1269,26 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
             "SELECT revision_id FROM projectrevisionhead WHERE project_id=?",
             (facts_a["project_id"],),
         ).fetchone()
+        acceptance_rows = conn.execute(
+            "SELECT project_id, revision_id, job_id, actor_id, decision, cas_seq"
+            " FROM project_accepted_revisions"
+        ).fetchall()
     assert job_ids == [facts_a["job_id"]]
     assert sorted(version_ids) == sorted(
         [facts_a["asset_version_id"], *facts_a["input_asset_version_ids"]]
     )
     assert head is not None and head[0] == facts_a["revision_id"]
+    # Exactly one durable acceptance row, matching both processes' HTTP reads.
+    assert acceptance_rows == [
+        (
+            acceptance_a["project_id"],
+            acceptance_a["revision_id"],
+            acceptance_a["job_id"],
+            acceptance_a["actor_id"],
+            "ACCEPT",
+            1,
+        )
+    ], acceptance_rows
 
     # The exact Wave 11 evidence manifest, field for field.
     manifest: dict[str, object] = {
@@ -1227,6 +1313,8 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
         "artifact_size_bytes": facts_a["artifact_size_bytes"],
         "storage_identity": facts_a["storage_identity"],
         "database_identity": facts_a["database_identity"],
+        "acceptance_revision_id": acceptance_a["revision_id"],
+        "acceptance_actor_id": acceptance_a["actor_id"],
         "process_a_exit_code": proc_a.returncode,
         "process_b_exit_code": proc_b.returncode,
     }
@@ -1252,6 +1340,8 @@ def test_two_process_restart_preserves_the_full_durable_lifecycle(
         "artifact_size_bytes",
         "storage_identity",
         "database_identity",
+        "acceptance_revision_id",
+        "acceptance_actor_id",
         "process_a_exit_code",
         "process_b_exit_code",
     }

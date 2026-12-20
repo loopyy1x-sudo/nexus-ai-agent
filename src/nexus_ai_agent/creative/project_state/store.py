@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from sqlalchemy import Table, delete, func, select, update
+from sqlalchemy import Table, delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,6 +60,71 @@ from nexus_ai_agent.storage.db import get_session
 #: Sentinel distinguishing "no expected parent given" from an explicit ``None``
 #: (which is the genesis token).  A bare ``None`` would conflate the two.
 _UNSET: Any = object()
+
+
+class AcceptanceConflict(RevisionConflict):
+    """A refused explicit-acceptance CAS transition (F40).
+
+    Subclasses :class:`RevisionConflict` so existing ``except RevisionConflict``
+    callers keep failing closed, while the HTTP layer can map the stable
+    ``reason`` code (``already_accepted`` / ``stale_acceptance`` /
+    ``revision_already_superseded``) to a typed 409.
+    """
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason = reason
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class AcceptanceRecord:
+    """One durable explicit-acceptance row (the AcceptedRevision CAS state)."""
+
+    project_id: str
+    revision_id: str
+    job_id: str
+    asset_version_id: str | None
+    actor_id: str
+    decision: str
+    idempotency_key: str | None
+    expected_prev_revision_id: str | None
+    cas_seq: int
+    accepted_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "project_id": self.project_id,
+            "revision_id": self.revision_id,
+            "job_id": self.job_id,
+            "asset_version_id": self.asset_version_id,
+            "actor_id": self.actor_id,
+            "decision": self.decision,
+            "idempotency_key": self.idempotency_key,
+            "expected_prev_revision_id": self.expected_prev_revision_id,
+            "cas_seq": self.cas_seq,
+            "accepted_at": self.accepted_at,
+        }
+
+
+#: The explicit-acceptance CAS table.  Created lazily (``IF NOT EXISTS``) on
+#: the SAME database/session factory as the revision tables — one storage
+#: engine, one authority; never a second store.  Portable across the SQLite
+#: and PostgreSQL backends the session factory selects.
+_ACCEPTANCE_DDL = (
+    "CREATE TABLE IF NOT EXISTS project_accepted_revisions ("
+    " project_id TEXT PRIMARY KEY NOT NULL,"
+    " revision_id TEXT NOT NULL,"
+    " job_id TEXT NOT NULL,"
+    " asset_version_id TEXT,"
+    " actor_id TEXT NOT NULL,"
+    " decision TEXT NOT NULL,"
+    " idempotency_key TEXT,"
+    " expected_prev_revision_id TEXT,"
+    " accepted_at TEXT NOT NULL,"
+    " cas_seq INTEGER NOT NULL"
+    ")"
+)
 
 #: The canonical content-address prefix (identical to a revision id).
 _ADDRESS_PREFIX = "sha256:"
@@ -342,6 +407,216 @@ class SqlProjectRevisionStore:
         """Load one revision, refusing cross-project access with a typed error."""
         async with self._session_factory() as session:
             return await self._read_revision(session, project_id, revision_id)
+
+    # -- explicit acceptance (F40: the AcceptedRevision CAS) ------------- #
+
+    async def accept_revision(
+        self,
+        *,
+        project_id: str,
+        revision_id: str,
+        job_id: str,
+        actor_id: str,
+        asset_version_id: str | None = None,
+        expected_prev_revision_id: str | None = None,
+        idempotency_key: str | None = None,
+        decision: str = "ACCEPT",
+    ) -> AcceptanceRecord:
+        """Perform the explicit authorized acceptance CAS transition (F40).
+
+        This is the ONLY acceptance authority for the timeline.trim lifecycle:
+        revision *binding* (``register_verified_asset_version``) is a lineage
+        fact written at completion, never a user decision.  The transition is
+        one transaction over ``project_accepted_revisions``:
+
+        * the target revision must exist and belong to ``project_id``
+          (unknown → :class:`RevisionNotFound`, foreign → :class:`CrossProjectAccess`);
+        * it must be the project's CURRENT head — accepting an outdated pin is
+          refused as ``revision_already_superseded``;
+        * the caller supplies ``expected_prev_revision_id`` (the acceptance
+          head it read; ``None`` when there is none): a mismatch is
+          ``stale_acceptance``, and re-accepting the same revision is
+          ``already_accepted`` — both are :class:`AcceptanceConflict` (409);
+        * two concurrent writers race the primary key / ``cas_seq`` predicate:
+          exactly one commits, the loser gets ``stale_acceptance`` with the
+          row untouched.
+
+        ``job_id``/``actor_id`` are recorded facts; the HTTP lane verifies the
+        job's completed+verified state and the caller's authorization *before*
+        calling this method (the store never trusts a request).
+        """
+        if not project_id or not revision_id or not job_id or not actor_id:
+            raise AcceptanceConflict("invalid_acceptance", "identity fields are required")
+        if decision != "ACCEPT":
+            raise AcceptanceConflict("invalid_acceptance", f"unsupported decision {decision!r}")
+        # Wrong project / unknown revision: the same typed load the rest of
+        # the store uses (RevisionNotFound / CrossProjectAccess).
+        await self.load_revision(project_id, revision_id)
+        head = await self.load_head(project_id)
+        if head is None or head.revision_id != revision_id:
+            raise AcceptanceConflict(
+                "revision_already_superseded",
+                "acceptance targets a revision that is not the current head",
+            )
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat()
+        async with self._session_factory() as session:
+            await session.execute(text(_ACCEPTANCE_DDL))
+            row = (
+                await session.execute(
+                    text(
+                        "SELECT project_id, revision_id, job_id, asset_version_id,"
+                        " actor_id, decision, idempotency_key,"
+                        " expected_prev_revision_id, cas_seq, accepted_at"
+                        " FROM project_accepted_revisions WHERE project_id = :pid"
+                    ),
+                    {"pid": project_id},
+                )
+            ).first()
+            if row is not None:
+                current = AcceptanceRecord(
+                    project_id=str(row[0]),
+                    revision_id=str(row[1]),
+                    job_id=str(row[2]),
+                    asset_version_id=str(row[3]) if row[3] is not None else None,
+                    actor_id=str(row[4]),
+                    decision=str(row[5]),
+                    idempotency_key=str(row[6]) if row[6] is not None else None,
+                    expected_prev_revision_id=(str(row[7]) if row[7] is not None else None),
+                    cas_seq=int(row[8]),
+                    accepted_at=str(row[9]),
+                )
+                if current.revision_id == revision_id:
+                    raise AcceptanceConflict(
+                        "already_accepted",
+                        f"revision {revision_id!r} is already the accepted head",
+                    )
+                if expected_prev_revision_id != current.revision_id:
+                    raise AcceptanceConflict(
+                        "stale_acceptance",
+                        "the acceptance head moved since it was read (CAS token mismatch)",
+                    )
+                result = await session.execute(
+                    text(
+                        "UPDATE project_accepted_revisions SET"
+                        " revision_id = :rev, job_id = :job,"
+                        " asset_version_id = :av, actor_id = :actor,"
+                        " decision = :decision, idempotency_key = :key,"
+                        " expected_prev_revision_id = :expected,"
+                        " accepted_at = :now, cas_seq = :next_seq"
+                        " WHERE project_id = :pid AND cas_seq = :seq"
+                    ),
+                    {
+                        "rev": revision_id,
+                        "job": job_id,
+                        "av": asset_version_id,
+                        "actor": actor_id,
+                        "decision": decision,
+                        "key": idempotency_key,
+                        "expected": expected_prev_revision_id,
+                        "now": now,
+                        "next_seq": current.cas_seq + 1,
+                        "pid": project_id,
+                        "seq": current.cas_seq,
+                    },
+                )
+                # CursorResult carries rowcount; text()-executed DML returns it
+                # at runtime (mypy types the union loosely).
+                if getattr(result, "rowcount", None) != 1:
+                    raise AcceptanceConflict(
+                        "stale_acceptance",
+                        "concurrent acceptance won the CAS (row changed under read)",
+                    )
+                await session.commit()
+                return AcceptanceRecord(
+                    project_id=project_id,
+                    revision_id=revision_id,
+                    job_id=job_id,
+                    asset_version_id=asset_version_id,
+                    actor_id=actor_id,
+                    decision=decision,
+                    idempotency_key=idempotency_key,
+                    expected_prev_revision_id=expected_prev_revision_id,
+                    cas_seq=current.cas_seq + 1,
+                    accepted_at=now,
+                )
+            if expected_prev_revision_id is not None:
+                raise AcceptanceConflict(
+                    "stale_acceptance",
+                    "no acceptance exists yet but a non-None CAS token was supplied",
+                )
+            try:
+                await session.execute(
+                    text(
+                        "INSERT INTO project_accepted_revisions ("
+                        " project_id, revision_id, job_id, asset_version_id,"
+                        " actor_id, decision, idempotency_key,"
+                        " expected_prev_revision_id, accepted_at, cas_seq"
+                        ") VALUES ("
+                        " :pid, :rev, :job, :av, :actor, :decision, :key,"
+                        " :expected, :now, 1)"
+                    ),
+                    {
+                        "pid": project_id,
+                        "rev": revision_id,
+                        "job": job_id,
+                        "av": asset_version_id,
+                        "actor": actor_id,
+                        "decision": decision,
+                        "key": idempotency_key,
+                        "expected": expected_prev_revision_id,
+                        "now": now,
+                    },
+                )
+            except IntegrityError as exc:
+                await session.rollback()
+                raise AcceptanceConflict(
+                    "stale_acceptance", "concurrent acceptance inserted the row first"
+                ) from exc
+            await session.commit()
+            return AcceptanceRecord(
+                project_id=project_id,
+                revision_id=revision_id,
+                job_id=job_id,
+                asset_version_id=asset_version_id,
+                actor_id=actor_id,
+                decision=decision,
+                idempotency_key=idempotency_key,
+                expected_prev_revision_id=expected_prev_revision_id,
+                cas_seq=1,
+                accepted_at=now,
+            )
+
+    async def load_acceptance(self, project_id: str) -> AcceptanceRecord | None:
+        """Read the current acceptance head for one project (durable readback)."""
+        async with self._session_factory() as session:
+            await session.execute(text(_ACCEPTANCE_DDL))
+            row = (
+                await session.execute(
+                    text(
+                        "SELECT project_id, revision_id, job_id, asset_version_id,"
+                        " actor_id, decision, idempotency_key,"
+                        " expected_prev_revision_id, cas_seq, accepted_at"
+                        " FROM project_accepted_revisions WHERE project_id = :pid"
+                    ),
+                    {"pid": project_id},
+                )
+            ).first()
+            if row is None:
+                return None
+            return AcceptanceRecord(
+                project_id=str(row[0]),
+                revision_id=str(row[1]),
+                job_id=str(row[2]),
+                asset_version_id=str(row[3]) if row[3] is not None else None,
+                actor_id=str(row[4]),
+                decision=str(row[5]),
+                idempotency_key=str(row[6]) if row[6] is not None else None,
+                expected_prev_revision_id=str(row[7]) if row[7] is not None else None,
+                cas_seq=int(row[8]),
+                accepted_at=str(row[9]),
+            )
 
     # -- internals ------------------------------------------------------- #
 
