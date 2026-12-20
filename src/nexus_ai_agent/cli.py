@@ -2012,8 +2012,19 @@ def run_bot(
     long_term = LongTermMemory(settings.vector_path, llm)
     checkpointer = get_checkpointer(settings.checkpoint_path)
 
-    # Graph
-    graph = compile_graph(llm, checkpointer, long_term, registry)
+    # Graph — wire an explicit fail-closed authorization provider so bot-originated
+    # file/shell calls can never inherit ambient or default privileges until a
+    # canonical per-user PrincipalDirectory + capability grant binding exists.
+    def _deny_unproven_bot_authorization(_state: Any) -> tuple[None, None]:
+        return (None, None)
+
+    graph = compile_graph(
+        llm,
+        checkpointer,
+        long_term,
+        registry,
+        authorization_provider=_deny_unproven_bot_authorization,
+    )
 
     # Bot
     application = build_application(settings, graph)
@@ -2062,16 +2073,29 @@ def smoke(
     except ValueError as exc:
         typer.echo("Invalid or unsafe workspace configuration.", err=True)
         raise typer.Exit(code=1) from exc
-    registry = ToolRegistry(enable_shell=False, workspace_root=workspace)
+    registry = ToolRegistry(
+        enable_shell=False,
+        workspace_root=workspace,
+        require_authorization=True,
+    )
     registry.register(ReadFileTool(workspace_root=workspace))
     registry.register(WriteFileTool(workspace_root=workspace))
     registry.register(ListDirTool(workspace_root=workspace))
 
     long_term = LongTermMemory(":memory:", llm)
 
+    def _deny_smoke_authorization(_state: Any) -> tuple[None, None]:
+        return (None, None)
+
     async def _run() -> dict:
         checkpointer = get_checkpointer(":memory:")
-        graph = compile_graph(llm, checkpointer, long_term, registry)
+        graph = compile_graph(
+            llm,
+            checkpointer,
+            long_term,
+            registry,
+            authorization_provider=_deny_smoke_authorization,
+        )
         initial_state: NexusState = {
             "thread_id": "smoke-test",
             "chat_id": 0,

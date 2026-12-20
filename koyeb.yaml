@@ -26,6 +26,8 @@ services:
       # silently serving from an ephemeral local file.
       - name: NEXUS_DATABASE_URL
         value: "{{ .Env.NEXUS_DATABASE_URL }}"
+      - name: NEXUS_WORKSPACE_ROOT
+        value: "/app/data/workspace"
       - name: NEXUS_REQUIRE_POSTGRES
         value: "true"
     health_check:

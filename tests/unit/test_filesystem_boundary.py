@@ -257,7 +257,7 @@ async def test_file_tools_error_classification_and_privacy(
 
 def test_env_example_uses_dedicated_workspace_default() -> None:
     env_example = Path(".env.example").read_text(encoding="utf-8")
-    assert "NEXUS_WORKSPACE_ROOT=data/workspace" in env_example
+    assert "NEXUS_WORKSPACE_ROOT=/app/data/workspace" in env_example
     assert "NEXUS_WORKSPACE_ROOT=." not in env_example
 
 

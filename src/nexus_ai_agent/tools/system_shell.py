@@ -84,11 +84,14 @@ import shlex
 import subprocess
 from enum import Enum
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Final
 
 from nexus_ai_agent.tools.base import BaseTool, RiskLevel
 from nexus_ai_agent.tools.files import _workspace_root
 from nexus_ai_agent.tools.filesystem_policy import FilesystemBoundaryError, WorkspaceFilesystem
+
+#: Canonical operation capability required to invoke the restricted shell tool.
+CAPABILITY_SHELL_EXEC: Final[str] = "shell:exec"
 
 
 class FlagKind(str, Enum):
@@ -529,6 +532,7 @@ class ShellTool(BaseTool):
     name = "shell"
     description = "Run a restricted shell command (allowlisted, workspace-only)."
     risk_level = RiskLevel.GUARDED
+    required_capability: ClassVar[str] = CAPABILITY_SHELL_EXEC
 
     ALLOWLIST: ClassVar[list[str]] = ["ls", "pwd", "echo", "cat", "grep", "find", "date"]
 
@@ -821,36 +825,94 @@ class ShellTool(BaseTool):
     # ── execution ───────────────────────────────────────────────────
 
     async def execute(self, inputs: dict) -> dict:
+        if "cwd" in inputs and inputs.get("cwd") is not None:
+            raw_cwd = inputs.get("cwd")
+            if not isinstance(raw_cwd, str) or not raw_cwd.strip():
+                return {
+                    "success": False,
+                    "output": "",
+                    "error": "Invalid workspace cwd.",
+                    "error_code": "invalid_input",
+                }
+            try:
+                self._workspace.resolve(raw_cwd, allow_root=raw_cwd.strip() == ".")
+            except FilesystemBoundaryError:
+                return {
+                    "success": False,
+                    "output": "",
+                    "error": "Path is outside the authorized workspace policy.",
+                    "error_code": "path_outside_workspace",
+                }
         command = str(inputs.get("command", "")).strip()
         if not command:
-            return {"success": False, "output": "", "error": "Missing command"}
+            return {
+                "success": False,
+                "output": "",
+                "error": "Missing command",
+                "error_code": "invalid_input",
+            }
         # ``subprocess`` refuses an argument containing a NUL byte by raising
         # ``ValueError`` at call time.  That is a *typed* sandbox failure, not a
         # crash the caller must catch, so it is refused here where every other
         # policy violation is.
         if "\x00" in command:
-            return {"success": False, "output": "", "error": "Invalid command (NUL byte)"}
+            return {
+                "success": False,
+                "output": "",
+                "error": "Invalid command (NUL byte)",
+                "error_code": "invalid_input",
+            }
 
         try:
             parts = shlex.split(command)
         except ValueError:
-            return {"success": False, "output": "", "error": "Invalid command (bad quoting)"}
+            return {
+                "success": False,
+                "output": "",
+                "error": "Invalid command (bad quoting)",
+                "error_code": "invalid_input",
+            }
         if not parts:
-            return {"success": False, "output": "", "error": "Invalid command"}
+            return {
+                "success": False,
+                "output": "",
+                "error": "Invalid command",
+                "error_code": "invalid_input",
+            }
 
         if parts[0] not in self.ALLOWLIST:
             return {
                 "success": False,
                 "output": "",
                 "error": f"Command not allowed: {parts[0]}",
+                "error_code": "permission_denied",
             }
 
         try:
             self._validate_args(parts[0], parts[1:])
-        except (ShellCommandError, FilesystemBoundaryError) as exc:
-            return {"success": False, "output": "", "error": str(exc)}
+            root = self._workspace.resolve(".", allow_root=True)
+        except ShellCommandError as exc:
+            return {
+                "success": False,
+                "output": "",
+                "error": str(exc),
+                "error_code": "invalid_input",
+            }
+        except FilesystemBoundaryError as exc:
+            return {
+                "success": False,
+                "output": "",
+                "error": str(exc),
+                "error_code": getattr(exc, "error_code", None) or "path_outside_workspace",
+            }
 
-        root = self._workspace.root
+        if not root.is_dir() or root.is_symlink():
+            return {
+                "success": False,
+                "output": "",
+                "error": "Workspace directory is unavailable.",
+                "error_code": "workspace_unavailable",
+            }
 
         def _run() -> subprocess.CompletedProcess[str]:
             return subprocess.run(
@@ -868,9 +930,24 @@ class ShellTool(BaseTool):
             if len(out) > _MAX_OUTPUT_CHARS:
                 out = out[:_MAX_OUTPUT_CHARS] + _OUTPUT_TRUNCATION_MARKER
             if proc.returncode != 0:
-                return {"success": False, "output": out, "error": f"Exit {proc.returncode}"}
+                return {
+                    "success": False,
+                    "output": out,
+                    "error": f"Exit {proc.returncode}",
+                    "error_code": "command_failed",
+                }
             return {"success": True, "output": out, "error": None}
         except subprocess.TimeoutExpired:
-            return {"success": False, "output": "", "error": "Command timed out"}
-        except OSError as exc:
-            return {"success": False, "output": "", "error": f"Execution error: {exc}"}
+            return {
+                "success": False,
+                "output": "",
+                "error": "Command timed out",
+                "error_code": "command_timeout",
+            }
+        except OSError:
+            return {
+                "success": False,
+                "output": "",
+                "error": "Command execution failed.",
+                "error_code": "execution_error",
+            }

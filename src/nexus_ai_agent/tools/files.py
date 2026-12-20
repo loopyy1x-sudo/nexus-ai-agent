@@ -166,6 +166,10 @@ def _resolve_and_stat_workspace_root(
         )
     if app_root is not None and resolved == app_root:
         raise WorkspaceConfigurationError("workspace root must be separate from application root")
+    if "site-packages" in resolved.parts or "dist-packages" in resolved.parts:
+        raise WorkspaceConfigurationError(
+            "workspace root must be separate from installed package directories"
+        )
 
     if info is not None and any(
         os.path.lexists(resolved / sentinel) for sentinel in _APP_ROOT_SENTINELS
@@ -615,3 +619,19 @@ class ListDirTool(_WorkspaceToolBase):
             raise
         except Exception as exc:  # noqa: BLE001 - tool boundary returns typed sanitized failure
             return _format_tool_error(exc)
+
+
+def reconcile_staged_publications(
+    workspace_root: str | Path,
+    relative_path: str,
+    *,
+    expected_sha256: str | None = None,
+    cleanup_uncommitted: bool = False,
+) -> dict[str, object]:
+    """Canonical post-restart reconciliation entry point for unknown publish outcomes."""
+    resolved = resolve_configured_workspace_root(workspace_root)
+    return WorkspaceFilesystem(resolved).reconcile_staged_publication(
+        relative_path,
+        expected_sha256=expected_sha256,
+        cleanup_uncommitted=cleanup_uncommitted,
+    )

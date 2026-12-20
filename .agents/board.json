@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-19T21:45:40Z",
+  "updated_at": "2026-12-20T11:20:45Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1360,7 +1360,9 @@
         ".env.example",
         "tests/unit/test_tools_sandbox.py",
         "tests/unit/test_filesystem_boundary.py",
-        "tests/unit/test_w5_filesystem_boundaries.py"
+        "tests/unit/test_w5_filesystem_boundaries.py",
+        "Dockerfile",
+        "koyeb.yaml"
       ]
     },
     {
@@ -10463,15 +10465,18 @@
         "tests/unit/test_filesystem_boundary.py",
         "tests/unit/test_w5_filesystem_boundaries.py",
         "src/nexus_ai_agent/orchestration/graph.py",
-        "src/nexus_ai_agent/agents/executor_agent.py"
+        "src/nexus_ai_agent/agents/executor_agent.py",
+        "src/nexus_ai_agent/tools/system_shell.py",
+        "Dockerfile",
+        "koyeb.yaml"
       ],
       "owner_hint": "ARENA-03",
       "agent_branch": "arena/7170cd83-nexus-ai-agent",
-      "claimed_at": "2026-12-19T21:45:40Z",
+      "claimed_at": "2026-12-20T11:20:45Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "generation": 2,
-      "note": "Owner-approved Option A-core (4 files added to pr-backlog-security, +17 advisory overlaps, 0 removed). V5 generation 2 adds orchestration/graph.py and agents/executor_agent.py (already inside pr-backlog-security, +0 zone overlaps). Wave9 regeneration locked (FALSE)."
+      "generation": 3,
+      "note": "Owner-approved Option A-core (4 files added to pr-backlog-security, +17 advisory overlaps, 0 removed). V5 generation 2 adds orchestration/graph.py and agents/executor_agent.py (already inside pr-backlog-security, +0 zone overlaps). Wave9 regeneration locked (FALSE). | V7-A2 gen 3: owner-authorized narrow expansion adding system_shell.py, Dockerfile, koyeb.yaml (zero active claim conflicts)."
     }
   ],
   "deferred_log": [

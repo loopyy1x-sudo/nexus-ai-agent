@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -1039,3 +1040,390 @@ async def test_v7_a1_f03_f04_typed_errors_and_publish_outcomes(tmp_path: Path) -
     assert tr["reconcile_required"] is True
     after_staging = {p.name for p in ws.iterdir() if p.name.startswith(".staging-")}
     assert len(after_staging - before_staging) == 1
+
+    # Graph node propagates unknown-outcome reconcile_required & os.link(EIO)
+    from langgraph.checkpoint.memory import MemorySaver
+
+    from nexus_ai_agent.memory.long_term import LongTermMemory
+    from nexus_ai_agent.orchestration.graph import compile_graph
+
+    g_unk = compile_graph(
+        FakeLLMProvider(),
+        MemorySaver(),
+        LongTermMemory(":memory:", FakeLLMProvider()),
+        registry,
+        authorization_provider=lambda _s: (alice, {CAPABILITY_FILE_WRITE}),
+    )
+    with patch(
+        "nexus_ai_agent.tools.filesystem_policy.os.link",
+        side_effect=OSError(errno.EIO, "link fault"),
+    ):
+        g_out = await g_unk.nodes["executor_agent"].bound.afunc(
+            {
+                "current_task": {
+                    "steps": [
+                        {
+                            "id": "s1",
+                            "status": "pending",
+                            "tool": "write_file",
+                            "inputs": {"path": "u2.txt", "content": "x", "overwrite": False},
+                            "confirmed": True,
+                        }
+                    ]
+                },
+                "tool_results": [],
+            }
+        )
+    gtr = g_out["tool_results"][0]
+    assert gtr["error_code"] == "publication_outcome_unknown"
+    assert gtr["published"] is None
+    assert gtr["retryable"] is False
+    assert gtr["reconcile_required"] is True
+    assert gtr["stage"] == "link"
+
+
+@pytest.mark.asyncio
+async def test_v7_a2_f47_shell_tool_capability_and_workspace_enforcement(tmp_path: Path) -> None:
+    """F47: ShellTool enforces shell:exec capability, principal, cwd, and sanitized errors."""
+    from unittest.mock import patch
+
+    from nexus_ai_agent.tools.system_shell import CAPABILITY_SHELL_EXEC, ShellTool
+
+    ws = tmp_path / "ws"
+    ws.mkdir(mode=0o700)
+    alice = PrincipalId.new()
+    reg = ToolRegistry(workspace_root=ws, require_authorization=True)
+    reg.register(ShellTool(enable_shell=True, workspace_root=ws))
+
+    # Missing principal -> denied
+    no_p = await reg.run("shell", {"command": "echo hi"}, policy={"confirmed": True})
+    assert no_p["error_code"] == "authorization_required"
+
+    # Valid principal, missing grants / wrong grant / string grant -> denied
+    for bad_caps in (None, set(), {CAPABILITY_FILE_READ}, "shell:exec"):
+        res = await reg.run(
+            "shell",
+            {"command": "echo hi"},
+            policy={"confirmed": True},
+            principal=alice,
+            granted_capabilities=bad_caps,  # type: ignore[arg-type]
+        )
+        assert res["success"] is False
+        assert res["error_code"] == "permission_denied"
+
+    # Authorized execution inside NEXUS_WORKSPACE_ROOT succeeds
+    ok = await reg.run(
+        "shell",
+        {"command": "echo hello-shell"},
+        policy={"confirmed": True},
+        principal=alice,
+        granted_capabilities={CAPABILITY_SHELL_EXEC},
+    )
+    assert ok["success"] is True
+    assert "hello-shell" in ok["output"]
+
+    # Escape cwd refused cleanly
+    esc = await reg.run(
+        "shell",
+        {"command": "echo nope", "cwd": "../outside"},
+        policy={"confirmed": True},
+        principal=alice,
+        granted_capabilities={CAPABILITY_SHELL_EXEC},
+    )
+    assert esc["success"] is False
+    assert esc["error_code"] == "path_outside_workspace"
+
+    # OSError during spawn is sanitized without disclosing raw exception details
+    with patch(
+        "nexus_ai_agent.tools.system_shell.subprocess.run",
+        side_effect=OSError(13, "/srv/secret/bin"),
+    ):
+        err = await reg.run(
+            "shell",
+            {"command": "echo hi"},
+            policy={"confirmed": True},
+            principal=alice,
+            granted_capabilities={CAPABILITY_SHELL_EXEC},
+        )
+    assert err["success"] is False
+    assert err["error_code"] == "execution_error"
+    assert "/srv/secret" not in str(err)
+
+    # Exercise typed ShellTool failure modes (invalid cwd, empty, NUL, quote, allowlist, timeout)
+    import subprocess as _sp
+
+    assert (
+        await reg.run(
+            "shell",
+            {"command": "echo hi", "cwd": ""},
+            policy={"confirmed": True},
+            principal=alice,
+            granted_capabilities={CAPABILITY_SHELL_EXEC},
+        )
+    )["error_code"] == "invalid_input"
+    assert (
+        await reg.run(
+            "shell",
+            {"command": "echo 'unterminated"},
+            policy={"confirmed": True},
+            principal=alice,
+            granted_capabilities={CAPABILITY_SHELL_EXEC},
+        )
+    )["error_code"] == "invalid_input"
+    assert (
+        await reg.run(
+            "shell",
+            {"command": "rm -rf ."},
+            policy={"confirmed": True},
+            principal=alice,
+            granted_capabilities={CAPABILITY_SHELL_EXEC},
+        )
+    )["error_code"] == "permission_denied"
+    assert (
+        await reg.run(
+            "shell",
+            {"command": "cat does_not_exist.txt"},
+            policy={"confirmed": True},
+            principal=alice,
+            granted_capabilities={CAPABILITY_SHELL_EXEC},
+        )
+    )["error_code"] == "command_failed"
+    with patch(
+        "nexus_ai_agent.tools.system_shell.subprocess.run",
+        side_effect=_sp.TimeoutExpired(cmd=["echo"], timeout=10),
+    ):
+        assert (
+            await reg.run(
+                "shell",
+                {"command": "echo hi"},
+                policy={"confirmed": True},
+                principal=alice,
+                granted_capabilities={CAPABILITY_SHELL_EXEC},
+            )
+        )["error_code"] == "command_timeout"
+    bad_root = tmp_path / "missing_ws"
+    missing_shell = ToolRegistry(workspace_root=bad_root, require_authorization=True)
+    missing_shell.register(ShellTool(enable_shell=True, workspace_root=bad_root))
+    assert (
+        await missing_shell.run(
+            "shell",
+            {"command": "echo hi"},
+            policy={"confirmed": True},
+            principal=alice,
+            granted_capabilities={CAPABILITY_SHELL_EXEC},
+        )
+    )["error_code"] == "workspace_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_v7_a2_f46_cli_run_bot_wires_fail_closed_authorization_provider(
+    tmp_path: Path,
+) -> None:
+    """F46: cli.run_bot wires an explicit fail-closed authorization_provider into compile_graph."""
+    from unittest.mock import MagicMock, patch
+
+    from langgraph.checkpoint.memory import MemorySaver
+    from typer.testing import CliRunner
+
+    ws = tmp_path / "bot_ws"
+    ws.mkdir(mode=0o700)
+    captured: dict[str, Any] = {}
+
+    def _fake_build_app(_settings: Any, graph: Any) -> Any:
+        captured["graph"] = graph
+        app = MagicMock()
+        app.run_polling.return_value = None
+        return app
+
+    with (
+        patch("nexus_ai_agent.config.settings.get_settings") as mock_settings,
+        patch("nexus_ai_agent.bot.app.build_application", side_effect=_fake_build_app),
+        patch("nexus_ai_agent.cli.build_llm_provider", return_value=(object(), "fake")),
+        patch("nexus_ai_agent.storage.migrations.ensure_startup_schema"),
+        patch("nexus_ai_agent.memory.long_term.LongTermMemory"),
+        patch(
+            "nexus_ai_agent.storage.langgraph_checkpoint.get_checkpointer",
+            return_value=MemorySaver(),
+        ),
+    ):
+        mock_settings.return_value = Settings(
+            _env_file=None,
+            workspace_root=str(ws),
+            enable_shell=True,
+            telegram_bot_token="123456:fake",
+        )
+        res = CliRunner().invoke(cli_app, ["run-bot", "--mode", "polling"])
+
+    assert res.exit_code == 0, res.output
+    exec_fn = captured["graph"].nodes["executor_agent"].bound.afunc
+    for tool_name, payload in (
+        ("read_file", {"path": "x.txt"}),
+        ("shell", {"command": "echo hi"}),
+    ):
+        out = await exec_fn(
+            {
+                "user_id": 42,
+                "current_task": {
+                    "steps": [
+                        {
+                            "id": "s1",
+                            "status": "pending",
+                            "tool": tool_name,
+                            "inputs": payload,
+                            "confirmed": True,
+                        }
+                    ]
+                },
+                "tool_results": [],
+            }
+        )
+        assert out["tool_results"][0]["success"] is False
+        assert out["tool_results"][0]["error_code"] == "authorization_required"
+
+
+def test_v7_a2_f48_two_process_restart_reconciliation(tmp_path: Path) -> None:
+    """F48: real two-process crash/restart recovery over preserved .staging-* files."""
+    import hashlib
+    import json
+    import subprocess
+    import sys
+
+    from nexus_ai_agent.tools.files import reconcile_staged_publications
+
+    ws = tmp_path / "ws"
+    ws.mkdir(mode=0o700)
+    payload = "durable-after-restart-v7-a2"
+    expected_sha = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    # Process 1: fail atomically with EIO leaving .staging-* preserved, then exit.
+    p1_script = "\n".join(
+        [
+            "import asyncio, errno, json",
+            "from unittest.mock import patch",
+            "from nexus_ai_agent.application.principal import PrincipalId",
+            "from nexus_ai_agent.tools.files import CAPABILITY_FILE_WRITE, WriteFileTool",
+            "from nexus_ai_agent.tools.registry import ToolRegistry",
+            "async def run():",
+            f"    reg = ToolRegistry(workspace_root={str(ws)!r}, require_authorization=True)",
+            "    reg.register(WriteFileTool())",
+            "    with patch(",
+            "        'nexus_ai_agent.tools.filesystem_policy.os.replace',",
+            "        side_effect=OSError(errno.EIO, 'eio'),",
+            "    ):",
+            "        res = await reg.run(",
+            "            'write_file',",
+            f"            {{'path': 'crash.txt', 'content': {payload!r}, 'overwrite': True}},",
+            "            policy={'confirmed': True},",
+            "            principal=PrincipalId.new(),",
+            "            granted_capabilities={CAPABILITY_FILE_WRITE},",
+            "        )",
+            "    print(json.dumps(res))",
+            "asyncio.run(run())",
+        ]
+    )
+    p1 = subprocess.run(
+        [sys.executable, "-c", p1_script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    p1_res = json.loads(p1.stdout.strip())
+    assert p1_res["error_code"] == "publication_outcome_unknown"
+    assert p1_res["reconcile_required"] is True
+    assert not (ws / "crash.txt").exists()
+    assert len(list(ws.glob(".staging-*"))) == 1
+
+    # Process 2: brand-new Python process reconciles preserved staging artifact.
+    p2_script = "\n".join(
+        [
+            "import json",
+            "from nexus_ai_agent.tools.files import reconcile_staged_publications",
+            "out = reconcile_staged_publications(",
+            f"    {str(ws)!r}, 'crash.txt', expected_sha256={expected_sha!r}",
+            ")",
+            "print(json.dumps(out))",
+        ]
+    )
+    p2 = subprocess.run(
+        [sys.executable, "-c", p2_script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    p2_res = json.loads(p2.stdout.strip())
+    assert p2_res["target_present"] is True
+    assert p2_res["target_sha256"] == expected_sha
+    assert p2_res["entries"][0]["status"] == "recovered_committed"
+    assert (ws / "crash.txt").read_text(encoding="utf-8") == payload
+    assert list(ws.glob(".staging-*")) == []
+
+    # Also verify committed_cleaned, conflict_preserved, pending, and cleanup_uncommitted branches
+    (ws / ".staging-dup").write_text(payload, encoding="utf-8")
+    r_clean = reconcile_staged_publications(ws, "crash.txt", expected_sha256=expected_sha)
+    assert r_clean["entries"][0]["status"] == "committed_cleaned"
+
+    (ws / ".staging-conflict").write_text("other-data", encoding="utf-8")
+    r_conflict = reconcile_staged_publications(ws, "crash.txt", expected_sha256="0" * 64)
+    assert r_conflict["entries"][0]["status"] == "conflict_preserved"
+    assert (ws / ".staging-conflict").exists()
+    r_pend = reconcile_staged_publications(ws, "crash.txt")
+    assert r_pend["entries"][0]["status"] == "pending_reconciliation"
+
+    (ws / "missing.txt").unlink(missing_ok=True)
+    r_drop = reconcile_staged_publications(
+        ws, "missing.txt", expected_sha256="f" * 64, cleanup_uncommitted=True
+    )
+    assert r_drop["entries"][0]["status"] == "cleaned_uncommitted"
+    assert list(ws.glob(".staging-*")) == []
+
+    # Reject root path & non-regular symlink staging file
+    from nexus_ai_agent.tools.filesystem_policy import FilesystemBoundaryError
+
+    with pytest.raises(FilesystemBoundaryError):
+        reconcile_staged_publications(ws, ".")
+    (ws / ".staging-symlink").symlink_to(ws / "crash.txt")
+    with pytest.raises(FilesystemBoundaryError):
+        reconcile_staged_publications(ws, "crash.txt", expected_sha256=expected_sha)
+    (ws / ".staging-symlink").unlink()
+
+    # Target missing without cleanup_uncommitted preserves unknown staging file
+    (ws / ".staging-orphan").write_text("mystery", encoding="utf-8")
+    r_keep = reconcile_staged_publications(ws, "missing.txt", expected_sha256="f" * 64)
+    assert r_keep["entries"][0]["status"] == "pending_reconciliation"
+    assert (ws / ".staging-orphan").exists()
+
+
+def test_v7_a2_f49_settings_rejects_legacy_workspace_root_and_deploy_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F49: Settings rejects legacy/conflicting WORKSPACE_ROOT; deploy manifests match."""
+    import yaml
+
+    repo = Path(__file__).resolve().parents[2]
+    monkeypatch.delenv("NEXUS_WORKSPACE_ROOT", raising=False)
+    monkeypatch.setenv("WORKSPACE_ROOT", "/tmp/legacy")
+    with pytest.raises(ValueError, match="Legacy WORKSPACE_ROOT"):
+        Settings(_env_file=None)
+
+    monkeypatch.setenv("NEXUS_WORKSPACE_ROOT", "/tmp/canonical")
+    with pytest.raises(ValueError, match="Conflicting NEXUS_WORKSPACE_ROOT"):
+        Settings(_env_file=None)
+
+    monkeypatch.setenv("WORKSPACE_ROOT", "/tmp/canonical")
+    assert Settings(_env_file=None).workspace_root == "/tmp/canonical"
+
+    dockerfile = (repo / "Dockerfile").read_text(encoding="utf-8")
+    assert "ENV NEXUS_WORKSPACE_ROOT=/app/data/workspace" in dockerfile
+    assert "chmod 700 data/workspace" in dockerfile
+
+    koyeb = yaml.safe_load((repo / "koyeb.yaml").read_text(encoding="utf-8"))
+    env_map = {item["name"]: item["value"] for item in koyeb["services"][0]["env"]}
+    assert env_map["NEXUS_WORKSPACE_ROOT"] == "/app/data/workspace"
+
+    from nexus_ai_agent.tools.files import (
+        WorkspaceConfigurationError,
+        resolve_configured_workspace_root,
+    )
+
+    with pytest.raises(WorkspaceConfigurationError, match="installed package"):
+        resolve_configured_workspace_root("/tmp/fake/site-packages/ws")

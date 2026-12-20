@@ -505,6 +505,149 @@ class WorkspaceFilesystem:
             raise FilesystemBoundaryError("file could not be written") from exc
         return resolved
 
+    def reconcile_staged_publication(
+        self,
+        raw: str,
+        *,
+        expected_sha256: str | None = None,
+        cleanup_uncommitted: bool = False,
+    ) -> dict[str, object]:
+        """Reconcile preserved ``.staging-*`` files left by an unknown publish outcome.
+
+        Operates strictly via a pinned parent ``dir_fd`` with ``O_NOFOLLOW`` and
+        ``S_ISREG`` checks so restarts can deterministically resolve crash/``EIO``
+        uncertainty without overwriting a committed target or blindly discarding
+        unverified staging artifacts.
+        """
+        parts = _validate_relative(raw)
+        if not parts:
+            raise FilesystemBoundaryError(
+                "a file path is required, got the workspace root",
+                error_code="invalid_input",
+            )
+        normalized_expected = expected_sha256.lower() if expected_sha256 is not None else None
+        read_flags = os.O_RDONLY | _NOFOLLOW | _NONBLOCK | _CLOEXEC
+
+        def _hash_entry(dir_fd: int, entry_name: str) -> str | None:
+            try:
+                fd = os.open(entry_name, read_flags, dir_fd=dir_fd)
+            except FileNotFoundError:
+                return None
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise FilesystemBoundaryError(
+                        "path must not be a symlink",
+                        error_code="symlink_denied",
+                    ) from exc
+                raise FilesystemBoundaryError(
+                    "staging entry could not be read",
+                    error_code=_classify_publish_errno(exc.errno),
+                ) from exc
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    raise FilesystemBoundaryError(
+                        "path is not a regular file",
+                        error_code="invalid_input",
+                    )
+                digest = hashlib.sha256()
+                with os.fdopen(fd, "rb") as handle:
+                    fd = -1
+                    while True:
+                        chunk = handle.read(65_536)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                return digest.hexdigest()
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+
+        results: list[dict[str, object]] = []
+        with self._parent_fd(parts, create=False) as (parent_fd, name):
+            assert name is not None
+            target_sha = _hash_entry(parent_fd, name)
+            staging_names = sorted(
+                entry for entry in os.listdir(parent_fd) if entry.startswith(".staging-")
+            )
+            mutated = False
+            for staging_name in staging_names:
+                staging_sha = _hash_entry(parent_fd, staging_name)
+                if staging_sha is None:
+                    continue
+                if target_sha is not None:
+                    if normalized_expected is not None and target_sha == normalized_expected:
+                        os.unlink(staging_name, dir_fd=parent_fd)
+                        mutated = True
+                        results.append(
+                            {
+                                "staging": staging_name,
+                                "status": "committed_cleaned",
+                                "sha256": target_sha,
+                            }
+                        )
+                    elif normalized_expected is not None and target_sha != normalized_expected:
+                        results.append(
+                            {
+                                "staging": staging_name,
+                                "status": "conflict_preserved",
+                                "target_sha256": target_sha,
+                                "staging_sha256": staging_sha,
+                            }
+                        )
+                    else:
+                        results.append(
+                            {
+                                "staging": staging_name,
+                                "status": "pending_reconciliation",
+                                "target_sha256": target_sha,
+                                "staging_sha256": staging_sha,
+                            }
+                        )
+                elif normalized_expected is not None and staging_sha == normalized_expected:
+                    os.link(
+                        staging_name,
+                        name,
+                        src_dir_fd=parent_fd,
+                        dst_dir_fd=parent_fd,
+                        follow_symlinks=False,
+                    )
+                    os.unlink(staging_name, dir_fd=parent_fd)
+                    target_sha = staging_sha
+                    mutated = True
+                    results.append(
+                        {
+                            "staging": staging_name,
+                            "status": "recovered_committed",
+                            "sha256": staging_sha,
+                        }
+                    )
+                elif cleanup_uncommitted:
+                    os.unlink(staging_name, dir_fd=parent_fd)
+                    mutated = True
+                    results.append(
+                        {
+                            "staging": staging_name,
+                            "status": "cleaned_uncommitted",
+                            "sha256": staging_sha,
+                        }
+                    )
+                else:
+                    results.append(
+                        {
+                            "staging": staging_name,
+                            "status": "pending_reconciliation",
+                            "staging_sha256": staging_sha,
+                        }
+                    )
+            if mutated:
+                self._fsync_dir_fd(parent_fd)
+        return {
+            "target_present": target_sha is not None,
+            "target_sha256": target_sha,
+            "entries": results,
+        }
+
     def write_bytes(self, raw: str, content: bytes, *, create_parents: bool = True) -> Path:
         """Write bytes via a no-follow leaf open relative to a pinned parent fd.
 
