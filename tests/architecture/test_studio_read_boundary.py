@@ -63,10 +63,20 @@ def test_studio_api_exposes_exactly_one_read_and_one_submission_route() -> None:
     # NAGAR One V1 added one authorized, read-only, streaming download route
     # (passport-first; see tests/integration/test_studio_artifact_download.py).
     # Any further route must be added here with its own justification.
+    #
+    # V10 Stage 1 (F40/F38, mission-mandated): explicit authorized ACCEPTANCE —
+    # one durable CAS readback (GET …/acceptance) and one CAS transition
+    # (POST …/revisions/{revision_id}/acceptance), both behind
+    # require_studio_project and both proven by the acceptance endpoint
+    # matrix + two-process closeout E2E.  These are the ONLY additions: the
+    # read port is still the job-state/artifact pair plus this readback, and
+    # the submission port is still renders plus the single acceptance verb.
     assert sorted(routes) == [
+        ("get", "/projects/{project_id}/acceptance"),
         ("get", "/projects/{project_id}/jobs/{job_id}/artifact"),
         ("get", "/projects/{project_id}/jobs/{job_id}/state"),
         ("post", "/projects/{project_id}/renders"),
+        ("post", "/projects/{project_id}/revisions/{revision_id}/acceptance"),
     ]
 
     submission = next(
