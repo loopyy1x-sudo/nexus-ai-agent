@@ -1,0 +1,9 @@
+=== docker --version ===
+zsh:6: command not found: docker
+exit=127
+=== docker info ===
+zsh:6: command not found: docker
+exit=127
+=== docker run hello-world ===
+zsh:6: command not found: docker
+exit=127

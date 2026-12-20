@@ -1,0 +1,9 @@
+=== git HEAD ===
+c20c8381a54017b101e0ee545490c641dba58d95
+=== branch ===
+trae/agent-1aB9Z8
+=== remote ===
+origin	https://github.com/loopyy1x-sudo/nexus-ai-agent (fetch)
+origin	https://github.com/loopyy1x-sudo/nexus-ai-agent (push)
+=== log ===
+c20c838 fix(storage/resource_packs): safe flock-only lock, policy-bound openers, corrupt-pointer and re-entrancy guards

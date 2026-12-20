@@ -1,0 +1,16 @@
+=== binaries ===
+docker: NOT FOUND
+podman: NOT FOUND
+nerdctl: NOT FOUND
+ctr: NOT FOUND
+crictl: NOT FOUND
+dockerd: NOT FOUND
+containerd: NOT FOUND
+runc: NOT FOUND
+buildah: NOT FOUND
+skopeo: NOT FOUND
+=== sockets ===
+ls: cannot access '/var/run/docker.sock': No such file or directory
+ls: cannot access '/run/docker.sock': No such file or directory
+=== DOCKER_HOST ===
+DOCKER_HOST=<unset>

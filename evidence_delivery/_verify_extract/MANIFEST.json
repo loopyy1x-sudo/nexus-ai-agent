@@ -1,0 +1,50 @@
+{
+  "mission": "NAGAR-PR41-INDEPENDENT-FINAL-DOCKER-SECURITY-AND-PROTECTED-MERGE-QUALIFICATION-V1",
+  "repository": "loopyy1x-sudo/nexus-ai-agent",
+  "pr": 41,
+  "expected_head": "bebd39f64c624fd21236bbd0a0083441c842c799",
+  "expected_tree": "45cf9a20bb204f10cbf3f1a275c68e3c879cdd43",
+  "expected_base": "0582c9d323065ad2f6c0b86837d4d0cf45be5a5c",
+  "result": "BLOCKED_NO_DOCKER",
+  "docker_engine_available": false,
+  "generated_utc": "2026-12-20T17:39:54Z",
+  "environment": "sandboxed unprivileged container (Ubuntu 24.04, root but CapEff=0xa80425fb, no CAP_SYS_ADMIN)",
+  "payloads": [
+    {
+      "name": "00_mission.txt",
+      "sha256": "5f6b44adef413c2e932e6cbe4ee6d5c51d2dce68e43eef1a684c8c156ac0d146",
+      "size_bytes": 334,
+      "description": "Mission identifier, repo, PR, expected head/tree/base, UTC timestamp"
+    },
+    {
+      "name": "01_identity.txt",
+      "sha256": "5d3cb341e7b837256a5a7856d9f2ec2cc9eeead969c9f439dd14183cbdb21eaa",
+      "size_bytes": 604,
+      "description": "uid/gid, kernel, OS release"
+    },
+    {
+      "name": "02_docker_probe.txt",
+      "sha256": "3274eb74287ecb197d7d92482ee021d374ce5549a56bb70b0e6ebbca18202d1a",
+      "size_bytes": 387,
+      "description": "Presence check for container runtimes and Docker socket; DOCKER_HOST"
+    },
+    {
+      "name": "03_docker_exec.txt",
+      "sha256": "10bc7219c11e8c716ae237fd33179d3685d2562778b1a00cf4822d7c0f0d854c",
+      "size_bytes": 202,
+      "description": "Direct invocation of docker --version / info / run hello-world (all failed: command not found)"
+    },
+    {
+      "name": "04_privileges.txt",
+      "sha256": "7a86d66676f308848f23b1b658472858fa985a82e651646d38c57bbf8e626cd9",
+      "size_bytes": 532,
+      "description": "Capability bounding set (no CAP_SYS_ADMIN -> no nested engine feasible) and supervisor/cgroup context"
+    },
+    {
+      "name": "05_repo_identity.txt",
+      "sha256": "cd51b88370b8780fb6a596e834dfb4ba5b60c4eedb7845867516154e025f1aca",
+      "size_bytes": 363,
+      "description": "Live git HEAD/branch/remote of the sandbox clone"
+    }
+  ]
+}
