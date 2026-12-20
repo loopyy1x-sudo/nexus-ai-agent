@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import os
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Bounds of the synthetic federation diagnostic executor. The API constructs the
@@ -96,7 +97,33 @@ class Settings(BaseSettings):
         default=0,
         validation_alias=AliasChoices("NEXUS_OWNER_TELEGRAM_ID", "OWNER_TELEGRAM_ID"),
     )
-    workspace_root: str = "."
+    # Dedicated workspace for the file tools and restricted shell tool.
+    # Canonical environment variable is NEXUS_WORKSPACE_ROOT. Legacy
+    # WORKSPACE_ROOT is rejected fail-closed to eliminate split-brain.
+    # Must stay separate from application state (data/*.sqlite), secrets (.env),
+    # and the repository root; "." / "" / symlinks are refused by the tools.
+    workspace_root: str = Field(
+        default="data/workspace",
+        validation_alias=AliasChoices("NEXUS_WORKSPACE_ROOT", "workspace_root"),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_legacy_workspace_root(cls, data: Any) -> Any:
+        legacy = os.environ.get("WORKSPACE_ROOT")
+        canonical = os.environ.get("NEXUS_WORKSPACE_ROOT")
+        if legacy is not None:
+            if canonical is not None and legacy != canonical:
+                raise ValueError(
+                    "Conflicting NEXUS_WORKSPACE_ROOT and legacy WORKSPACE_ROOT; "
+                    "remove legacy WORKSPACE_ROOT."
+                )
+            if canonical is None:
+                raise ValueError(
+                    "Legacy WORKSPACE_ROOT is unsupported; set NEXUS_WORKSPACE_ROOT instead."
+                )
+        return data
+
     n_ctx: int = 2048
     n_gpu_layers: int = 0
     max_short_term_messages: int = 20

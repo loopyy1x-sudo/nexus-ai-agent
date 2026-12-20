@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from uuid import uuid4
@@ -1954,6 +1953,7 @@ def run_bot(
         ListDirTool,
         ReadFileTool,
         WriteFileTool,
+        provision_workspace_root,
     )
     from nexus_ai_agent.tools.registry import ToolRegistry
 
@@ -1983,29 +1983,48 @@ def run_bot(
     llm, llm_label = build_llm_provider(settings)
     typer.echo(f"✓ LLM engine: {llm_label}")
 
-    # Tools
-    workspace = getattr(settings, "workspace_root", ".")
-    os.environ["NEXUS_WORKSPACE_ROOT"] = str(workspace)
+    # Tools — explicitly provision and bind the dedicated workspace
+    # instance-locally without mutating process-global NEXUS_WORKSPACE_ROOT.
+    # Require explicit authorization on the user-facing bot registry so
+    # unprotected file tool calls fail closed until bot/handlers.py wires a
+    # canonical per-user PrincipalDirectory + capability grant policy.
+    try:
+        workspace = provision_workspace_root(settings.workspace_root)
+    except ValueError as exc:
+        typer.echo("Invalid or unsafe workspace configuration.", err=True)
+        raise typer.Exit(code=1) from exc
     registry = ToolRegistry(
         enable_shell=settings.enable_shell,
         workspace_root=workspace,
+        require_authorization=True,
     )
-    registry.register(ReadFileTool())
-    registry.register(WriteFileTool())
-    registry.register(ListDirTool())
+    registry.register(ReadFileTool(workspace_root=workspace))
+    registry.register(WriteFileTool(workspace_root=workspace))
+    registry.register(ListDirTool(workspace_root=workspace))
 
     if settings.enable_shell:
         from nexus_ai_agent.tools.system_shell import ShellTool
 
-        registry.register(ShellTool(enable_shell=True))
+        registry.register(ShellTool(enable_shell=True, workspace_root=workspace))
         typer.echo("⚠  Shell tool ENABLED")
 
     # Memory + checkpointer
     long_term = LongTermMemory(settings.vector_path, llm)
     checkpointer = get_checkpointer(settings.checkpoint_path)
 
-    # Graph
-    graph = compile_graph(llm, checkpointer, long_term, registry)
+    # Graph — wire an explicit fail-closed authorization provider so bot-originated
+    # file/shell calls can never inherit ambient or default privileges until a
+    # canonical per-user PrincipalDirectory + capability grant binding exists.
+    def _deny_unproven_bot_authorization(_state: Any) -> tuple[None, None]:
+        return (None, None)
+
+    graph = compile_graph(
+        llm,
+        checkpointer,
+        long_term,
+        registry,
+        authorization_provider=_deny_unproven_bot_authorization,
+    )
 
     # Bot
     application = build_application(settings, graph)
@@ -2038,26 +2057,45 @@ def smoke(
         ListDirTool,
         ReadFileTool,
         WriteFileTool,
+        provision_workspace_root,
     )
     from nexus_ai_agent.tools.registry import ToolRegistry
 
     # task-274: this path also drives the graph, so it must enforce the same
     # fail-closed tracing contract as ``run`` (a stale LANGSMITH_TRACING=true
     # must not silently enable egress here).
-    bootstrap_tracing(get_settings())
+    settings = get_settings()
+    bootstrap_tracing(settings)
 
     llm = FakeLLMProvider()
-    os.environ["NEXUS_WORKSPACE_ROOT"] = "."
-    registry = ToolRegistry(enable_shell=False, workspace_root=".")
-    registry.register(ReadFileTool())
-    registry.register(WriteFileTool())
-    registry.register(ListDirTool())
+    try:
+        workspace = provision_workspace_root(settings.workspace_root)
+    except ValueError as exc:
+        typer.echo("Invalid or unsafe workspace configuration.", err=True)
+        raise typer.Exit(code=1) from exc
+    registry = ToolRegistry(
+        enable_shell=False,
+        workspace_root=workspace,
+        require_authorization=True,
+    )
+    registry.register(ReadFileTool(workspace_root=workspace))
+    registry.register(WriteFileTool(workspace_root=workspace))
+    registry.register(ListDirTool(workspace_root=workspace))
 
     long_term = LongTermMemory(":memory:", llm)
 
+    def _deny_smoke_authorization(_state: Any) -> tuple[None, None]:
+        return (None, None)
+
     async def _run() -> dict:
         checkpointer = get_checkpointer(":memory:")
-        graph = compile_graph(llm, checkpointer, long_term, registry)
+        graph = compile_graph(
+            llm,
+            checkpointer,
+            long_term,
+            registry,
+            authorization_provider=_deny_smoke_authorization,
+        )
         initial_state: NexusState = {
             "thread_id": "smoke-test",
             "chat_id": 0,

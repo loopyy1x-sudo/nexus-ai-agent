@@ -7,8 +7,8 @@ module keeps the boundary small and makes the operation use the same physical
 path that was validated.
 
 On POSIX, directory file descriptors plus ``O_NOFOLLOW`` are used for every
-mutation/read. The conservative fallback for platforms without ``dir_fd``
-still rejects absolute paths, traversal, and symlinks before operating.
+mutation/read. Platforms without POSIX ``dir_fd`` support fail closed with
+:class:`FilesystemBoundaryError` rather than falling back to path-based checks.
 """
 
 from __future__ import annotations
@@ -27,9 +27,18 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    _fcntl = None  # type: ignore[assignment]
+
 
 class FilesystemBoundaryError(ValueError):
     """A path cannot be proven to remain inside the configured root."""
+
+    def __init__(self, message: str = "", *, error_code: str | None = None) -> None:
+        super().__init__(message)
+        self.error_code = error_code
 
 
 class FilesystemIntegrityError(FilesystemBoundaryError):
@@ -38,6 +47,74 @@ class FilesystemIntegrityError(FilesystemBoundaryError):
 
 class ContentLimitExceeded(FilesystemBoundaryError):
     """A bounded stream exceeded the caller's declared maximum size."""
+
+
+class PostPublishDurabilityError(FilesystemBoundaryError):
+    """The target file was already published, but post-publish cleanup/fsync failed.
+
+    Callers must NOT assume the destination remained untouched. Reconcile or
+    inspect the target instead of treating this as a pre-publish failure.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        stage: str,
+        published_path: Path | None = None,
+    ) -> None:
+        super().__init__(message, error_code="post_publish_durability_error")
+        self.published = True
+        self.stage = stage
+        self.published_path = published_path
+
+
+class PublicationOutcomeUnknownError(FilesystemBoundaryError):
+    """An atomic publish syscall failed ambiguously; outcome cannot be proven.
+
+    Callers must NOT blindly retry or assume the destination remained untouched.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        stage: str,
+        published_path: Path | None = None,
+    ) -> None:
+        super().__init__(message, error_code="publication_outcome_unknown")
+        self.published: bool | None = None
+        self.reconcile_required = True
+        self.retryable = False
+        self.stage = stage
+        self.published_path = published_path
+
+
+_AMBIGUOUS_PUBLISH_ERRNOS = frozenset(
+    code for name in ("EIO", "ESTALE", "EINTR") if (code := getattr(errno, name, None)) is not None
+)
+_UNSUPPORTED_LINK_ERRNOS = frozenset(
+    code
+    for name in ("EOPNOTSUPP", "ENOTSUP", "ENOSYS")
+    if (code := getattr(errno, name, None)) is not None
+)
+
+
+def _classify_publish_errno(err_no: int | None) -> str:
+    """Classify non-ambiguous atomic publish errnos without conflating EPERM."""
+    if err_no == errno.EEXIST:
+        return "already_exists"
+    if err_no in _UNSUPPORTED_LINK_ERRNOS:
+        return "unsupported_operation"
+    if err_no == errno.EXDEV:
+        return "cross_device_link"
+    if err_no == errno.EROFS:
+        return "read_only_filesystem"
+    if err_no in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        return "quota_exceeded"
+    if err_no in (errno.EACCES, errno.EPERM):
+        return "permission_denied"
+    return "filesystem_error"
 
 
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -116,7 +193,16 @@ def _validate_relative(raw: str, *, allow_root: bool = False) -> tuple[str, ...]
 class WorkspaceFilesystem:
     """A physically contained, symlink-resistant workspace boundary."""
 
-    def __init__(self, root: str | Path, *, lock_timeout_seconds: float = 10.0) -> None:
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        lock_timeout_seconds: float = 10.0,
+        expected_root_identity: tuple[int, int] | None = None,
+        expected_uid: int | None = None,
+        reject_writable_mode: bool = False,
+        reject_symlink_ancestors: bool = False,
+    ) -> None:
         if (
             isinstance(lock_timeout_seconds, bool)
             or not isinstance(lock_timeout_seconds, (int, float))
@@ -125,6 +211,10 @@ class WorkspaceFilesystem:
         ):
             raise ValueError("invalid publication lock timeout")
         self._lock_timeout_seconds = float(lock_timeout_seconds)
+        self._expected_root_identity = expected_root_identity
+        self._expected_uid = expected_uid
+        self._reject_writable_mode = bool(reject_writable_mode)
+        self._reject_symlink_ancestors = bool(reject_symlink_ancestors)
         configured = Path(root).expanduser()
         if not configured.is_absolute():
             configured = Path.cwd() / configured
@@ -158,16 +248,53 @@ class WorkspaceFilesystem:
             if stat.S_ISLNK(mode):
                 raise FilesystemBoundaryError("symlinks are not allowed in workspace paths")
 
+    def _open_root_no_symlink_ancestors(self) -> int:
+        """Open ``self.root`` step-by-step from ``/`` refusing symlink components."""
+        anchor = Path(self.root.anchor)
+        fd = _open_directory(anchor)
+        try:
+            for part in self.root.parts[1:]:
+                child = _open_directory(part, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def _validate_opened_root_fd(self, fd: int) -> None:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise FilesystemBoundaryError("workspace root is not a directory")
+        if self._expected_uid is not None and info.st_uid != self._expected_uid:
+            raise FilesystemBoundaryError("workspace root is owned by an unexpected user")
+        if self._reject_writable_mode and (stat.S_IMODE(info.st_mode) & 0o022) != 0:
+            raise FilesystemBoundaryError("workspace root permissions are too permissive")
+        if self._expected_root_identity is not None and (
+            (info.st_dev, info.st_ino) != self._expected_root_identity
+        ):
+            raise FilesystemBoundaryError("workspace root changed since validation")
+
     def _root_fd(self) -> int:
         if not self.root.exists():
             raise FilesystemBoundaryError(f"workspace root does not exist: {self.root}")
         if os.name == "posix":
             try:
-                return _open_directory(self.root)
+                fd = (
+                    self._open_root_no_symlink_ancestors()
+                    if self._reject_symlink_ancestors
+                    else _open_directory(self.root)
+                )
             except OSError as exc:
                 raise FilesystemBoundaryError(
                     f"workspace root could not be opened safely: {self.root}"
                 ) from exc
+            try:
+                self._validate_opened_root_fd(fd)
+            except BaseException:
+                os.close(fd)
+                raise
+            return fd
         raise FilesystemBoundaryError(
             "secure directory operations are unavailable on this platform"
         )
@@ -199,42 +326,421 @@ class WorkspaceFilesystem:
         finally:
             os.close(fd)
 
-    def read_text(self, raw: str, *, encoding: str = "utf-8") -> str:
+    @staticmethod
+    def _validate_positive_limit(value: int | None, *, name: str) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise FilesystemBoundaryError(f"{name} must be a positive integer")
+        return value
+
+    def read_text(
+        self,
+        raw: str,
+        *,
+        encoding: str = "utf-8",
+        max_bytes: int | None = None,
+    ) -> str:
+        """Read a contained regular text file without following symlinks.
+
+        Uses ``O_NONBLOCK`` before ``fstat`` so a planted FIFO cannot block
+        the caller, rejects non-regular files, and enforces ``max_bytes`` while
+        reading rather than after buffering the entire file.
+        """
+        limit = self._validate_positive_limit(max_bytes, name="max_bytes")
         parts = _validate_relative(raw)
         if not parts:
             raise FilesystemBoundaryError("a file path is required, got the workspace root")
         self.resolve(raw)
         with self._parent_fd(parts) as (parent_fd, name):
             assert name is not None
-            flags = os.O_RDONLY | _NOFOLLOW | _CLOEXEC
+            flags = os.O_RDONLY | _NOFOLLOW | _CLOEXEC | _NONBLOCK
             try:
                 fd = os.open(name, flags, dir_fd=parent_fd)
             except OSError as exc:
                 raise FilesystemBoundaryError("file could not be opened safely") from exc
             try:
-                with os.fdopen(fd, "r", encoding=encoding) as handle:
-                    return handle.read()
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    raise FilesystemBoundaryError("path is not a regular file")
+                with os.fdopen(fd, "rb", closefd=False) as handle:
+                    if limit is None:
+                        data = handle.read()
+                    else:
+                        data = handle.read(limit + 1)
+                        if len(data) > limit:
+                            raise ContentLimitExceeded(f"file exceeds the {limit}-byte limit")
+                return data.decode(encoding)
+            except FilesystemBoundaryError:
+                raise
             except (OSError, UnicodeError) as exc:
                 raise FilesystemBoundaryError("file could not be read") from exc
+            finally:
+                os.close(fd)
 
-    def write_text(self, raw: str, content: str, *, encoding: str = "utf-8") -> Path:
+    def write_text(
+        self,
+        raw: str,
+        content: str,
+        *,
+        encoding: str = "utf-8",
+        max_bytes: int | None = None,
+        overwrite: bool = True,
+    ) -> Path:
+        """Write text atomically via a staged sibling file inside the workspace.
+
+        Encodes and enforces ``max_bytes`` before touching the filesystem, so
+        an encoding error or oversized payload never creates or truncates the
+        destination.  On POSIX, writes to a unique ``O_CREAT|O_EXCL|O_NOFOLLOW``
+        staging file, ``fsync``s it, and promotes it via ``os.replace`` (or
+        refuses existing destinations when ``overwrite=False``), cleaning up
+        the staging file on any failure or cancellation.
+        """
+        if not isinstance(content, str):
+            raise FilesystemBoundaryError("content must be a string")
+        if not isinstance(overwrite, bool):
+            raise FilesystemBoundaryError("overwrite must be a boolean")
+        limit = self._validate_positive_limit(max_bytes, name="max_bytes")
         parts = _validate_relative(raw)
         if not parts:
             raise FilesystemBoundaryError("a file path is required, got the workspace root")
+        try:
+            data = content.encode(encoding)
+        except UnicodeError as exc:
+            raise FilesystemBoundaryError("file could not be written") from exc
+        if limit is not None and len(data) > limit:
+            raise ContentLimitExceeded(f"content exceeds the {limit}-byte limit")
         resolved = self.resolve(raw)
-        with self._parent_fd(parts, create=True) as (parent_fd, name):
-            assert name is not None
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW | _CLOEXEC
-            try:
-                fd = os.open(name, flags, mode=0o600, dir_fd=parent_fd)
-            except OSError as exc:
-                raise FilesystemBoundaryError("file could not be opened for safe writing") from exc
-            try:
-                with os.fdopen(fd, "w", encoding=encoding) as handle:
-                    handle.write(content)
-            except (OSError, UnicodeError) as exc:
-                raise FilesystemBoundaryError("file could not be written") from exc
+        try:
+            with self._parent_fd(parts, create=True) as (parent_fd, name):
+                assert name is not None
+                staging_name = f".staging-{secrets.token_hex(16)}"
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC
+                try:
+                    staging_fd = os.open(staging_name, flags, mode=0o600, dir_fd=parent_fd)
+                except OSError as exc:
+                    raise FilesystemBoundaryError(
+                        "file could not be opened for safe writing"
+                    ) from exc
+                staging_unlinked = False
+                published = False
+                outcome_unknown = False
+                try:
+                    with os.fdopen(staging_fd, "wb") as handle:
+                        handle.write(data)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    if overwrite:
+                        try:
+                            os.replace(
+                                staging_name,
+                                name,
+                                src_dir_fd=parent_fd,
+                                dst_dir_fd=parent_fd,
+                            )
+                        except OSError as exc:
+                            if exc.errno in _AMBIGUOUS_PUBLISH_ERRNOS:
+                                outcome_unknown = True
+                                raise PublicationOutcomeUnknownError(
+                                    "atomic replace outcome is unknown",
+                                    stage="replace",
+                                    published_path=resolved,
+                                ) from exc
+                            raise FilesystemBoundaryError(
+                                "file could not be written",
+                                error_code=_classify_publish_errno(exc.errno),
+                            ) from exc
+                        published = True
+                        staging_unlinked = True
+                    else:
+                        try:
+                            os.link(
+                                staging_name,
+                                name,
+                                src_dir_fd=parent_fd,
+                                dst_dir_fd=parent_fd,
+                                follow_symlinks=False,
+                            )
+                        except FileExistsError as exc:
+                            raise FilesystemBoundaryError(
+                                "file already exists", error_code="already_exists"
+                            ) from exc
+                        except OSError as exc:
+                            if exc.errno in _AMBIGUOUS_PUBLISH_ERRNOS:
+                                outcome_unknown = True
+                                raise PublicationOutcomeUnknownError(
+                                    "atomic no-replace link outcome is unknown",
+                                    stage="link",
+                                    published_path=resolved,
+                                ) from exc
+                            raise FilesystemBoundaryError(
+                                "atomic no-replace link failed",
+                                error_code=_classify_publish_errno(exc.errno),
+                            ) from exc
+                        published = True
+                        try:
+                            os.unlink(staging_name, dir_fd=parent_fd)
+                        except OSError as exc:
+                            raise PostPublishDurabilityError(
+                                "file was published but staging cleanup failed",
+                                stage="staging_unlink",
+                                published_path=resolved,
+                            ) from exc
+                        staging_unlinked = True
+                    try:
+                        self._fsync_dir_fd(parent_fd)
+                    except OSError as exc:
+                        raise PostPublishDurabilityError(
+                            "file was published but directory fsync failed",
+                            stage="dir_fsync",
+                            published_path=resolved,
+                        ) from exc
+                except (PostPublishDurabilityError, PublicationOutcomeUnknownError):
+                    raise
+                except BaseException:
+                    if not staging_unlinked and not published and not outcome_unknown:
+                        try:
+                            os.unlink(staging_name, dir_fd=parent_fd)
+                        except OSError:
+                            pass
+                    raise
+        except FilesystemBoundaryError:
+            raise
+        except OSError as exc:
+            raise FilesystemBoundaryError("file could not be written") from exc
         return resolved
+
+    def reconcile_staged_publication(
+        self,
+        raw: str,
+        *,
+        expected_sha256: str | None = None,
+        staging_name: str | None = None,
+        cleanup_uncommitted: bool = False,
+    ) -> dict[str, object]:
+        """Reconcile preserved ``.staging-*`` files left by an unknown publish outcome.
+
+        Scope & identity boundary: guarantees durable content-addressed filesystem
+        staging reconciliation (pinned parent ``dir_fd``, ``O_NOFOLLOW``, ``S_ISREG``,
+        ``flock(LOCK_EX)``, double-checked SHA-256, and atomic ``link``/``unlink``/
+        ``dir_fsync``). Canonical ``AssetVersion`` / ``Passport`` identity remains
+        owned by the provenance layer (PR #39).
+        """
+        parts = _validate_relative(raw)
+        if not parts:
+            raise FilesystemBoundaryError(
+                "a file path is required, got the workspace root",
+                error_code="invalid_input",
+            )
+        if staging_name is not None and (
+            not staging_name.startswith(".staging-")
+            or "/" in staging_name
+            or "\\" in staging_name
+            or "\x00" in staging_name
+        ):
+            raise FilesystemBoundaryError(
+                "invalid staging entry name",
+                error_code="invalid_input",
+            )
+        normalized_expected = expected_sha256.lower() if expected_sha256 is not None else None
+        read_flags = os.O_RDONLY | _NOFOLLOW | _NONBLOCK | _CLOEXEC
+
+        def _hash_entry_with_stat(
+            dir_fd: int, entry_name: str
+        ) -> tuple[str, tuple[int, int, int, int]] | None:
+            try:
+                fd = os.open(entry_name, read_flags, dir_fd=dir_fd)
+            except FileNotFoundError:
+                return None
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise FilesystemBoundaryError(
+                        "path must not be a symlink",
+                        error_code="symlink_denied",
+                    ) from exc
+                raise FilesystemBoundaryError(
+                    "staging entry could not be read",
+                    error_code=_classify_publish_errno(exc.errno),
+                ) from exc
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    raise FilesystemBoundaryError(
+                        "path is not a regular file",
+                        error_code="invalid_input",
+                    )
+                fingerprint = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+                digest = hashlib.sha256()
+                with os.fdopen(fd, "rb") as handle:
+                    fd = -1
+                    while True:
+                        chunk = handle.read(65_536)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                return digest.hexdigest(), fingerprint
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+
+        def _safe_unlink(dir_fd: int, entry_name: str) -> bool:
+            try:
+                os.unlink(entry_name, dir_fd=dir_fd)
+                return True
+            except FileNotFoundError:
+                return False
+
+        results: list[dict[str, object]] = []
+        durability_fsynced = False
+        with self._parent_fd(parts, create=False) as (parent_fd, name):
+            assert name is not None
+            locked = False
+            if _fcntl is not None:
+                _fcntl.flock(parent_fd, _fcntl.LOCK_EX)
+                locked = True
+            try:
+                target_info = _hash_entry_with_stat(parent_fd, name)
+                target_sha = target_info[0] if target_info is not None else None
+                candidates = sorted(
+                    entry
+                    for entry in os.listdir(parent_fd)
+                    if entry.startswith(".staging-")
+                    and (staging_name is None or entry == staging_name)
+                )
+                mutated = False
+                for entry_name in candidates:
+                    entry_info = _hash_entry_with_stat(parent_fd, entry_name)
+                    if entry_info is None:
+                        continue
+                    staging_sha, staging_fp = entry_info
+                    if target_sha is not None:
+                        if (
+                            normalized_expected is not None
+                            and target_sha == normalized_expected
+                            and staging_sha == normalized_expected
+                        ):
+                            if _safe_unlink(parent_fd, entry_name):
+                                mutated = True
+                            results.append(
+                                {
+                                    "staging": entry_name,
+                                    "status": "committed_cleaned",
+                                    "sha256": target_sha,
+                                }
+                            )
+                        elif normalized_expected is not None and (
+                            target_sha != normalized_expected or staging_sha != normalized_expected
+                        ):
+                            results.append(
+                                {
+                                    "staging": entry_name,
+                                    "status": "conflict_preserved",
+                                    "target_sha256": target_sha,
+                                    "staging_sha256": staging_sha,
+                                }
+                            )
+                        else:
+                            results.append(
+                                {
+                                    "staging": entry_name,
+                                    "status": "pending_reconciliation",
+                                    "target_sha256": target_sha,
+                                    "staging_sha256": staging_sha,
+                                }
+                            )
+                    elif normalized_expected is not None and staging_sha == normalized_expected:
+                        # Re-verify staging fingerprint + digest immediately before link
+                        # so concurrent mutation cannot promote unverified bytes.
+                        recheck = _hash_entry_with_stat(parent_fd, entry_name)
+                        if recheck is None:
+                            continue
+                        recheck_sha, recheck_fp = recheck
+                        if recheck_sha != normalized_expected or recheck_fp != staging_fp:
+                            results.append(
+                                {
+                                    "staging": entry_name,
+                                    "status": "conflict_preserved",
+                                    "reason": "staging_mutated",
+                                    "staging_sha256": recheck_sha,
+                                }
+                            )
+                            continue
+                        try:
+                            os.link(
+                                entry_name,
+                                name,
+                                src_dir_fd=parent_fd,
+                                dst_dir_fd=parent_fd,
+                                follow_symlinks=False,
+                            )
+                        except FileExistsError:
+                            # Concurrent publisher committed target first — re-verify
+                            # and avoid overwriting or discarding conflicting evidence.
+                            raced_target = _hash_entry_with_stat(parent_fd, name)
+                            target_sha = raced_target[0] if raced_target is not None else None
+                            if target_sha == normalized_expected:
+                                if _safe_unlink(parent_fd, entry_name):
+                                    mutated = True
+                                results.append(
+                                    {
+                                        "staging": entry_name,
+                                        "status": "committed_cleaned",
+                                        "sha256": target_sha,
+                                    }
+                                )
+                            else:
+                                results.append(
+                                    {
+                                        "staging": entry_name,
+                                        "status": "conflict_preserved",
+                                        "target_sha256": target_sha,
+                                        "staging_sha256": recheck_sha,
+                                    }
+                                )
+                            continue
+                        _safe_unlink(parent_fd, entry_name)
+                        target_sha = recheck_sha
+                        mutated = True
+                        results.append(
+                            {
+                                "staging": entry_name,
+                                "status": "recovered_committed",
+                                "sha256": recheck_sha,
+                            }
+                        )
+                    elif cleanup_uncommitted:
+                        if _safe_unlink(parent_fd, entry_name):
+                            mutated = True
+                        results.append(
+                            {
+                                "staging": entry_name,
+                                "status": "cleaned_uncommitted",
+                                "sha256": staging_sha,
+                            }
+                        )
+                    else:
+                        results.append(
+                            {
+                                "staging": entry_name,
+                                "status": "pending_reconciliation",
+                                "staging_sha256": staging_sha,
+                            }
+                        )
+                # Also fsync when a crash occurred after os.unlink but before dir_fsync.
+                if mutated or (
+                    normalized_expected is not None and target_sha == normalized_expected
+                ):
+                    self._fsync_dir_fd(parent_fd)
+                    durability_fsynced = True
+            finally:
+                if locked:
+                    _fcntl.flock(parent_fd, _fcntl.LOCK_UN)
+        return {
+            "target_present": target_sha is not None,
+            "target_sha256": target_sha,
+            "durability_fsynced": durability_fsynced,
+            "entries": results,
+        }
 
     def write_bytes(self, raw: str, content: bytes, *, create_parents: bool = True) -> Path:
         """Write bytes via a no-follow leaf open relative to a pinned parent fd.
@@ -354,7 +860,7 @@ class WorkspaceFilesystem:
         with self._parent_fd(parts) as (parent_fd, name):
             assert name is not None
             try:
-                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=parent_fd)
+                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC | _NONBLOCK, dir_fd=parent_fd)
             except OSError as exc:
                 raise FilesystemBoundaryError("file could not be opened safely") from exc
             try:
@@ -391,7 +897,7 @@ class WorkspaceFilesystem:
         with self._parent_fd(parts) as (parent_fd, name):
             assert name is not None
             try:
-                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=parent_fd)
+                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC | _NONBLOCK, dir_fd=parent_fd)
             except OSError as exc:
                 raise FilesystemBoundaryError("file could not be opened safely") from exc
             try:
@@ -427,7 +933,7 @@ class WorkspaceFilesystem:
         with self._parent_fd(parts) as (parent_fd, name):
             assert name is not None
             try:
-                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=parent_fd)
+                fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC | _NONBLOCK, dir_fd=parent_fd)
             except OSError as exc:
                 raise FilesystemBoundaryError("file could not be opened safely") from exc
             try:
@@ -460,14 +966,29 @@ class WorkspaceFilesystem:
             return False
         return True
 
-    def list_names(self, raw: str = ".") -> list[str]:
+    def list_names(self, raw: str = ".", *, max_entries: int | None = None) -> list[str]:
+        """Return sorted entry names in a contained directory.
+
+        When ``max_entries`` is set, scanning stops as soon as ``max_entries + 1``
+        entries are observed so huge directories are never buffered whole.
+        """
+        limit = self._validate_positive_limit(max_entries, name="max_entries")
         parts = _validate_relative(raw, allow_root=True) if raw != "." else ()
         self.resolve(raw, allow_root=True)
+
+        def _scan(dir_fd: int) -> list[str]:
+            names: list[str] = []
+            with os.scandir(dir_fd) as entries:
+                for entry in entries:
+                    if limit is not None and len(names) >= limit:
+                        raise ContentLimitExceeded(f"directory exceeds the {limit}-entry limit")
+                    names.append(entry.name)
+            return sorted(names)
+
         if not parts:
             root_fd = self._root_fd()
             try:
-                with os.scandir(root_fd) as entries:
-                    return sorted(entry.name for entry in entries)
+                return _scan(root_fd)
             finally:
                 os.close(root_fd)
         with self._parent_fd(parts) as (parent_fd, name):
@@ -477,8 +998,7 @@ class WorkspaceFilesystem:
             except OSError as exc:
                 raise FilesystemBoundaryError("directory could not be opened safely") from exc
             try:
-                with os.scandir(directory_fd) as entries:
-                    return sorted(entry.name for entry in entries)
+                return _scan(directory_fd)
             finally:
                 os.close(directory_fd)
 

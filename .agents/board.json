@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-20T13:00:56Z",
+  "updated_at": "2026-12-20T19:25:14Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1356,7 +1356,14 @@
         "src/nexus_ai_agent/config/",
         "src/nexus_ai_agent/continuum/",
         "src/nexus_ai_agent/core/",
-        "src/nexus_ai_agent/creative/"
+        "src/nexus_ai_agent/creative/",
+        ".env.example",
+        "tests/unit/test_tools_sandbox.py",
+        "tests/unit/test_filesystem_boundary.py",
+        "tests/unit/test_w5_filesystem_boundaries.py",
+        "Dockerfile",
+        "koyeb.yaml",
+        "docs/README.md"
       ]
     },
     {
@@ -1579,56 +1586,6 @@
     }
   ],
   "claims": [
-    {
-      "task": "nagar-timeline-trim-studio-lifecycle",
-      "title": "Studio timeline.trim lifecycle: signed admission and durable replay",
-      "title_fa": "چرخهٔ timeline.trim استودیو: پذیرش امضاشده و بازپخش پایدار",
-      "zone": "pr-backlog-studio",
-      "priority": "P1",
-      "status": "active",
-      "scope": "Full NAGAR ONE timeline.trim Studio lifecycle on one lease: signed HTTP admission, principal authorization, immutable revision, idempotent durable queue, winning attempt, canonical CommandBus, real FFmpeg worker, independent verification, durable AssetVersion, revision-bound passport, explicit acceptance, authorized download, full process restart, durable Studio readback. The first fence (signed ingress + typed queue conflict translation) passed its runtime baseline; this same lease is extended to the lifecycle path set below. Excludes PR #38's merged paths and all generated evidence (Truth files only via the official generator).",
-      "prerequisites": [],
-      "acceptance_criteria": [
-        "Real SQLite exact replay preserves one job; changed payload returns safe typed 409 without overwriting the original; distinct key creates a distinct job.",
-        "Signed authorization and cross-project non-enumeration remain intact. This fence alone is not lifecycle closure.",
-        "Signed POST /renders on the production composition root (real FastAPI lifespan, SQLite queue, revision store, production worker, canonical CommandBus, real FFmpeg, independent verifier; no direct service calls or fakes) admits exactly one job that pins its revision and yields a verified artifact.",
-        "Durable AssetVersion identity binds the exact persisted record (not a digest alone); the durable job result binds project/revision/asset/job/attempt/epoch/verification digest/provenance/transaction/artifact digest and the production PassportBuilder reconstructs the envelope from durable records with existing keyring.",
-        "Winning-attempt fencing and stale-worker races are proven with barriers/events (no sleeps); explicit Acceptance is a durable CAS transition with its refusal matrix; authorized download recomputes the digest from the opened fd and returns byte-identical bytes under the full auth matrix.",
-        "A full process-level restart (two independent subprocesses, same DB/storage, evidence manifest with PIDs and digests) reconstructs the same lifecycle; audio and audio-less inputs behave per contract with typed refusals; every adversarial case asserts HTTP/typed error plus durable state with no partial durable state.",
-        "No second queue, CommandBus, revision store, AssetVersion authority, passport renderer, outbox, causal graph, Acceptance DB or download implementation is introduced; no path outside this claim's exclusive_paths is modified."
-      ],
-      "evidence_required": [
-        "Clean focused baseline and before/after HTTP regression with durable SQLite rows.",
-        "Exact-path Board referee, lint/types, and required truth/Wave 9 gate results before delivery.",
-        "Per wave: exact pytest commands and observed outputs, the 8/11/9-case refusal matrices, barrier-based race transcripts, a two-process restart evidence manifest with PIDs and digests, and raw N=3 benchmark samples with fixture metadata (no p95 claim).",
-        "Final-SHA gates: ruff check/format, make types, version lockstep, board referee exit 0, python -m nexus_ai_agent.nagar --check, generated-docs consistency, focused+architecture+full tests, mutation campaign table with killed/survived/invalid/timeout/NA separated, Python 3.10/3.11/3.12 parity, and >=95% changed-branch coverage."
-      ],
-      "exclusive_paths": [
-        "src/nexus_ai_agent/api/studio.py",
-        "src/nexus_ai_agent/product/studio_submit.py",
-        "tests/integration/test_studio_routes_gaps.py",
-        "src/nexus_ai_agent/adapters/in_process_job_queue.py",
-        "src/nexus_ai_agent/adapters/studio_principal_auth.py",
-        "src/nexus_ai_agent/creative/artifact_download.py",
-        "src/nexus_ai_agent/creative/project_state/store.py",
-        "src/nexus_ai_agent/creative/render_jobs.py",
-        "src/nexus_ai_agent/creative/rendering/compiler.py",
-        "src/nexus_ai_agent/jobs/creative_passport.py",
-        "src/nexus_ai_agent/provenance/passport.py",
-        "tests/integration/test_in_process_job_queue.py",
-        "tests/integration/test_studio_lifecycle_closeout.py",
-        "tests/unit/test_rendering_audioless.py",
-        "src/nexus_ai_agent/api/app.py",
-        "src/nexus_ai_agent/provenance/outbox.py"
-      ],
-      "agent_branch": "arena/f11c6901-nexus-ai-agent",
-      "claimed_at": "2026-12-20T13:00:56Z",
-      "ttl_hours": 24,
-      "gates_owner": false,
-      "generation": 2,
-      "note": "",
-      "previous_release_reason": "auto-released by gc at 2026-12-20T13:00:56Z (stale active lease)"
-    },
     {
       "task": "feature-wiring-batch",
       "title": "PR#32 feature wiring batch",
@@ -10474,6 +10431,109 @@
       "gates_owner": false,
       "note": "",
       "generation": 2
+    },
+    {
+      "task": "nagar-workspace-file-capability-isolation",
+      "title": "S1: Dedicated workspace boundary and trusted file-operation capabilities",
+      "title_fa": "S1: مرز اختصاصی workspace و قابلیت‌های قابل اعتماد عملیات فایل",
+      "zone": "pr-backlog-security",
+      "priority": "P1",
+      "status": "active",
+      "scope": "Establish S1 workspace and file-tool trust boundary inside the 9 authorized exact paths (Option A-core delegation approved by owner): replace default '.' workspace root with dedicated 'data/workspace'; fail closed on missing/empty/unsafe workspace config without CWD fallback; remove process-global NEXUS_WORKSPACE_ROOT mutation in CLI startup/smoke; harden WorkspaceFilesystem with O_NONBLOCK/S_ISREG checks, bounded read_text/write_text/list_names limits, atomic staging+replace write_text, and sanitized errors without absolute path disclosure; add optional fail-closed PrincipalId/capability enforcement in ToolRegistry while keeping existing callers compatible. Excludes PR #39, PR #40, blob_store.py, Wave 9 regeneration, and F1/S4 redesign Extended (V5, generation 2, zero zone overlap expansion) to add src/nexus_ai_agent/orchestration/graph.py and src/nexus_ai_agent/agents/executor_agent.py for minimal S1.5 trusted PrincipalId/capability propagation and preservation of typed tool error_code/published/stage/retryable outcomes.",
+      "scope_fa": "ایجاد مرز اعتماد S1 برای workspace و ابزارهای فایل فقط در ۹ مسیر دقیق مجاز (Option A-core مورد تأیید مالک)، بدون دستکاری PR #39، PR #40، blob_store.py یا بازتولید Wave 9.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "Default workspace root is dedicated 'data/workspace' (settings.py, .env.example); file tools reject missing, empty, '.', '..', '/', symlinked, and CWD/app-root workspace configurations fail-closed without silent fallback.",
+        "CLI run_bot and smoke bind workspace_root instance-locally to ToolRegistry without mutating os.environ['NEXUS_WORKSPACE_ROOT'].",
+        "WorkspaceFilesystem uses O_NONBLOCK + S_ISREG on read_text/read_bytes/iter_bytes/hash_file, atomic staging+fsync+os.replace on write_text (with overwrite=False support and cleanup on failure), and explicit positive max_bytes/max_entries bounds.",
+        "Tool outputs and error messages do not disclose absolute server filesystem paths or raw internal exception text; unexpected errors are not misclassified as authorization failures and asyncio.CancelledError propagates.",
+        "ToolRegistry enforces operation-specific capabilities (file:read, file:write, file:list) and optional fail-closed PrincipalId authorization independently of confirmation without fabricating identity from user inputs.",
+        "Focused unit/integration/architecture tests pass with >=95% changed-branch coverage, ruff/mypy/board checks pass, and no PR #39/#40/blob_store/Wave9 files are modified."
+      ],
+      "evidence_required": [
+        "Exact Option A-core advisory multiset delta (+17, 0 removed) and passing tests/unit/test_agent_board.py.",
+        "Baseline vs candidate pytest, ruff check/format, mypy, and pure changed-branch coverage measurements.",
+        "Controlled local T01-T36 test evidence and Draft PR CI status (Wave 9 lock respected)."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/config/settings.py",
+        "src/nexus_ai_agent/tools/files.py",
+        "src/nexus_ai_agent/tools/filesystem_policy.py",
+        "src/nexus_ai_agent/tools/registry.py",
+        "src/nexus_ai_agent/cli.py",
+        ".env.example",
+        "tests/unit/test_tools_sandbox.py",
+        "tests/unit/test_filesystem_boundary.py",
+        "tests/unit/test_w5_filesystem_boundaries.py",
+        "src/nexus_ai_agent/orchestration/graph.py",
+        "src/nexus_ai_agent/agents/executor_agent.py",
+        "src/nexus_ai_agent/tools/system_shell.py",
+        "Dockerfile",
+        "koyeb.yaml",
+        "docs/audits/benchmarks/wave9_real_media_slice_8ab0bccd4aae.json",
+        "docs/audits/benchmarks/wave9_real_media_slice_2ac2d3d3b40f.json",
+        "docs/audits/benchmarks/wave9_real_media_slice_2ac2d3d3b40f.md",
+        "docs/README.md",
+        "docs/architecture/MODULE_MAP.md",
+        "docs/DECISION_LOG.md"
+      ],
+      "owner_hint": "ARENA-03",
+      "agent_branch": "arena/7170cd83-nexus-ai-agent",
+      "claimed_at": "2026-12-20T19:25:14Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 5,
+      "note": "Owner-approved Option A-core (4 files added to pr-backlog-security, +17 advisory overlaps, 0 removed). V5 generation 2 adds orchestration/graph.py and agents/executor_agent.py (already inside pr-backlog-security, +0 zone overlaps). Wave9 regeneration locked (FALSE). | V7-A2 gen 3: owner-authorized narrow expansion adding system_shell.py, Dockerfile, koyeb.yaml (zero active claim conflicts). | V8 gen 4: conditionally authorized genuine Wave 9 pre-merge evidence pair for 2ac2d3d3b40f via official scripts/benchmark_wave9_real_media_slice.py --require-clean (OPTION_F unchanged). | V9 gen 5: owner-authorized narrow expansion adding docs/architecture/MODULE_MAP.md (R36) and docs/DECISION_LOG.md (D-0054) per AGENTS.md §7; zero active claim conflicts."
+    },
+    {
+      "task": "nagar-timeline-trim-studio-lifecycle",
+      "title": "Studio timeline.trim lifecycle: signed admission and durable replay",
+      "title_fa": "چرخهٔ timeline.trim استودیو: پذیرش امضاشده و بازپخش پایدار",
+      "zone": "pr-backlog-studio",
+      "priority": "P1",
+      "status": "active",
+      "scope": "Full NAGAR ONE timeline.trim Studio lifecycle on one lease: signed HTTP admission, principal authorization, immutable revision, idempotent durable queue, winning attempt, canonical CommandBus, real FFmpeg worker, independent verification, durable AssetVersion, revision-bound passport, explicit acceptance, authorized download, full process restart, durable Studio readback. The first fence (signed ingress + typed queue conflict translation) passed its runtime baseline; this same lease is extended to the lifecycle path set below. Excludes PR #38's merged paths and all generated evidence (Truth files only via the official generator).",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "Real SQLite exact replay preserves one job; changed payload returns safe typed 409 without overwriting the original; distinct key creates a distinct job.",
+        "Signed authorization and cross-project non-enumeration remain intact. This fence alone is not lifecycle closure.",
+        "Signed POST /renders on the production composition root (real FastAPI lifespan, SQLite queue, revision store, production worker, canonical CommandBus, real FFmpeg, independent verifier; no direct service calls or fakes) admits exactly one job that pins its revision and yields a verified artifact.",
+        "Durable AssetVersion identity binds the exact persisted record (not a digest alone); the durable job result binds project/revision/asset/job/attempt/epoch/verification digest/provenance/transaction/artifact digest and the production PassportBuilder reconstructs the envelope from durable records with existing keyring.",
+        "Winning-attempt fencing and stale-worker races are proven with barriers/events (no sleeps); explicit Acceptance is a durable CAS transition with its refusal matrix; authorized download recomputes the digest from the opened fd and returns byte-identical bytes under the full auth matrix.",
+        "A full process-level restart (two independent subprocesses, same DB/storage, evidence manifest with PIDs and digests) reconstructs the same lifecycle; audio and audio-less inputs behave per contract with typed refusals; every adversarial case asserts HTTP/typed error plus durable state with no partial durable state.",
+        "No second queue, CommandBus, revision store, AssetVersion authority, passport renderer, outbox, causal graph, Acceptance DB or download implementation is introduced; no path outside this claim's exclusive_paths is modified."
+      ],
+      "evidence_required": [
+        "Clean focused baseline and before/after HTTP regression with durable SQLite rows.",
+        "Exact-path Board referee, lint/types, and required truth/Wave 9 gate results before delivery.",
+        "Per wave: exact pytest commands and observed outputs, the 8/11/9-case refusal matrices, barrier-based race transcripts, a two-process restart evidence manifest with PIDs and digests, and raw N=3 benchmark samples with fixture metadata (no p95 claim).",
+        "Final-SHA gates: ruff check/format, make types, version lockstep, board referee exit 0, python -m nexus_ai_agent.nagar --check, generated-docs consistency, focused+architecture+full tests, mutation campaign table with killed/survived/invalid/timeout/NA separated, Python 3.10/3.11/3.12 parity, and >=95% changed-branch coverage."
+      ],
+      "exclusive_paths": [
+        "src/nexus_ai_agent/api/studio.py",
+        "src/nexus_ai_agent/product/studio_submit.py",
+        "tests/integration/test_studio_routes_gaps.py",
+        "src/nexus_ai_agent/adapters/in_process_job_queue.py",
+        "src/nexus_ai_agent/adapters/studio_principal_auth.py",
+        "src/nexus_ai_agent/creative/artifact_download.py",
+        "src/nexus_ai_agent/creative/project_state/store.py",
+        "src/nexus_ai_agent/creative/render_jobs.py",
+        "src/nexus_ai_agent/creative/rendering/compiler.py",
+        "src/nexus_ai_agent/jobs/creative_passport.py",
+        "src/nexus_ai_agent/provenance/passport.py",
+        "tests/integration/test_in_process_job_queue.py",
+        "tests/integration/test_studio_lifecycle_closeout.py",
+        "tests/unit/test_rendering_audioless.py",
+        "src/nexus_ai_agent/api/app.py",
+        "src/nexus_ai_agent/provenance/outbox.py"
+      ],
+      "agent_branch": "arena/f11c6901-nexus-ai-agent",
+      "claimed_at": "2026-12-20T13:00:56Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "generation": 2,
+      "note": "",
+      "previous_release_reason": "auto-released by gc at 2026-12-20T13:00:56Z (stale active lease)"
     }
   ],
   "deferred_log": [
