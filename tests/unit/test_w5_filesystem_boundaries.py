@@ -146,7 +146,10 @@ def test_leaf_open_failure_is_typed_and_never_overwrites(
     original_open = os.open
 
     def failing_open(path, *args, **kwargs):
-        if path == "file" and kwargs.get("dir_fd") is not None:
+        is_target = path == "file" or (
+            method == "write_text" and isinstance(path, str) and path.startswith(".staging-")
+        )
+        if is_target and kwargs.get("dir_fd") is not None:
             raise OSError(errno.EACCES, "injected")
         return original_open(path, *args, **kwargs)
 
@@ -159,6 +162,7 @@ def test_leaf_open_failure_is_typed_and_never_overwrites(
         else:
             getattr(fs, method)("file")
     assert (tmp_path / "file").read_bytes() == b"original"
+    assert not list(tmp_path.glob(".staging-*"))
 
 
 @pytest.mark.parametrize("method", ["read_bytes", "iter_bytes", "hash_file"])
@@ -425,3 +429,187 @@ def test_failed_directory_listing_is_typed(tmp_path: Path) -> None:
     with pytest.raises(FilesystemBoundaryError, match="directory could not be opened"):
         fs.list_names("file")
     assert (tmp_path / "file").read_bytes() == b"unchanged"
+
+
+def test_atomic_write_text_and_bounded_reads_and_listings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_ai_agent.tools.filesystem_policy import ContentLimitExceeded
+
+    fs = WorkspaceFilesystem(tmp_path)
+    # Encoding failure never destroys an existing valid file
+    fs.write_text("note.txt", "original")
+    with pytest.raises(FilesystemBoundaryError, match="could not be written"):
+        fs.write_text("note.txt", "snowman \u2603", encoding="ascii")
+    assert fs.read_text("note.txt") == "original"
+
+    # Invalid args and limits
+    with pytest.raises(FilesystemBoundaryError, match="content must be a string"):
+        fs.write_text("note.txt", b"bytes")  # type: ignore[arg-type]
+    with pytest.raises(FilesystemBoundaryError, match="overwrite must be a boolean"):
+        fs.write_text("note.txt", "x", overwrite="yes")  # type: ignore[arg-type]
+    for bad in (0, -1, True):
+        with pytest.raises(FilesystemBoundaryError, match="max_bytes"):
+            fs.read_text("note.txt", max_bytes=bad)
+        with pytest.raises(FilesystemBoundaryError, match="max_bytes"):
+            fs.write_text("note.txt", "x", max_bytes=bad)
+        with pytest.raises(FilesystemBoundaryError, match="max_entries"):
+            fs.list_names(".", max_entries=bad)
+
+    # Size limit enforced before touching disk
+    with pytest.raises(ContentLimitExceeded):
+        fs.write_text("note.txt", "123456", max_bytes=5)
+    assert fs.read_text("note.txt") == "original"
+
+    # overwrite=False creates new file and refuses existing file
+    fs.write_text("created.txt", "fresh", overwrite=False)
+    assert fs.read_text("created.txt") == "fresh"
+    with pytest.raises(FilesystemBoundaryError, match="already exists"):
+        fs.write_text("created.txt", "overwrite", overwrite=False)
+    assert fs.read_text("created.txt") == "fresh"
+    assert not list(tmp_path.glob(".staging-*"))
+
+    # os.replace failure leaves original untouched and cleans up staging
+    monkeypatch.setattr(policy.os, "replace", Mock(side_effect=OSError(errno.ENOSPC, "full")))
+    with pytest.raises(FilesystemBoundaryError, match="could not be written"):
+        fs.write_text("note.txt", "replacement")
+    assert fs.read_text("note.txt") == "original"
+    assert not list(tmp_path.glob(".staging-*"))
+
+    # Staging cleanup failure during replace error does not mask the original error
+    real_unlink = os.unlink
+
+    def failing_unlink(path, *args, **kwargs):
+        if isinstance(path, str) and path.startswith(".staging-"):
+            raise OSError(errno.EIO, "unlink failed")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(policy.os, "unlink", failing_unlink)
+    with pytest.raises(FilesystemBoundaryError, match="could not be written"):
+        fs.write_text("note.txt", "replacement2")
+    assert fs.read_text("note.txt") == "original"
+    monkeypatch.undo()
+
+    # read_text rejects directories, FIFOs, and enforces max_bytes
+    (tmp_path / "subdir").mkdir()
+    with pytest.raises(FilesystemBoundaryError, match="not a regular file"):
+        fs.read_text("subdir")
+    os.mkfifo(tmp_path / "pipe")
+    with pytest.raises(FilesystemBoundaryError, match="not a regular file"):
+        fs.read_text("pipe")
+    assert fs.read_text("created.txt", max_bytes=5) == "fresh"
+    with pytest.raises(ContentLimitExceeded):
+        fs.read_text("created.txt", max_bytes=4)
+
+    # list_names enforces max_entries during scandir
+    assert len(fs.list_names(".", max_entries=10)) >= 4
+    with pytest.raises(ContentLimitExceeded):
+        fs.list_names(".", max_entries=2)
+
+
+def test_post_publish_durability_failures_are_distinguished_from_pre_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nexus_ai_agent.tools.filesystem_policy import PostPublishDurabilityError
+
+    fs = WorkspaceFilesystem(tmp_path)
+    fs.write_text("target.txt", "original")
+
+    # 1. overwrite=True: os.replace succeeds, then directory fsync fails
+    monkeypatch.setattr(
+        policy.WorkspaceFilesystem,
+        "_fsync_dir_fd",
+        staticmethod(Mock(side_effect=OSError(errno.EIO, "dir fsync failed"))),
+    )
+    with pytest.raises(PostPublishDurabilityError) as caught_replace:
+        fs.write_text("target.txt", "new-overwrite", overwrite=True)
+    assert caught_replace.value.published is True
+    assert caught_replace.value.stage == "dir_fsync"
+    assert caught_replace.value.published_path == tmp_path / "target.txt"
+    assert fs.read_text("target.txt") == "new-overwrite"
+    monkeypatch.undo()
+
+    # 2. overwrite=False: os.link succeeds, then staging unlink fails
+    real_unlink = os.unlink
+
+    def fail_staging_unlink(path, *args, **kwargs):
+        if isinstance(path, str) and path.startswith(".staging-"):
+            raise OSError(errno.EIO, "staging unlink failed")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(policy.os, "unlink", fail_staging_unlink)
+    with pytest.raises(PostPublishDurabilityError) as caught_link:
+        fs.write_text("linked.txt", "new-linked", overwrite=False)
+    assert caught_link.value.published is True
+    assert caught_link.value.stage == "staging_unlink"
+    assert caught_link.value.published_path == tmp_path / "linked.txt"
+    assert fs.read_text("linked.txt") == "new-linked"
+    monkeypatch.undo()
+
+    # 3. Pre-publish failure (os.replace fails) is NOT PostPublishDurabilityError
+    monkeypatch.setattr(policy.os, "replace", Mock(side_effect=OSError(errno.ENOSPC, "full")))
+    with pytest.raises(FilesystemBoundaryError) as caught_pre:
+        fs.write_text("target.txt", "should-not-publish", overwrite=True)
+    assert not isinstance(caught_pre.value, PostPublishDurabilityError)
+    assert fs.read_text("target.txt") == "new-overwrite"
+    monkeypatch.undo()
+
+    # 4. Strict root fd validation catches wrong UID, permissive mode, and inode swap
+    strict_dir = tmp_path / "strict"
+    strict_dir.mkdir(mode=0o700)
+    info = strict_dir.stat()
+    strict_fs = WorkspaceFilesystem(
+        strict_dir,
+        expected_root_identity=(info.st_dev, info.st_ino),
+        expected_uid=info.st_uid,
+        reject_writable_mode=True,
+        reject_symlink_ancestors=True,
+    )
+    fd = strict_fs._root_fd()
+    os.close(fd)
+
+    wrong_uid_fs = WorkspaceFilesystem(strict_dir, expected_uid=info.st_uid + 1)
+    with pytest.raises(FilesystemBoundaryError, match="unexpected user"):
+        wrong_uid_fs._root_fd()
+
+    strict_dir.chmod(0o775)
+    with pytest.raises(FilesystemBoundaryError, match="too permissive"):
+        strict_fs._root_fd()
+    strict_dir.chmod(0o700)
+
+    wrong_inode_fs = WorkspaceFilesystem(
+        strict_dir, expected_root_identity=(info.st_dev, info.st_ino + 1)
+    )
+    with pytest.raises(FilesystemBoundaryError, match="changed since validation"):
+        wrong_inode_fs._root_fd()
+
+    # Mid-walk open failure in _open_root_no_symlink_ancestors closes fd cleanly
+    real_open_dir = policy._open_directory
+    opened_fds: list[int] = []
+
+    def tracking_open_dir(name, *, dir_fd=None):
+        if name == strict_dir.name:
+            raise OSError(errno.ELOOP, "swapped to symlink")
+        fd_val = real_open_dir(name, dir_fd=dir_fd)
+        opened_fds.append(fd_val)
+        return fd_val
+
+    monkeypatch.setattr(policy, "_open_directory", tracking_open_dir)
+    with pytest.raises(FilesystemBoundaryError, match="opened safely"):
+        strict_fs._root_fd()
+    with pytest.raises(OSError):
+        os.fstat(opened_fds[-1])
+    monkeypatch.setattr(policy, "_open_directory", real_open_dir)
+
+    # _validate_opened_root_fd rejects non-directory fstat mode
+    import stat as stat_mod
+
+    real_fstat = os.fstat
+    monkeypatch.setattr(
+        policy.os,
+        "fstat",
+        lambda fd: os.stat_result((stat_mod.S_IFREG | 0o600, *real_fstat(fd)[1:])),
+    )
+    with pytest.raises(FilesystemBoundaryError, match="not a directory"):
+        strict_fs._validate_opened_root_fd(0)
+    monkeypatch.setattr(policy.os, "fstat", real_fstat)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
+from collections.abc import Set as AbstractSet
 from typing import Any, Literal, cast
 
 from langgraph.graph import END, START, StateGraph
@@ -8,6 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from nexus_ai_agent.agents.gemma_agent import GemmaAgent
 from nexus_ai_agent.agents.phi_agent import PhiAgent
 from nexus_ai_agent.agents.qwen_agent import QwenAgent
+from nexus_ai_agent.application.principal import PrincipalId
 from nexus_ai_agent.config.settings import get_settings
 from nexus_ai_agent.llm.fake_llm import FakeLLMProvider
 from nexus_ai_agent.llm.provider import LLMProvider
@@ -124,6 +126,9 @@ async def _planner_agent(
 async def _executor_agent(
     state: NexusState,
     tool_registry: ToolRegistry | None = None,
+    *,
+    principal: PrincipalId | None = None,
+    granted_capabilities: AbstractSet[str] | None = None,
 ) -> NexusState:
     task = state.get("current_task") or {}
     steps = task.get("steps", [])
@@ -160,7 +165,16 @@ async def _executor_agent(
         confirmed = first_pending.pop("confirmed", None) is True
         policy = {"confirmed": True} if confirmed else None
         try:
-            res = await tool_registry.run(tool_name, tool_inputs, policy=policy)
+            if principal is not None or granted_capabilities is not None:
+                res = await tool_registry.run(
+                    tool_name,
+                    tool_inputs,
+                    policy=policy,
+                    principal=principal,
+                    granted_capabilities=granted_capabilities,
+                )
+            else:
+                res = await tool_registry.run(tool_name, tool_inputs, policy=policy)
             if res.get("needs_confirmation"):
                 # The registry's GUARDED refusal has no "success" key.  The
                 # tool body did not run, so never emit an "executed" claim.
@@ -176,7 +190,19 @@ async def _executor_agent(
                 "output": output_text,
             }
             if not is_success:
-                tool_result["error_code"] = "tool_failure"
+                error_code = res.get("error_code") or "tool_failure"
+                tool_result["error_code"] = error_code
+                if res.get("published") is True:
+                    tool_result["published"] = True
+                    tool_result["retryable"] = False
+                    if "stage" in res:
+                        tool_result["stage"] = res["stage"]
+                elif res.get("reconcile_required") is True:
+                    tool_result["published"] = None
+                    tool_result["retryable"] = False
+                    tool_result["reconcile_required"] = True
+                    if "stage" in res:
+                        tool_result["stage"] = res["stage"]
             state["tool_results"] = state.get("tool_results", []) + [tool_result]
             if is_success:
                 state["response"] = output_text or f"Tool {tool_name} executed."
@@ -187,7 +213,7 @@ async def _executor_agent(
                     or output_text
                     or f"Tool {tool_name} did not complete successfully."
                 )
-                state["error"] = f"tool_failure: {state['response']}"
+                state["error"] = f"{tool_result['error_code']}: {state['response']}"
         except Exception as e:  # noqa: BLE001 - command boundary reports failures
             first_pending["status"] = "failed"
             state["tool_results"] = state.get("tool_results", []) + [
@@ -348,6 +374,10 @@ def compile_graph(
     checkpointer: Any,
     long_term_memory: LongTermMemory,
     tool_registry: ToolRegistry,
+    *,
+    authorization_provider: (
+        Callable[[NexusState], tuple[PrincipalId | None, AbstractSet[str] | None]] | None
+    ) = None,
 ) -> Any:
     _ = tool_registry  # tool wiring is used by executor/planner in later phases
 
@@ -400,7 +430,41 @@ def compile_graph(
         return "gemma_agent"
 
     async def executor_agent_node(state: NexusState) -> NexusState:
-        return await _executor_agent(state, tool_registry=tool_registry)
+        principal: PrincipalId | None = None
+        granted_capabilities: AbstractSet[str] | None = None
+        if authorization_provider is not None:
+            try:
+                provided = authorization_provider(state)
+                if not isinstance(provided, tuple) or len(provided) != 2:
+                    raise TypeError("authorization_provider must return a 2-tuple")
+                principal, granted_capabilities = provided
+            except Exception:  # noqa: BLE001 - fail closed without leaking backend details
+                task = state.get("current_task") or {}
+                steps = task.get("steps", [])
+                pending = next((s for s in steps if s.get("status") == "pending"), None)
+                if pending is not None:
+                    pending["status"] = "failed"
+                message = "Authorization check failed."
+                state["tool_results"] = state.get("tool_results", []) + [
+                    {
+                        "step_id": pending.get("id") if pending is not None else None,
+                        "tool": pending.get("tool") if pending is not None else None,
+                        "success": False,
+                        "error_code": "authorization_error",
+                        "output": message,
+                        "error": message,
+                    }
+                ]
+                state["error"] = f"authorization_error: {message}"
+                state["response"] = message
+                state["current_task"] = task
+                return state
+        return await _executor_agent(
+            state,
+            tool_registry=tool_registry,
+            principal=principal,
+            granted_capabilities=granted_capabilities,
+        )
 
     async def memory_writer_node(state: NexusState) -> NexusState:
         return await _memory_writer(state, long_term_memory=long_term_memory)
