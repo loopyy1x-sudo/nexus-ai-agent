@@ -89,6 +89,10 @@ class ExecutorAgent(BaseAgent):
             if result.get("published") is True:
                 failure_entry["published"] = True
                 failure_entry["retryable"] = False
+            elif result.get("reconcile_required") is True:
+                failure_entry["published"] = None
+                failure_entry["retryable"] = False
+                failure_entry["reconcile_required"] = True
             state["error"] = f"{error_code}: {failure}"
             state["tool_results"] = state.get("tool_results", []) + [failure_entry]
             # Never retain a prior response or emit "Done." for a failed tool.

@@ -197,6 +197,12 @@ async def _executor_agent(
                     tool_result["retryable"] = False
                     if "stage" in res:
                         tool_result["stage"] = res["stage"]
+                elif res.get("reconcile_required") is True:
+                    tool_result["published"] = None
+                    tool_result["retryable"] = False
+                    tool_result["reconcile_required"] = True
+                    if "stage" in res:
+                        tool_result["stage"] = res["stage"]
             state["tool_results"] = state.get("tool_results", []) + [tool_result]
             if is_success:
                 state["response"] = output_text or f"Tool {tool_name} executed."

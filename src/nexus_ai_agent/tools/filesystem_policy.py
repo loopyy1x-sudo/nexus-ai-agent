@@ -31,6 +31,10 @@ from typing import BinaryIO
 class FilesystemBoundaryError(ValueError):
     """A path cannot be proven to remain inside the configured root."""
 
+    def __init__(self, message: str = "", *, error_code: str | None = None) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
 
 class FilesystemIntegrityError(FilesystemBoundaryError):
     """A publication candidate or destination failed integrity checks."""
@@ -54,10 +58,58 @@ class PostPublishDurabilityError(FilesystemBoundaryError):
         stage: str,
         published_path: Path | None = None,
     ) -> None:
-        super().__init__(message)
+        super().__init__(message, error_code="post_publish_durability_error")
         self.published = True
         self.stage = stage
         self.published_path = published_path
+
+
+class PublicationOutcomeUnknownError(FilesystemBoundaryError):
+    """An atomic publish syscall failed ambiguously; outcome cannot be proven.
+
+    Callers must NOT blindly retry or assume the destination remained untouched.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        stage: str,
+        published_path: Path | None = None,
+    ) -> None:
+        super().__init__(message, error_code="publication_outcome_unknown")
+        self.published: bool | None = None
+        self.reconcile_required = True
+        self.retryable = False
+        self.stage = stage
+        self.published_path = published_path
+
+
+_AMBIGUOUS_PUBLISH_ERRNOS = frozenset(
+    code for name in ("EIO", "ESTALE", "EINTR") if (code := getattr(errno, name, None)) is not None
+)
+_UNSUPPORTED_LINK_ERRNOS = frozenset(
+    code
+    for name in ("EOPNOTSUPP", "ENOTSUP", "ENOSYS")
+    if (code := getattr(errno, name, None)) is not None
+)
+
+
+def _classify_publish_errno(err_no: int | None) -> str:
+    """Classify non-ambiguous atomic publish errnos without conflating EPERM."""
+    if err_no == errno.EEXIST:
+        return "already_exists"
+    if err_no in _UNSUPPORTED_LINK_ERRNOS:
+        return "unsupported_operation"
+    if err_no == errno.EXDEV:
+        return "cross_device_link"
+    if err_no == errno.EROFS:
+        return "read_only_filesystem"
+    if err_no in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        return "quota_exceeded"
+    if err_no in (errno.EACCES, errno.EPERM):
+        return "permission_denied"
+    return "filesystem_error"
 
 
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -367,18 +419,32 @@ class WorkspaceFilesystem:
                     ) from exc
                 staging_unlinked = False
                 published = False
+                outcome_unknown = False
                 try:
                     with os.fdopen(staging_fd, "wb") as handle:
                         handle.write(data)
                         handle.flush()
                         os.fsync(handle.fileno())
                     if overwrite:
-                        os.replace(
-                            staging_name,
-                            name,
-                            src_dir_fd=parent_fd,
-                            dst_dir_fd=parent_fd,
-                        )
+                        try:
+                            os.replace(
+                                staging_name,
+                                name,
+                                src_dir_fd=parent_fd,
+                                dst_dir_fd=parent_fd,
+                            )
+                        except OSError as exc:
+                            if exc.errno in _AMBIGUOUS_PUBLISH_ERRNOS:
+                                outcome_unknown = True
+                                raise PublicationOutcomeUnknownError(
+                                    "atomic replace outcome is unknown",
+                                    stage="replace",
+                                    published_path=resolved,
+                                ) from exc
+                            raise FilesystemBoundaryError(
+                                "file could not be written",
+                                error_code=_classify_publish_errno(exc.errno),
+                            ) from exc
                         published = True
                         staging_unlinked = True
                     else:
@@ -391,7 +457,21 @@ class WorkspaceFilesystem:
                                 follow_symlinks=False,
                             )
                         except FileExistsError as exc:
-                            raise FilesystemBoundaryError("file already exists") from exc
+                            raise FilesystemBoundaryError(
+                                "file already exists", error_code="already_exists"
+                            ) from exc
+                        except OSError as exc:
+                            if exc.errno in _AMBIGUOUS_PUBLISH_ERRNOS:
+                                outcome_unknown = True
+                                raise PublicationOutcomeUnknownError(
+                                    "atomic no-replace link outcome is unknown",
+                                    stage="link",
+                                    published_path=resolved,
+                                ) from exc
+                            raise FilesystemBoundaryError(
+                                "atomic no-replace link failed",
+                                error_code=_classify_publish_errno(exc.errno),
+                            ) from exc
                         published = True
                         try:
                             os.unlink(staging_name, dir_fd=parent_fd)
@@ -410,10 +490,10 @@ class WorkspaceFilesystem:
                             stage="dir_fsync",
                             published_path=resolved,
                         ) from exc
-                except PostPublishDurabilityError:
+                except (PostPublishDurabilityError, PublicationOutcomeUnknownError):
                     raise
                 except BaseException:
-                    if not staging_unlinked and not published:
+                    if not staging_unlinked and not published and not outcome_unknown:
                         try:
                             os.unlink(staging_name, dir_fd=parent_fd)
                         except OSError:

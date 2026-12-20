@@ -827,3 +827,215 @@ async def test_s1_5_graph_and_executor_principal_propagation_and_durability(
     assert g_ok["tool_results"][0]["success"] is True
     assert g_ok["response"] == "سلام نگار"
     assert g_deny["tool_results"][0]["error_code"] == "permission_denied"
+
+
+@pytest.mark.asyncio
+async def test_v7_a1_f01_missing_or_invalid_grants_fail_closed(tmp_path: Path) -> None:
+    """F01/A01-A24: valid principal without explicit set grants is denied."""
+    ws = tmp_path / "ws"
+    ws.mkdir(mode=0o700)
+    (ws / "secret.txt").write_text("secret-payload", encoding="utf-8")
+
+    alice = PrincipalId.new()
+    bob = PrincipalId.new()
+    registry = ToolRegistry(workspace_root=ws, require_authorization=True)
+    registry.register(ReadFileTool())
+    registry.register(WriteFileTool())
+    registry.register(ListDirTool())
+
+    # A04: valid principal with granted_capabilities=None MUST fail closed
+    for tool_name, payload, policy in (
+        ("read_file", {"path": "secret.txt"}, None),
+        ("write_file", {"path": "pwn.txt", "content": "nope"}, {"confirmed": True}),
+        ("list_dir", {"path": "."}, None),
+    ):
+        res = await registry.run(
+            tool_name,
+            payload,
+            policy=policy,
+            principal=alice,
+            granted_capabilities=None,
+        )
+        assert res["success"] is False
+        assert res["error_code"] == "permission_denied"
+    assert not (ws / "pwn.txt").exists()
+
+    # A15: string/bytes/list/dict capability representations MUST fail closed (no substring match)
+    for bad_caps in (
+        "file:read_and_write",
+        b"file:read",
+        ["file:read"],
+        {"file:read": True},
+        42,
+    ):
+        res = await registry.run(
+            "read_file",
+            {"path": "secret.txt"},
+            principal=alice,
+            granted_capabilities=bad_caps,  # type: ignore[arg-type]
+        )
+        assert res["success"] is False
+        assert res["error_code"] == "permission_denied"
+
+    # A03: no principal with valid-looking grants denied in protected mode
+    no_p = await registry.run(
+        "read_file",
+        {"path": "secret.txt"},
+        principal=None,
+        granted_capabilities=frozenset({CAPABILITY_FILE_READ}),
+    )
+    assert no_p["error_code"] == "authorization_required"
+
+    # A05/A06/A10/A11/A12/A13: exact set matching + disjoint concurrent principals
+    assert (
+        await registry.run(
+            "read_file", {"path": "secret.txt"}, principal=alice, granted_capabilities=set()
+        )
+    )["error_code"] == "permission_denied"
+    assert (
+        await registry.run(
+            "read_file",
+            {"path": "secret.txt"},
+            principal=alice,
+            granted_capabilities={"unrelated:cap"},
+        )
+    )["error_code"] == "permission_denied"
+    assert (
+        await registry.run(
+            "read_file",
+            {"path": "secret.txt"},
+            principal=alice,
+            granted_capabilities={CAPABILITY_FILE_LIST},
+        )
+    )["error_code"] == "permission_denied"
+
+    r_ok, w_deny, r_deny, w_ok = await asyncio.gather(
+        registry.run(
+            "read_file",
+            {"path": "secret.txt"},
+            principal=alice,
+            granted_capabilities={CAPABILITY_FILE_READ},
+        ),
+        registry.run(
+            "write_file",
+            {"path": "denied.txt", "content": "x"},
+            policy={"confirmed": True},
+            principal=alice,
+            granted_capabilities={CAPABILITY_FILE_READ},
+        ),
+        registry.run(
+            "read_file",
+            {"path": "secret.txt"},
+            principal=bob,
+            granted_capabilities={CAPABILITY_FILE_WRITE},
+        ),
+        registry.run(
+            "write_file",
+            {"path": "bob.txt", "content": "ok"},
+            policy={"confirmed": True},
+            principal=bob,
+            granted_capabilities={CAPABILITY_FILE_WRITE},
+        ),
+    )
+    assert r_ok["success"] is True and r_ok["output"] == "secret-payload"
+    assert w_deny["error_code"] == "permission_denied"
+    assert r_deny["error_code"] == "permission_denied"
+    assert w_ok["success"] is True
+    assert not (ws / "denied.txt").exists()
+    assert (ws / "bob.txt").read_text(encoding="utf-8") == "ok"
+
+
+@pytest.mark.asyncio
+async def test_v7_a1_f03_f04_typed_errors_and_publish_outcomes(tmp_path: Path) -> None:
+    """F03/F04: message-independent error codes + distinct errno & unknown-outcome."""
+    import errno
+    from unittest.mock import patch
+
+    from nexus_ai_agent.agents.executor_agent import ExecutorAgent
+    from nexus_ai_agent.llm.fake_llm import FakeLLMProvider
+    from nexus_ai_agent.tools.files import _format_tool_error
+    from nexus_ai_agent.tools.filesystem_policy import (
+        FilesystemBoundaryError,
+        PublicationOutcomeUnknownError,
+    )
+
+    # F03: typed error_code wins regardless of message text
+    assert (
+        _format_tool_error(
+            FilesystemBoundaryError("reworded message", error_code="already_exists")
+        )["error_code"]
+        == "already_exists"
+    )
+    assert (
+        _format_tool_error(
+            FilesystemBoundaryError("different text", error_code="path_outside_workspace")
+        )["error_code"]
+        == "path_outside_workspace"
+    )
+    unk = _format_tool_error(PublicationOutcomeUnknownError("ambiguous", stage="replace"))
+    assert unk["error_code"] == "publication_outcome_unknown"
+    assert unk["published"] is None
+    assert unk["retryable"] is False
+    assert unk["reconcile_required"] is True
+
+    # F04: os.link errno classification (no EPERM conflation with EOPNOTSUPP)
+    ws = tmp_path / "ws"
+    ws.mkdir(mode=0o700)
+    alice = PrincipalId.new()
+    registry = ToolRegistry(workspace_root=ws, require_authorization=True)
+    registry.register(WriteFileTool())
+
+    for err_no, expected_code in (
+        (errno.EOPNOTSUPP, "unsupported_operation"),
+        (errno.EXDEV, "cross_device_link"),
+        (errno.EROFS, "read_only_filesystem"),
+        (errno.ENOSPC, "quota_exceeded"),
+        (errno.EPERM, "permission_denied"),
+        (errno.EACCES, "permission_denied"),
+    ):
+        with patch(
+            "nexus_ai_agent.tools.filesystem_policy.os.link",
+            side_effect=OSError(err_no, "simulated"),
+        ):
+            res = await registry.run(
+                "write_file",
+                {"path": f"e_{err_no}.txt", "content": "x", "overwrite": False},
+                policy={"confirmed": True},
+                principal=alice,
+                granted_capabilities={CAPABILITY_FILE_WRITE},
+            )
+        assert res["success"] is False
+        assert res["error_code"] == expected_code
+
+    # Unknown outcome on os.replace(EIO) propagates through ExecutorAgent with staging preserved
+    before_staging = {p.name for p in ws.iterdir() if p.name.startswith(".staging-")}
+    agent = ExecutorAgent(llm=FakeLLMProvider(), registry=registry)
+    with patch(
+        "nexus_ai_agent.tools.filesystem_policy.os.replace",
+        side_effect=OSError(errno.EIO, "i/o fault"),
+    ):
+        out = await agent.run(
+            {
+                "current_task": {
+                    "steps": [
+                        {
+                            "id": "s1",
+                            "status": "pending",
+                            "tool": "write_file",
+                            "inputs": {"path": "u.txt", "content": "x", "overwrite": True},
+                            "confirmed": True,
+                        }
+                    ]
+                },
+                "tool_results": [],
+            },
+            principal=alice,
+            granted_capabilities={CAPABILITY_FILE_WRITE},
+        )
+    tr = out["tool_results"][0]
+    assert tr["error_code"] == "publication_outcome_unknown"
+    assert tr["published"] is None
+    assert tr["retryable"] is False
+    assert tr["reconcile_required"] is True
+    after_staging = {p.name for p in ws.iterdir() if p.name.startswith(".staging-")}
+    assert len(after_staging - before_staging) == 1

@@ -85,9 +85,24 @@ class ToolRegistry:
         capability_to_check = (
             str(required_capability) if required_capability is not None else tool.name
         )
-        if required_capability is not None and (
-            granted_capabilities is not None and required_capability not in granted_capabilities
-        ):
+        if granted_capabilities is not None:
+            if isinstance(
+                cast(Any, granted_capabilities), (str, bytes, bytearray)
+            ) or not isinstance(cast(Any, granted_capabilities), AbstractSet):
+                return {
+                    "success": False,
+                    "output": "",
+                    "error": "Invalid capability grants.",
+                    "error_code": "permission_denied",
+                }
+            if required_capability is not None and required_capability not in granted_capabilities:
+                return {
+                    "success": False,
+                    "output": "",
+                    "error": "Operation is not authorized.",
+                    "error_code": "permission_denied",
+                }
+        elif required_capability is not None and self._authorizer is None:
             return {
                 "success": False,
                 "output": "",

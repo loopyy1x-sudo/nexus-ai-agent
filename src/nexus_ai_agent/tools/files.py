@@ -16,6 +16,7 @@ from nexus_ai_agent.tools.filesystem_policy import (
     FilesystemBoundaryError,
     FilesystemIntegrityError,
     PostPublishDurabilityError,
+    PublicationOutcomeUnknownError,
     WorkspaceFilesystem,
     _open_directory,
 )
@@ -303,6 +304,23 @@ def _classify_os_error(exc: OSError) -> tuple[str, str]:
     return "filesystem_error", "Filesystem operation failed."
 
 
+_TYPED_ERROR_MESSAGES: Final[dict[str, str]] = {
+    "already_exists": "File already exists.",
+    "unsupported_operation": "Atomic no-replace operation is unsupported on this filesystem.",
+    "cross_device_link": "Cross-device atomic publication is not supported.",
+    "read_only_filesystem": "Filesystem is read-only.",
+    "quota_exceeded": "Filesystem storage quota or space exceeded.",
+    "permission_denied": "Permission denied.",
+    "invalid_input": "Invalid path or input.",
+    "path_outside_workspace": "Path is outside the authorized workspace policy.",
+    "unsupported_platform": "Secure filesystem operations are unavailable on this platform.",
+    "workspace_unavailable": "Workspace directory is unavailable.",
+    "workspace_identity_changed": "Workspace root changed since validation.",
+    "workspace_invalid_config": "Workspace root configuration is invalid or unsafe.",
+    "filesystem_error": "Filesystem operation failed.",
+}
+
+
 def _format_tool_error(exc: Exception) -> dict[str, object]:
     """Return a typed, privacy-preserving tool failure without absolute paths."""
     if isinstance(exc, WorkspaceConfigurationError):
@@ -319,6 +337,17 @@ def _format_tool_error(exc: Exception) -> dict[str, object]:
             "output": "",
             "error": "Workspace root configuration is invalid or unsafe.",
             "error_code": "workspace_invalid_config",
+        }
+    if isinstance(exc, PublicationOutcomeUnknownError):
+        return {
+            "success": False,
+            "output": "",
+            "error": "Atomic publication outcome is unknown; reconciliation is required.",
+            "error_code": "publication_outcome_unknown",
+            "published": None,
+            "retryable": False,
+            "reconcile_required": True,
+            "stage": exc.stage,
         }
     if isinstance(exc, PostPublishDurabilityError):
         return {
@@ -346,6 +375,14 @@ def _format_tool_error(exc: Exception) -> dict[str, object]:
             "error_code": "filesystem_integrity_error",
         }
     if isinstance(exc, FilesystemBoundaryError):
+        typed_code = getattr(exc, "error_code", None)
+        if isinstance(typed_code, str) and typed_code in _TYPED_ERROR_MESSAGES:
+            return {
+                "success": False,
+                "output": "",
+                "error": _TYPED_ERROR_MESSAGES[typed_code],
+                "error_code": typed_code,
+            }
         cause = exc.__cause__
         if isinstance(cause, OSError):
             code, msg = _classify_os_error(cause)
