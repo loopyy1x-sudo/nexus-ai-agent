@@ -26,6 +26,9 @@ RUN pip install --no-cache-dir .
 
 # Create necessary directories with strict permissions for the dedicated workspace.
 # /app/data/workspace is explicitly separate from canonical_app_root (/app).
+# Note: this image runs as root (uid 0), matching chmod 700 ownership checks in
+# _validate_root_stat. Any future non-root USER directive MUST chown -R <user> data
+# BEFORE switching USER so boot-time workspace checks do not fail closed.
 ENV NEXUS_WORKSPACE_ROOT=/app/data/workspace
 RUN mkdir -p data/chroma data/cache data/workspace assets/fonts && chmod 700 data/workspace
 

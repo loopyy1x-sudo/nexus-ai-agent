@@ -1427,3 +1427,474 @@ def test_v7_a2_f49_settings_rejects_legacy_workspace_root_and_deploy_contracts(
 
     with pytest.raises(WorkspaceConfigurationError, match="installed package"):
         resolve_configured_workspace_root("/tmp/fake/site-packages/ws")
+
+
+@pytest.mark.asyncio
+async def test_v7_a3_f47_shell_cwd_toctou_barrier_refused(tmp_path: Path) -> None:
+    """F47 TOCTOU: barrier swap of validated cwd into symlink/new dir fails closed."""
+    import os
+    import threading
+    from unittest.mock import patch
+
+    from nexus_ai_agent.tools.system_shell import CAPABILITY_SHELL_EXEC, ShellTool
+
+    ws = tmp_path / "ws"
+    sub = ws / "sub"
+    outside = tmp_path / "outside"
+    sub.mkdir(parents=True, mode=0o700)
+    outside.mkdir(mode=0o700)
+    (sub / "inside.txt").write_text("inside", encoding="utf-8")
+
+    alice = PrincipalId.new()
+    reg = ToolRegistry(workspace_root=ws, require_authorization=True)
+    reg.register(ShellTool(enable_shell=True, workspace_root=ws))
+
+    # Valid cwd="sub" executes inside ws/sub (not silently coerced to ws root)
+    ok = await reg.run(
+        "shell",
+        {"command": "ls", "cwd": "sub"},
+        policy={"confirmed": True},
+        principal=alice,
+        granted_capabilities={CAPABILITY_SHELL_EXEC},
+    )
+    assert ok["success"] is True
+    assert "inside.txt" in ok["output"]
+
+    # Scenario A: attacker swaps ws/sub -> symlink(outside) deterministically via Barrier
+    barrier_a = threading.Barrier(2)
+    orig_verify = ShellTool._verify_pinned_cwd
+    sub_backup = ws / "sub_backup"
+    spawned: list[bool] = []
+
+    def _attacker_symlink() -> None:
+        barrier_a.wait()
+        os.rename(sub, sub_backup)
+        os.symlink(outside, sub)
+        barrier_a.wait()
+
+    def _hooked_verify_a(target: Path, pinned_fd: int, expected_identity: tuple[int, int]) -> None:
+        if target == sub.resolve():
+            barrier_a.wait()
+            barrier_a.wait()
+        orig_verify(target, pinned_fd, expected_identity)
+
+    attacker_a = threading.Thread(target=_attacker_symlink)
+    attacker_a.start()
+    try:
+        with (
+            patch.object(ShellTool, "_verify_pinned_cwd", staticmethod(_hooked_verify_a)),
+            patch(
+                "nexus_ai_agent.tools.system_shell.subprocess.run",
+                side_effect=lambda *a, **kw: spawned.append(True),
+            ),
+        ):
+            res_a = await reg.run(
+                "shell",
+                {"command": "ls", "cwd": "sub"},
+                policy={"confirmed": True},
+                principal=alice,
+                granted_capabilities={CAPABILITY_SHELL_EXEC},
+            )
+    finally:
+        attacker_a.join(timeout=5)
+        if sub.is_symlink():
+            sub.unlink()
+        if sub_backup.exists() and not sub.exists():
+            os.rename(sub_backup, sub)
+
+    assert res_a["success"] is False
+    assert res_a["error_code"] == "symlink_denied"
+    assert spawned == []
+
+    # Scenario B: attacker swaps ws/sub -> different real directory (inode mismatch)
+    barrier_b = threading.Barrier(2)
+    decoy = tmp_path / "decoy"
+    decoy.mkdir(mode=0o700)
+
+    def _attacker_rename() -> None:
+        barrier_b.wait()
+        os.rename(sub, sub_backup)
+        os.rename(decoy, sub)
+        barrier_b.wait()
+
+    def _hooked_verify_b(target: Path, pinned_fd: int, expected_identity: tuple[int, int]) -> None:
+        if target == sub.resolve():
+            barrier_b.wait()
+            barrier_b.wait()
+        orig_verify(target, pinned_fd, expected_identity)
+
+    attacker_b = threading.Thread(target=_attacker_rename)
+    attacker_b.start()
+    try:
+        with (
+            patch.object(ShellTool, "_verify_pinned_cwd", staticmethod(_hooked_verify_b)),
+            patch(
+                "nexus_ai_agent.tools.system_shell.subprocess.run",
+                side_effect=lambda *a, **kw: spawned.append(True),
+            ),
+        ):
+            res_b = await reg.run(
+                "shell",
+                {"command": "ls", "cwd": "sub"},
+                policy={"confirmed": True},
+                principal=alice,
+                granted_capabilities={CAPABILITY_SHELL_EXEC},
+            )
+    finally:
+        attacker_b.join(timeout=5)
+        if sub_backup.exists():
+            if sub.exists():
+                os.rename(sub, decoy)
+            os.rename(sub_backup, sub)
+
+    assert res_b["success"] is False
+    assert res_b["error_code"] == "workspace_race_detected"
+    assert spawned == []
+
+    # Direct _pin_directory_fd / _verify_pinned_cwd edge guards (symlink, file, deleted)
+    from nexus_ai_agent.tools.filesystem_policy import FilesystemBoundaryError
+
+    sym = ws / "sym_dir"
+    sym.symlink_to(outside)
+    with pytest.raises(FilesystemBoundaryError) as e_sym:
+        ShellTool._pin_directory_fd(sym)
+    assert e_sym.value.error_code == "symlink_denied"
+    sym.unlink()
+
+    reg_file = ws / "not_a_dir.txt"
+    reg_file.write_text("x", encoding="utf-8")
+    with pytest.raises(FilesystemBoundaryError) as e_file:
+        ShellTool._pin_directory_fd(reg_file)
+    assert e_file.value.error_code == "workspace_unavailable"
+
+    pin_fd, pin_id = ShellTool._pin_directory_fd(decoy)
+    try:
+        reg_file.unlink()
+        with pytest.raises(FilesystemBoundaryError) as e_gone:
+            ShellTool._verify_pinned_cwd(reg_file, pin_fd, pin_id)
+        assert e_gone.value.error_code == "workspace_race_detected"
+        # Replacing path with regular file fails closed as workspace_unavailable
+        reg_file.write_text("y", encoding="utf-8")
+        with pytest.raises(FilesystemBoundaryError) as e_nd:
+            ShellTool._verify_pinned_cwd(reg_file, pin_fd, pin_id)
+        assert e_nd.value.error_code == "workspace_unavailable"
+    finally:
+        os.close(pin_fd)
+
+    # ELOOP branch in _pin_directory_fd
+    with (
+        patch("nexus_ai_agent.tools.system_shell.os.open", side_effect=OSError(40, "loop")),
+        pytest.raises(FilesystemBoundaryError) as e_loop,
+    ):
+        ShellTool._pin_directory_fd(ws)
+    assert e_loop.value.error_code == "symlink_denied"
+
+    # Non-dir fstat guard inside _pin_directory_fd
+    import stat as _stat
+
+    real_fstat = os.fstat
+    with (
+        patch(
+            "nexus_ai_agent.tools.system_shell.os.fstat",
+            side_effect=lambda fd: os.stat_result((_stat.S_IFREG | 0o600, *real_fstat(fd)[1:])),
+        ),
+        pytest.raises(FilesystemBoundaryError) as e_nd2,
+    ):
+        ShellTool._pin_directory_fd(ws)
+    assert e_nd2.value.error_code == "workspace_unavailable"
+
+
+def test_v7_a3_f48_two_reconcilers_concurrent_barrier(tmp_path: Path) -> None:
+    """F48: two concurrent reconcilers serialize cleanly with flock and stay idempotent."""
+    import hashlib
+    import threading
+    from unittest.mock import patch
+
+    from nexus_ai_agent.tools.files import reconcile_staged_publications
+
+    ws = tmp_path / "ws"
+    ws.mkdir(mode=0o700)
+    payload = "concurrent-reconcile-payload"
+    sha = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    (ws / ".staging-r1").write_text(payload, encoding="utf-8")
+
+    barrier = threading.Barrier(2)
+    outcomes: list[dict[str, object]] = []
+    errors: list[BaseException] = []
+
+    def _worker() -> None:
+        try:
+            barrier.wait()
+            outcomes.append(reconcile_staged_publications(ws, "target.txt", expected_sha256=sha))
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            errors.append(exc)
+
+    t1 = threading.Thread(target=_worker)
+    t2 = threading.Thread(target=_worker)
+    t1.start()
+    t2.start()
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+
+    assert errors == []
+    assert len(outcomes) == 2
+    assert (ws / "target.txt").read_text(encoding="utf-8") == payload
+    assert list(ws.glob(".staging-*")) == []
+    statuses = [
+        entry["status"]  # type: ignore[index]
+        for out in outcomes
+        for entry in out["entries"]  # type: ignore[attr-defined]
+    ]
+    assert statuses == ["recovered_committed"]
+    assert all(out["target_sha256"] == sha for out in outcomes)
+    assert all(out["durability_fsynced"] is True for out in outcomes)
+
+    # Also verify non-cooperating FileExistsError race on os.link (matching vs conflicting)
+    (ws / ".staging-r2").write_text(payload, encoding="utf-8")
+    (ws / "target.txt").unlink()
+
+    def _fake_link_matching(src: str, dst: str, **kw: Any) -> None:
+        (ws / dst).write_text(payload, encoding="utf-8")
+        raise FileExistsError("raced match")
+
+    with patch("nexus_ai_agent.tools.filesystem_policy.os.link", side_effect=_fake_link_matching):
+        rm = reconcile_staged_publications(ws, "target.txt", expected_sha256=sha)
+    assert rm["entries"][0]["status"] == "committed_cleaned"  # type: ignore[index]
+
+    (ws / ".staging-r3").write_text(payload, encoding="utf-8")
+    (ws / "target.txt").unlink()
+
+    def _fake_link_conflict(src: str, dst: str, **kw: Any) -> None:
+        (ws / dst).write_text("other-committed", encoding="utf-8")
+        raise FileExistsError("raced conflict")
+
+    with patch("nexus_ai_agent.tools.filesystem_policy.os.link", side_effect=_fake_link_conflict):
+        rc = reconcile_staged_publications(ws, "target.txt", expected_sha256=sha)
+    assert rc["entries"][0]["status"] == "conflict_preserved"  # type: ignore[index]
+    assert (ws / ".staging-r3").exists()
+
+
+def test_v7_a3_f48_all_three_crash_windows(tmp_path: Path) -> None:
+    """F48: verify deterministic recovery in all 3 link/unlink/dir_fsync crash windows."""
+    import hashlib
+    import os
+    from unittest.mock import patch
+
+    from nexus_ai_agent.tools.files import reconcile_staged_publications
+    from nexus_ai_agent.tools.filesystem_policy import WorkspaceFilesystem
+
+    ws = tmp_path / "ws"
+    ws.mkdir(mode=0o700)
+    payload = "crash-window-v7-a3"
+    sha = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    # Window 1: crashed after staging write+fsync, before os.link
+    (ws / ".staging-w1").write_text(payload, encoding="utf-8")
+    r1 = reconcile_staged_publications(ws, "doc.txt", expected_sha256=sha)
+    assert r1["entries"][0]["status"] == "recovered_committed"  # type: ignore[index]
+    assert r1["durability_fsynced"] is True
+    assert (ws / "doc.txt").read_text(encoding="utf-8") == payload
+    assert not (ws / ".staging-w1").exists()
+
+    # Window 2: crashed after os.link succeeded, before os.unlink(.staging-*)
+    os.link(ws / "doc.txt", ws / ".staging-w2")
+    r2 = reconcile_staged_publications(ws, "doc.txt", expected_sha256=sha)
+    assert r2["entries"][0]["status"] == "committed_cleaned"  # type: ignore[index]
+    assert r2["durability_fsynced"] is True
+    assert (ws / "doc.txt").read_text(encoding="utf-8") == payload
+    assert not (ws / ".staging-w2").exists()
+
+    # Window 3: crashed after os.unlink, before dir_fsync (no .staging-* remains)
+    fsync_calls: list[int] = []
+    orig_fsync = WorkspaceFilesystem._fsync_dir_fd
+
+    def _spy_fsync(fd: int) -> None:
+        fsync_calls.append(fd)
+        orig_fsync(fd)
+
+    with patch.object(WorkspaceFilesystem, "_fsync_dir_fd", staticmethod(_spy_fsync)):
+        r3 = reconcile_staged_publications(ws, "doc.txt", expected_sha256=sha)
+    assert r3["entries"] == []
+    assert r3["durability_fsynced"] is True
+    assert len(fsync_calls) == 1
+
+
+def test_v7_a3_f48_stale_reconciler_barrier_preserves_new_attempt(tmp_path: Path) -> None:
+    """F48: stale reconciler for old_sha MUST NOT delete a newer attempt's .staging-* file."""
+    import hashlib
+    import threading
+
+    from nexus_ai_agent.tools.files import reconcile_staged_publications
+
+    ws = tmp_path / "ws"
+    ws.mkdir(mode=0o700)
+    old_data = "attempt-1-committed"
+    new_data = "attempt-2-inflight"
+    old_sha = hashlib.sha256(old_data.encode("utf-8")).hexdigest()
+    new_sha = hashlib.sha256(new_data.encode("utf-8")).hexdigest()
+    (ws / "doc.txt").write_text(old_data, encoding="utf-8")
+
+    # Simulate newer write attempt staging while stale reconciler starts
+    barrier = threading.Barrier(2)
+    stale_out: dict[str, object] = {}
+
+    def _new_attempt() -> None:
+        (ws / ".staging-new-attempt").write_text(new_data, encoding="utf-8")
+        barrier.wait()
+
+    def _stale_reconciler() -> None:
+        barrier.wait()
+        stale_out.update(reconcile_staged_publications(ws, "doc.txt", expected_sha256=old_sha))
+
+    t_new = threading.Thread(target=_new_attempt)
+    t_old = threading.Thread(target=_stale_reconciler)
+    t_new.start()
+    t_old.start()
+    t_new.join(timeout=5)
+    t_old.join(timeout=5)
+
+    assert (ws / ".staging-new-attempt").read_text(encoding="utf-8") == new_data
+    assert stale_out["entries"][0]["status"] == "conflict_preserved"  # type: ignore[index]
+    assert stale_out["entries"][0]["staging_sha256"] == new_sha  # type: ignore[index]
+
+    # Targeted staging_name leaves unrelated newer staging entry completely untouched
+    (ws / ".staging-old").write_text(old_data, encoding="utf-8")
+    targeted = reconcile_staged_publications(
+        ws, "doc.txt", expected_sha256=old_sha, staging_name=".staging-old"
+    )
+    assert len(targeted["entries"]) == 1  # type: ignore[arg-type]
+    assert targeted["entries"][0]["status"] == "committed_cleaned"  # type: ignore[index]
+    assert not (ws / ".staging-old").exists()
+    assert (ws / ".staging-new-attempt").read_text(encoding="utf-8") == new_data
+
+
+def test_v7_a3_f48_concurrent_staging_mutation_refused(tmp_path: Path) -> None:
+    """F48: mutating .staging-* between hash capture and os.link refuses promotion fail-closed."""
+    import hashlib
+    from unittest.mock import patch
+
+    from nexus_ai_agent.tools.files import reconcile_staged_publications
+    from nexus_ai_agent.tools.filesystem_policy import WorkspaceFilesystem
+
+    ws = tmp_path / "ws"
+    ws.mkdir(mode=0o700)
+    good = "good-bytes"
+    tampered = "tampered-bytes!"
+    good_sha = hashlib.sha256(good.encode("utf-8")).hexdigest()
+    staging = ws / ".staging-mut"
+    staging.write_text(good, encoding="utf-8")
+
+    # Mutate file content right after the initial staging read (before re-check/link).
+    orig_reconcile = WorkspaceFilesystem.reconcile_staged_publication
+    seen = {"count": 0}
+    real_open = __import__("os").open
+
+    def _tamper_on_first_staging_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        fd = real_open(path, flags, *args, **kwargs)
+        if path == ".staging-mut":
+            seen["count"] += 1
+            if seen["count"] == 1:
+                tmp_swap = ws / "swap.tmp"
+                tmp_swap.write_text(tampered, encoding="utf-8")
+                __import__("os").replace(tmp_swap, staging)
+        return fd
+
+    with patch(
+        "nexus_ai_agent.tools.filesystem_policy.os.open", side_effect=_tamper_on_first_staging_open
+    ):
+        out = orig_reconcile(WorkspaceFilesystem(ws), "doc.txt", expected_sha256=good_sha)
+    assert not (ws / "doc.txt").exists()
+    assert staging.read_text(encoding="utf-8") == tampered
+    entry = out["entries"][0]  # type: ignore[index]
+    assert entry["status"] == "conflict_preserved"
+    assert entry["reason"] == "staging_mutated"
+
+    # Also verify invalid staging_name values & vanished staging entry during recheck
+    from nexus_ai_agent.tools.filesystem_policy import FilesystemBoundaryError
+
+    for bad_name in ("../evil", "doc.txt", ".staging-a/b", ".staging-a\\b", ".staging-\x00x"):
+        with pytest.raises(FilesystemBoundaryError):
+            reconcile_staged_publications(ws, "doc.txt", staging_name=bad_name)
+
+    staging.write_text(good, encoding="utf-8")
+    seen_vanish = {"count": 0}
+
+    def _vanish_on_first_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        fd = real_open(path, flags, *args, **kwargs)
+        if path == ".staging-mut":
+            seen_vanish["count"] += 1
+            if seen_vanish["count"] == 1:
+                staging.unlink()
+        return fd
+
+    with patch("nexus_ai_agent.tools.filesystem_policy.os.open", side_effect=_vanish_on_first_open):
+        rv = orig_reconcile(WorkspaceFilesystem(ws), "doc.txt", expected_sha256=good_sha)
+    assert rv["entries"] == []
+
+    # Verify non-ELOOP OSError & non-regular FIFO/dir staging entry errors
+    dir_staging = ws / ".staging-dir"
+    dir_staging.mkdir()
+    with pytest.raises(FilesystemBoundaryError) as e_dir:
+        reconcile_staged_publications(ws, "doc.txt", expected_sha256=good_sha)
+    assert e_dir.value.error_code == "invalid_input"
+    dir_staging.rmdir()
+
+    # Verify already-unlinked entry during _safe_unlink is handled idempotently
+    staging.write_text(good, encoding="utf-8")
+    (ws / "doc.txt").write_text(good, encoding="utf-8")
+    real_unlink = __import__("os").unlink
+
+    def _unlink_race(path: str, *args: Any, **kwargs: Any) -> None:
+        if path == ".staging-mut":
+            raise FileNotFoundError(path)
+        real_unlink(path, *args, **kwargs)
+
+    with patch("nexus_ai_agent.tools.filesystem_policy.os.unlink", side_effect=_unlink_race):
+        ru = reconcile_staged_publications(ws, "doc.txt", expected_sha256=good_sha)
+    assert ru["entries"][0]["status"] == "committed_cleaned"  # type: ignore[index]
+
+    # Non-ELOOP OSError on staging read surfaces typed FilesystemBoundaryError
+    import errno as _errno
+
+    def _eacces_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == ".staging-mut":
+            raise OSError(_errno.EACCES, "denied")
+        return real_open(path, flags, *args, **kwargs)
+
+    with (
+        patch("nexus_ai_agent.tools.filesystem_policy.os.open", side_effect=_eacces_open),
+        pytest.raises(FilesystemBoundaryError),
+    ):
+        reconcile_staged_publications(ws, "doc.txt", expected_sha256=good_sha)
+
+    # Disappeared staging entry before first _hash_entry_with_stat is skipped cleanly
+    def _vanish_before_read(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == ".staging-mut":
+            raise FileNotFoundError(path)
+        return real_open(path, flags, *args, **kwargs)
+
+    with patch("nexus_ai_agent.tools.filesystem_policy.os.open", side_effect=_vanish_before_read):
+        rskip = reconcile_staged_publications(ws, "doc.txt", expected_sha256=good_sha)
+    assert rskip["entries"] == []
+
+    # Idempotent FileNotFoundError during cleanup_uncommitted & raced FileExistsError unlink
+    (ws / "doc.txt").unlink()
+    with patch("nexus_ai_agent.tools.filesystem_policy.os.unlink", side_effect=_unlink_race):
+        r_cu = reconcile_staged_publications(
+            ws, "doc.txt", expected_sha256="f" * 64, cleanup_uncommitted=True
+        )
+    assert r_cu["entries"][0]["status"] == "cleaned_uncommitted"  # type: ignore[index]
+
+    def _fake_link_match_unlink_race(src: str, dst: str, **kw: Any) -> None:
+        (ws / dst).write_text(good, encoding="utf-8")
+        raise FileExistsError("match")
+
+    with (
+        patch(
+            "nexus_ai_agent.tools.filesystem_policy.os.link",
+            side_effect=_fake_link_match_unlink_race,
+        ),
+        patch("nexus_ai_agent.tools.filesystem_policy.os.unlink", side_effect=_unlink_race),
+    ):
+        rr = reconcile_staged_publications(ws, "doc.txt", expected_sha256=good_sha)
+    assert rr["entries"][0]["status"] == "committed_cleaned"  # type: ignore[index]

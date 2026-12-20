@@ -27,6 +27,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    _fcntl = None  # type: ignore[assignment]
+
 
 class FilesystemBoundaryError(ValueError):
     """A path cannot be proven to remain inside the configured root."""
@@ -510,14 +515,16 @@ class WorkspaceFilesystem:
         raw: str,
         *,
         expected_sha256: str | None = None,
+        staging_name: str | None = None,
         cleanup_uncommitted: bool = False,
     ) -> dict[str, object]:
         """Reconcile preserved ``.staging-*`` files left by an unknown publish outcome.
 
-        Operates strictly via a pinned parent ``dir_fd`` with ``O_NOFOLLOW`` and
-        ``S_ISREG`` checks so restarts can deterministically resolve crash/``EIO``
-        uncertainty without overwriting a committed target or blindly discarding
-        unverified staging artifacts.
+        Scope & identity boundary: guarantees durable content-addressed filesystem
+        staging reconciliation (pinned parent ``dir_fd``, ``O_NOFOLLOW``, ``S_ISREG``,
+        ``flock(LOCK_EX)``, double-checked SHA-256, and atomic ``link``/``unlink``/
+        ``dir_fsync``). Canonical ``AssetVersion`` / ``Passport`` identity remains
+        owned by the provenance layer (PR #39).
         """
         parts = _validate_relative(raw)
         if not parts:
@@ -525,10 +532,22 @@ class WorkspaceFilesystem:
                 "a file path is required, got the workspace root",
                 error_code="invalid_input",
             )
+        if staging_name is not None and (
+            not staging_name.startswith(".staging-")
+            or "/" in staging_name
+            or "\\" in staging_name
+            or "\x00" in staging_name
+        ):
+            raise FilesystemBoundaryError(
+                "invalid staging entry name",
+                error_code="invalid_input",
+            )
         normalized_expected = expected_sha256.lower() if expected_sha256 is not None else None
         read_flags = os.O_RDONLY | _NOFOLLOW | _NONBLOCK | _CLOEXEC
 
-        def _hash_entry(dir_fd: int, entry_name: str) -> str | None:
+        def _hash_entry_with_stat(
+            dir_fd: int, entry_name: str
+        ) -> tuple[str, tuple[int, int, int, int]] | None:
             try:
                 fd = os.open(entry_name, read_flags, dir_fd=dir_fd)
             except FileNotFoundError:
@@ -550,6 +569,7 @@ class WorkspaceFilesystem:
                         "path is not a regular file",
                         error_code="invalid_input",
                     )
+                fingerprint = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
                 digest = hashlib.sha256()
                 with os.fdopen(fd, "rb") as handle:
                     fd = -1
@@ -558,93 +578,167 @@ class WorkspaceFilesystem:
                         if not chunk:
                             break
                         digest.update(chunk)
-                return digest.hexdigest()
+                return digest.hexdigest(), fingerprint
             finally:
                 if fd >= 0:
                     os.close(fd)
 
+        def _safe_unlink(dir_fd: int, entry_name: str) -> bool:
+            try:
+                os.unlink(entry_name, dir_fd=dir_fd)
+                return True
+            except FileNotFoundError:
+                return False
+
         results: list[dict[str, object]] = []
+        durability_fsynced = False
         with self._parent_fd(parts, create=False) as (parent_fd, name):
             assert name is not None
-            target_sha = _hash_entry(parent_fd, name)
-            staging_names = sorted(
-                entry for entry in os.listdir(parent_fd) if entry.startswith(".staging-")
-            )
-            mutated = False
-            for staging_name in staging_names:
-                staging_sha = _hash_entry(parent_fd, staging_name)
-                if staging_sha is None:
-                    continue
-                if target_sha is not None:
-                    if normalized_expected is not None and target_sha == normalized_expected:
-                        os.unlink(staging_name, dir_fd=parent_fd)
+            locked = False
+            if _fcntl is not None:
+                _fcntl.flock(parent_fd, _fcntl.LOCK_EX)
+                locked = True
+            try:
+                target_info = _hash_entry_with_stat(parent_fd, name)
+                target_sha = target_info[0] if target_info is not None else None
+                candidates = sorted(
+                    entry
+                    for entry in os.listdir(parent_fd)
+                    if entry.startswith(".staging-")
+                    and (staging_name is None or entry == staging_name)
+                )
+                mutated = False
+                for entry_name in candidates:
+                    entry_info = _hash_entry_with_stat(parent_fd, entry_name)
+                    if entry_info is None:
+                        continue
+                    staging_sha, staging_fp = entry_info
+                    if target_sha is not None:
+                        if (
+                            normalized_expected is not None
+                            and target_sha == normalized_expected
+                            and staging_sha == normalized_expected
+                        ):
+                            if _safe_unlink(parent_fd, entry_name):
+                                mutated = True
+                            results.append(
+                                {
+                                    "staging": entry_name,
+                                    "status": "committed_cleaned",
+                                    "sha256": target_sha,
+                                }
+                            )
+                        elif normalized_expected is not None and (
+                            target_sha != normalized_expected or staging_sha != normalized_expected
+                        ):
+                            results.append(
+                                {
+                                    "staging": entry_name,
+                                    "status": "conflict_preserved",
+                                    "target_sha256": target_sha,
+                                    "staging_sha256": staging_sha,
+                                }
+                            )
+                        else:
+                            results.append(
+                                {
+                                    "staging": entry_name,
+                                    "status": "pending_reconciliation",
+                                    "target_sha256": target_sha,
+                                    "staging_sha256": staging_sha,
+                                }
+                            )
+                    elif normalized_expected is not None and staging_sha == normalized_expected:
+                        # Re-verify staging fingerprint + digest immediately before link
+                        # so concurrent mutation cannot promote unverified bytes.
+                        recheck = _hash_entry_with_stat(parent_fd, entry_name)
+                        if recheck is None:
+                            continue
+                        recheck_sha, recheck_fp = recheck
+                        if recheck_sha != normalized_expected or recheck_fp != staging_fp:
+                            results.append(
+                                {
+                                    "staging": entry_name,
+                                    "status": "conflict_preserved",
+                                    "reason": "staging_mutated",
+                                    "staging_sha256": recheck_sha,
+                                }
+                            )
+                            continue
+                        try:
+                            os.link(
+                                entry_name,
+                                name,
+                                src_dir_fd=parent_fd,
+                                dst_dir_fd=parent_fd,
+                                follow_symlinks=False,
+                            )
+                        except FileExistsError:
+                            # Concurrent publisher committed target first — re-verify
+                            # and avoid overwriting or discarding conflicting evidence.
+                            raced_target = _hash_entry_with_stat(parent_fd, name)
+                            target_sha = raced_target[0] if raced_target is not None else None
+                            if target_sha == normalized_expected:
+                                if _safe_unlink(parent_fd, entry_name):
+                                    mutated = True
+                                results.append(
+                                    {
+                                        "staging": entry_name,
+                                        "status": "committed_cleaned",
+                                        "sha256": target_sha,
+                                    }
+                                )
+                            else:
+                                results.append(
+                                    {
+                                        "staging": entry_name,
+                                        "status": "conflict_preserved",
+                                        "target_sha256": target_sha,
+                                        "staging_sha256": recheck_sha,
+                                    }
+                                )
+                            continue
+                        _safe_unlink(parent_fd, entry_name)
+                        target_sha = recheck_sha
                         mutated = True
                         results.append(
                             {
-                                "staging": staging_name,
-                                "status": "committed_cleaned",
-                                "sha256": target_sha,
+                                "staging": entry_name,
+                                "status": "recovered_committed",
+                                "sha256": recheck_sha,
                             }
                         )
-                    elif normalized_expected is not None and target_sha != normalized_expected:
+                    elif cleanup_uncommitted:
+                        if _safe_unlink(parent_fd, entry_name):
+                            mutated = True
                         results.append(
                             {
-                                "staging": staging_name,
-                                "status": "conflict_preserved",
-                                "target_sha256": target_sha,
-                                "staging_sha256": staging_sha,
+                                "staging": entry_name,
+                                "status": "cleaned_uncommitted",
+                                "sha256": staging_sha,
                             }
                         )
                     else:
                         results.append(
                             {
-                                "staging": staging_name,
+                                "staging": entry_name,
                                 "status": "pending_reconciliation",
-                                "target_sha256": target_sha,
                                 "staging_sha256": staging_sha,
                             }
                         )
-                elif normalized_expected is not None and staging_sha == normalized_expected:
-                    os.link(
-                        staging_name,
-                        name,
-                        src_dir_fd=parent_fd,
-                        dst_dir_fd=parent_fd,
-                        follow_symlinks=False,
-                    )
-                    os.unlink(staging_name, dir_fd=parent_fd)
-                    target_sha = staging_sha
-                    mutated = True
-                    results.append(
-                        {
-                            "staging": staging_name,
-                            "status": "recovered_committed",
-                            "sha256": staging_sha,
-                        }
-                    )
-                elif cleanup_uncommitted:
-                    os.unlink(staging_name, dir_fd=parent_fd)
-                    mutated = True
-                    results.append(
-                        {
-                            "staging": staging_name,
-                            "status": "cleaned_uncommitted",
-                            "sha256": staging_sha,
-                        }
-                    )
-                else:
-                    results.append(
-                        {
-                            "staging": staging_name,
-                            "status": "pending_reconciliation",
-                            "staging_sha256": staging_sha,
-                        }
-                    )
-            if mutated:
-                self._fsync_dir_fd(parent_fd)
+                # Also fsync when a crash occurred after os.unlink but before dir_fsync.
+                if mutated or (
+                    normalized_expected is not None and target_sha == normalized_expected
+                ):
+                    self._fsync_dir_fd(parent_fd)
+                    durability_fsynced = True
+            finally:
+                if locked:
+                    _fcntl.flock(parent_fd, _fcntl.LOCK_UN)
         return {
             "target_present": target_sha is not None,
             "target_sha256": target_sha,
+            "durability_fsynced": durability_fsynced,
             "entries": results,
         }
 

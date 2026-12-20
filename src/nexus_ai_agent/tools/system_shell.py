@@ -79,8 +79,11 @@ See ``docs/architecture/adr/0011-restricted-shell-flag-grammar.md``.
 from __future__ import annotations
 
 import asyncio
+import errno
 import ntpath
+import os
 import shlex
+import stat
 import subprocess
 from enum import Enum
 from pathlib import Path
@@ -824,18 +827,95 @@ class ShellTool(BaseTool):
 
     # ── execution ───────────────────────────────────────────────────
 
+    @staticmethod
+    def _pin_directory_fd(target: Path) -> tuple[int, tuple[int, int]]:
+        """Open ``target`` as a pinned non-symlink directory fd and capture its inode."""
+        flags = os.O_RDONLY | os.O_CLOEXEC
+        if hasattr(os, "O_DIRECTORY"):
+            flags |= os.O_DIRECTORY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            fd = os.open(target, flags)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise FilesystemBoundaryError(
+                    "Workspace directory must not be a symlink.",
+                    error_code="symlink_denied",
+                ) from exc
+            if exc.errno == errno.ENOTDIR:
+                try:
+                    if stat.S_ISLNK(os.lstat(target).st_mode):
+                        raise FilesystemBoundaryError(
+                            "Workspace directory must not be a symlink.",
+                            error_code="symlink_denied",
+                        ) from exc
+                except OSError:
+                    pass
+            raise FilesystemBoundaryError(
+                "Workspace directory is unavailable.",
+                error_code="workspace_unavailable",
+            ) from exc
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISDIR(info.st_mode):
+                raise FilesystemBoundaryError(
+                    "Workspace directory is unavailable.",
+                    error_code="workspace_unavailable",
+                )
+            return fd, (info.st_dev, info.st_ino)
+        except BaseException:
+            os.close(fd)
+            raise
+
+    @staticmethod
+    def _verify_pinned_cwd(
+        target: Path,
+        pinned_fd: int,
+        expected_identity: tuple[int, int],
+    ) -> None:
+        """Fail closed if ``target`` was swapped or turned into a symlink after pinning."""
+        try:
+            fd_info = os.fstat(pinned_fd)
+            path_info = os.lstat(target)
+        except OSError as exc:
+            raise FilesystemBoundaryError(
+                "Workspace directory changed during validation.",
+                error_code="workspace_race_detected",
+            ) from exc
+        if stat.S_ISLNK(path_info.st_mode):
+            raise FilesystemBoundaryError(
+                "Workspace directory must not be a symlink.",
+                error_code="symlink_denied",
+            )
+        if not stat.S_ISDIR(path_info.st_mode) or not stat.S_ISDIR(fd_info.st_mode):
+            raise FilesystemBoundaryError(
+                "Workspace directory is unavailable.",
+                error_code="workspace_unavailable",
+            )
+        if (path_info.st_dev, path_info.st_ino) != expected_identity or (
+            fd_info.st_dev,
+            fd_info.st_ino,
+        ) != expected_identity:
+            raise FilesystemBoundaryError(
+                "Workspace directory changed during validation.",
+                error_code="workspace_race_detected",
+            )
+
     async def execute(self, inputs: dict) -> dict:
+        raw_cwd: str | None = None
         if "cwd" in inputs and inputs.get("cwd") is not None:
-            raw_cwd = inputs.get("cwd")
-            if not isinstance(raw_cwd, str) or not raw_cwd.strip():
+            candidate_cwd = inputs.get("cwd")
+            if not isinstance(candidate_cwd, str) or not candidate_cwd.strip():
                 return {
                     "success": False,
                     "output": "",
                     "error": "Invalid workspace cwd.",
                     "error_code": "invalid_input",
                 }
+            raw_cwd = candidate_cwd.strip()
             try:
-                self._workspace.resolve(raw_cwd, allow_root=raw_cwd.strip() == ".")
+                self._workspace.resolve(raw_cwd, allow_root=raw_cwd == ".")
             except FilesystemBoundaryError:
                 return {
                     "success": False,
@@ -891,6 +971,12 @@ class ShellTool(BaseTool):
         try:
             self._validate_args(parts[0], parts[1:])
             root = self._workspace.resolve(".", allow_root=True)
+            cwd_target = (
+                self._workspace.resolve(raw_cwd, allow_root=raw_cwd == ".")
+                if raw_cwd is not None
+                else root
+            )
+            pinned_fd, cwd_identity = self._pin_directory_fd(cwd_target)
         except ShellCommandError as exc:
             return {
                 "success": False,
@@ -906,48 +992,63 @@ class ShellTool(BaseTool):
                 "error_code": getattr(exc, "error_code", None) or "path_outside_workspace",
             }
 
-        if not root.is_dir() or root.is_symlink():
-            return {
-                "success": False,
-                "output": "",
-                "error": "Workspace directory is unavailable.",
-                "error_code": "workspace_unavailable",
-            }
-
-        def _run() -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
-                parts,
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-                cwd=root,
-            )
-
         try:
-            proc = await asyncio.to_thread(_run)
-            out = (proc.stdout or "") + (proc.stderr or "")
-            if len(out) > _MAX_OUTPUT_CHARS:
-                out = out[:_MAX_OUTPUT_CHARS] + _OUTPUT_TRUNCATION_MARKER
-            if proc.returncode != 0:
+            try:
+                self._verify_pinned_cwd(cwd_target, pinned_fd, cwd_identity)
+                # Also verify the workspace root itself was not replaced by a symlink.
+                if root != cwd_target:
+                    root_fd, root_identity = self._pin_directory_fd(root)
+                    try:
+                        self._verify_pinned_cwd(root, root_fd, root_identity)
+                    finally:
+                        os.close(root_fd)
+            except FilesystemBoundaryError as exc:
                 return {
                     "success": False,
-                    "output": out,
-                    "error": f"Exit {proc.returncode}",
-                    "error_code": "command_failed",
+                    "output": "",
+                    "error": str(exc),
+                    "error_code": getattr(exc, "error_code", None) or "workspace_race_detected",
                 }
-            return {"success": True, "output": out, "error": None}
-        except subprocess.TimeoutExpired:
-            return {
-                "success": False,
-                "output": "",
-                "error": "Command timed out",
-                "error_code": "command_timeout",
-            }
-        except OSError:
-            return {
-                "success": False,
-                "output": "",
-                "error": "Command execution failed.",
-                "error_code": "execution_error",
-            }
+
+            proc_fd_cwd = Path(f"/proc/self/fd/{pinned_fd}")
+            spawn_cwd: Path = proc_fd_cwd if proc_fd_cwd.is_dir() else cwd_target
+
+            def _run() -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    parts,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                    cwd=spawn_cwd,
+                )
+
+            try:
+                proc = await asyncio.to_thread(_run)
+                out = (proc.stdout or "") + (proc.stderr or "")
+                if len(out) > _MAX_OUTPUT_CHARS:
+                    out = out[:_MAX_OUTPUT_CHARS] + _OUTPUT_TRUNCATION_MARKER
+                if proc.returncode != 0:
+                    return {
+                        "success": False,
+                        "output": out,
+                        "error": f"Exit {proc.returncode}",
+                        "error_code": "command_failed",
+                    }
+                return {"success": True, "output": out, "error": None}
+            except subprocess.TimeoutExpired:
+                return {
+                    "success": False,
+                    "output": "",
+                    "error": "Command timed out",
+                    "error_code": "command_timeout",
+                }
+            except OSError:
+                return {
+                    "success": False,
+                    "output": "",
+                    "error": "Command execution failed.",
+                    "error_code": "execution_error",
+                }
+        finally:
+            os.close(pinned_fd)

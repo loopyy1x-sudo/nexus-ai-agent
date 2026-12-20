@@ -626,12 +626,18 @@ def reconcile_staged_publications(
     relative_path: str,
     *,
     expected_sha256: str | None = None,
+    staging_name: str | None = None,
     cleanup_uncommitted: bool = False,
 ) -> dict[str, object]:
-    """Canonical post-restart reconciliation entry point for unknown publish outcomes."""
+    """Canonical post-restart reconciliation entry point for unknown publish outcomes.
+
+    Guarantees durable content-addressed filesystem reconciliation only; canonical
+    ``AssetVersion`` / ``Passport`` identity remains owned by the provenance layer.
+    """
     resolved = resolve_configured_workspace_root(workspace_root)
     return WorkspaceFilesystem(resolved).reconcile_staged_publication(
         relative_path,
         expected_sha256=expected_sha256,
+        staging_name=staging_name,
         cleanup_uncommitted=cleanup_uncommitted,
     )
