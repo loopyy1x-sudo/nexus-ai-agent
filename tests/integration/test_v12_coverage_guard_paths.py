@@ -465,10 +465,17 @@ async def test_input_asset_registration_sql_conflict_guards(
 ) -> None:
     """The three SQL conflict guards of input registration fire typed against
     a real schema with pre-existing conflicting rows."""
-    from tests.integration.test_studio_routes_gaps import (  # namespace import
-        PROJECT as SCAFFOLD_PROJECT,
+    import importlib.util as _ilu
+
+    _spec = _ilu.spec_from_file_location(
+        "_v12_studio_routes_gaps",
+        Path(__file__).with_name("test_studio_routes_gaps.py"),
     )
-    from tests.integration.test_studio_routes_gaps import _admission_scaffold
+    assert _spec is not None and _spec.loader is not None
+    _rg = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_rg)
+    SCAFFOLD_PROJECT = _rg.PROJECT
+    _admission_scaffold = _rg._admission_scaffold
 
     _route, digest, source = await _admission_scaffold(monkeypatch, tmp_path)
     project = SCAFFOLD_PROJECT
