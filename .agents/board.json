@@ -1452,7 +1452,8 @@
         "src/nexus_ai_agent/orchestration/",
         "tests/architecture/",
         "tests/integration/",
-        "tests/unit/"
+        "tests/unit/",
+        "OPERATION_TRUTH.json"
       ]
     },
     {
