@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from sqlalchemy import Table, delete, func, select, update
+from sqlalchemy import Table, delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,6 +60,71 @@ from nexus_ai_agent.storage.db import get_session
 #: Sentinel distinguishing "no expected parent given" from an explicit ``None``
 #: (which is the genesis token).  A bare ``None`` would conflate the two.
 _UNSET: Any = object()
+
+
+class AcceptanceConflict(RevisionConflict):
+    """A refused explicit-acceptance CAS transition (F40).
+
+    Subclasses :class:`RevisionConflict` so existing ``except RevisionConflict``
+    callers keep failing closed, while the HTTP layer can map the stable
+    ``reason`` code (``already_accepted`` / ``stale_acceptance`` /
+    ``revision_already_superseded``) to a typed 409.
+    """
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason = reason
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class AcceptanceRecord:
+    """One durable explicit-acceptance row (the AcceptedRevision CAS state)."""
+
+    project_id: str
+    revision_id: str
+    job_id: str
+    asset_version_id: str | None
+    actor_id: str
+    decision: str
+    idempotency_key: str | None
+    expected_prev_revision_id: str | None
+    cas_seq: int
+    accepted_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "project_id": self.project_id,
+            "revision_id": self.revision_id,
+            "job_id": self.job_id,
+            "asset_version_id": self.asset_version_id,
+            "actor_id": self.actor_id,
+            "decision": self.decision,
+            "idempotency_key": self.idempotency_key,
+            "expected_prev_revision_id": self.expected_prev_revision_id,
+            "cas_seq": self.cas_seq,
+            "accepted_at": self.accepted_at,
+        }
+
+
+#: The explicit-acceptance CAS table.  Created lazily (``IF NOT EXISTS``) on
+#: the SAME database/session factory as the revision tables — one storage
+#: engine, one authority; never a second store.  Portable across the SQLite
+#: and PostgreSQL backends the session factory selects.
+_ACCEPTANCE_DDL = (
+    "CREATE TABLE IF NOT EXISTS project_accepted_revisions ("
+    " project_id TEXT PRIMARY KEY NOT NULL,"
+    " revision_id TEXT NOT NULL,"
+    " job_id TEXT NOT NULL,"
+    " asset_version_id TEXT,"
+    " actor_id TEXT NOT NULL,"
+    " decision TEXT NOT NULL,"
+    " idempotency_key TEXT,"
+    " expected_prev_revision_id TEXT,"
+    " accepted_at TEXT NOT NULL,"
+    " cas_seq INTEGER NOT NULL"
+    ")"
+)
 
 #: The canonical content-address prefix (identical to a revision id).
 _ADDRESS_PREFIX = "sha256:"
@@ -108,6 +173,15 @@ class VerifiedAssetRegistration:
 
 
 @dataclass(frozen=True)
+class InputAssetRegistration:
+    """Idempotent result of the admitted input asset/asset-version/link write."""
+
+    asset_id: str
+    asset_version_id: str
+    link_id: str
+
+
+@dataclass(frozen=True)
 class ArtifactBinding:
     """One durable artifact→revision binding as read back from storage."""
 
@@ -127,6 +201,25 @@ class ArtifactBinding:
     attempt_id: str | None = None
     verifier_digest: str | None = None
     derived_receipt_ref: str | None = None
+
+
+#: Magic-byte validators for the media types the register paths can name.
+_MEDIA_SIGNATURES: dict[str, Any] = {
+    "video/mp4": lambda value: len(value) >= 8 and value[4:8] == b"ftyp",
+    "image/png": lambda value: value.startswith(b"\x89PNG\r\n\x1a\n"),
+    "image/jpeg": lambda value: value.startswith(b"\xff\xd8\xff"),
+    "audio/wav": lambda value: len(value) >= 12 and value[:4] == b"RIFF" and value[8:12] == b"WAVE",
+    "audio/x-wav": lambda value: (
+        len(value) >= 12 and value[:4] == b"RIFF" and value[8:12] == b"WAVE"
+    ),
+    "video/webm": lambda value: value.startswith(b"\x1a\x45\xdf\xa3"),
+}
+
+
+def _media_signature_mismatch(media_type: str, header: bytes) -> bool:
+    """True when ``media_type`` has a known magic byte pattern the header misses."""
+    signature = _MEDIA_SIGNATURES.get(media_type)
+    return signature is not None and not signature(header)
 
 
 def _as_binding(row: orm.ProjectArtifactBinding) -> ArtifactBinding:
@@ -314,6 +407,216 @@ class SqlProjectRevisionStore:
         """Load one revision, refusing cross-project access with a typed error."""
         async with self._session_factory() as session:
             return await self._read_revision(session, project_id, revision_id)
+
+    # -- explicit acceptance (F40: the AcceptedRevision CAS) ------------- #
+
+    async def accept_revision(
+        self,
+        *,
+        project_id: str,
+        revision_id: str,
+        job_id: str,
+        actor_id: str,
+        asset_version_id: str | None = None,
+        expected_prev_revision_id: str | None = None,
+        idempotency_key: str | None = None,
+        decision: str = "ACCEPT",
+    ) -> AcceptanceRecord:
+        """Perform the explicit authorized acceptance CAS transition (F40).
+
+        This is the ONLY acceptance authority for the timeline.trim lifecycle:
+        revision *binding* (``register_verified_asset_version``) is a lineage
+        fact written at completion, never a user decision.  The transition is
+        one transaction over ``project_accepted_revisions``:
+
+        * the target revision must exist and belong to ``project_id``
+          (unknown → :class:`RevisionNotFound`, foreign → :class:`CrossProjectAccess`);
+        * it must be the project's CURRENT head — accepting an outdated pin is
+          refused as ``revision_already_superseded``;
+        * the caller supplies ``expected_prev_revision_id`` (the acceptance
+          head it read; ``None`` when there is none): a mismatch is
+          ``stale_acceptance``, and re-accepting the same revision is
+          ``already_accepted`` — both are :class:`AcceptanceConflict` (409);
+        * two concurrent writers race the primary key / ``cas_seq`` predicate:
+          exactly one commits, the loser gets ``stale_acceptance`` with the
+          row untouched.
+
+        ``job_id``/``actor_id`` are recorded facts; the HTTP lane verifies the
+        job's completed+verified state and the caller's authorization *before*
+        calling this method (the store never trusts a request).
+        """
+        if not project_id or not revision_id or not job_id or not actor_id:
+            raise AcceptanceConflict("invalid_acceptance", "identity fields are required")
+        if decision != "ACCEPT":
+            raise AcceptanceConflict("invalid_acceptance", f"unsupported decision {decision!r}")
+        # Wrong project / unknown revision: the same typed load the rest of
+        # the store uses (RevisionNotFound / CrossProjectAccess).
+        await self.load_revision(project_id, revision_id)
+        head = await self.load_head(project_id)
+        if head is None or head.revision_id != revision_id:
+            raise AcceptanceConflict(
+                "revision_already_superseded",
+                "acceptance targets a revision that is not the current head",
+            )
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat()
+        async with self._session_factory() as session:
+            await session.execute(text(_ACCEPTANCE_DDL))
+            row = (
+                await session.execute(
+                    text(
+                        "SELECT project_id, revision_id, job_id, asset_version_id,"
+                        " actor_id, decision, idempotency_key,"
+                        " expected_prev_revision_id, cas_seq, accepted_at"
+                        " FROM project_accepted_revisions WHERE project_id = :pid"
+                    ),
+                    {"pid": project_id},
+                )
+            ).first()
+            if row is not None:
+                current = AcceptanceRecord(
+                    project_id=str(row[0]),
+                    revision_id=str(row[1]),
+                    job_id=str(row[2]),
+                    asset_version_id=str(row[3]) if row[3] is not None else None,
+                    actor_id=str(row[4]),
+                    decision=str(row[5]),
+                    idempotency_key=str(row[6]) if row[6] is not None else None,
+                    expected_prev_revision_id=(str(row[7]) if row[7] is not None else None),
+                    cas_seq=int(row[8]),
+                    accepted_at=str(row[9]),
+                )
+                if current.revision_id == revision_id:
+                    raise AcceptanceConflict(
+                        "already_accepted",
+                        f"revision {revision_id!r} is already the accepted head",
+                    )
+                if expected_prev_revision_id != current.revision_id:
+                    raise AcceptanceConflict(
+                        "stale_acceptance",
+                        "the acceptance head moved since it was read (CAS token mismatch)",
+                    )
+                result = await session.execute(
+                    text(
+                        "UPDATE project_accepted_revisions SET"
+                        " revision_id = :rev, job_id = :job,"
+                        " asset_version_id = :av, actor_id = :actor,"
+                        " decision = :decision, idempotency_key = :key,"
+                        " expected_prev_revision_id = :expected,"
+                        " accepted_at = :now, cas_seq = :next_seq"
+                        " WHERE project_id = :pid AND cas_seq = :seq"
+                    ),
+                    {
+                        "rev": revision_id,
+                        "job": job_id,
+                        "av": asset_version_id,
+                        "actor": actor_id,
+                        "decision": decision,
+                        "key": idempotency_key,
+                        "expected": expected_prev_revision_id,
+                        "now": now,
+                        "next_seq": current.cas_seq + 1,
+                        "pid": project_id,
+                        "seq": current.cas_seq,
+                    },
+                )
+                # CursorResult carries rowcount; text()-executed DML returns it
+                # at runtime (mypy types the union loosely).
+                if getattr(result, "rowcount", None) != 1:
+                    raise AcceptanceConflict(
+                        "stale_acceptance",
+                        "concurrent acceptance won the CAS (row changed under read)",
+                    )
+                await session.commit()
+                return AcceptanceRecord(
+                    project_id=project_id,
+                    revision_id=revision_id,
+                    job_id=job_id,
+                    asset_version_id=asset_version_id,
+                    actor_id=actor_id,
+                    decision=decision,
+                    idempotency_key=idempotency_key,
+                    expected_prev_revision_id=expected_prev_revision_id,
+                    cas_seq=current.cas_seq + 1,
+                    accepted_at=now,
+                )
+            if expected_prev_revision_id is not None:
+                raise AcceptanceConflict(
+                    "stale_acceptance",
+                    "no acceptance exists yet but a non-None CAS token was supplied",
+                )
+            try:
+                await session.execute(
+                    text(
+                        "INSERT INTO project_accepted_revisions ("
+                        " project_id, revision_id, job_id, asset_version_id,"
+                        " actor_id, decision, idempotency_key,"
+                        " expected_prev_revision_id, accepted_at, cas_seq"
+                        ") VALUES ("
+                        " :pid, :rev, :job, :av, :actor, :decision, :key,"
+                        " :expected, :now, 1)"
+                    ),
+                    {
+                        "pid": project_id,
+                        "rev": revision_id,
+                        "job": job_id,
+                        "av": asset_version_id,
+                        "actor": actor_id,
+                        "decision": decision,
+                        "key": idempotency_key,
+                        "expected": expected_prev_revision_id,
+                        "now": now,
+                    },
+                )
+            except IntegrityError as exc:
+                await session.rollback()
+                raise AcceptanceConflict(
+                    "stale_acceptance", "concurrent acceptance inserted the row first"
+                ) from exc
+            await session.commit()
+            return AcceptanceRecord(
+                project_id=project_id,
+                revision_id=revision_id,
+                job_id=job_id,
+                asset_version_id=asset_version_id,
+                actor_id=actor_id,
+                decision=decision,
+                idempotency_key=idempotency_key,
+                expected_prev_revision_id=expected_prev_revision_id,
+                cas_seq=1,
+                accepted_at=now,
+            )
+
+    async def load_acceptance(self, project_id: str) -> AcceptanceRecord | None:
+        """Read the current acceptance head for one project (durable readback)."""
+        async with self._session_factory() as session:
+            await session.execute(text(_ACCEPTANCE_DDL))
+            row = (
+                await session.execute(
+                    text(
+                        "SELECT project_id, revision_id, job_id, asset_version_id,"
+                        " actor_id, decision, idempotency_key,"
+                        " expected_prev_revision_id, cas_seq, accepted_at"
+                        " FROM project_accepted_revisions WHERE project_id = :pid"
+                    ),
+                    {"pid": project_id},
+                )
+            ).first()
+            if row is None:
+                return None
+            return AcceptanceRecord(
+                project_id=str(row[0]),
+                revision_id=str(row[1]),
+                job_id=str(row[2]),
+                asset_version_id=str(row[3]) if row[3] is not None else None,
+                actor_id=str(row[4]),
+                decision=str(row[5]),
+                idempotency_key=str(row[6]) if row[6] is not None else None,
+                expected_prev_revision_id=str(row[7]) if row[7] is not None else None,
+                cas_seq=int(row[8]),
+                accepted_at=str(row[9]),
+            )
 
     # -- internals ------------------------------------------------------- #
 
@@ -516,20 +819,7 @@ class SqlArtifactBindingStore:
             raise ArtifactRevisionMismatch("published asset digest or size does not match")
         with path.open("rb") as source:
             header = source.read(16)
-        signatures = {
-            "video/mp4": lambda value: len(value) >= 8 and value[4:8] == b"ftyp",
-            "image/png": lambda value: value.startswith(b"\x89PNG\r\n\x1a\n"),
-            "image/jpeg": lambda value: value.startswith(b"\xff\xd8\xff"),
-            "audio/wav": lambda value: (
-                len(value) >= 12 and value[:4] == b"RIFF" and value[8:12] == b"WAVE"
-            ),
-            "audio/x-wav": lambda value: (
-                len(value) >= 12 and value[:4] == b"RIFF" and value[8:12] == b"WAVE"
-            ),
-            "video/webm": lambda value: value.startswith(b"\x1a\x45\xdf\xa3"),
-        }
-        signature = signatures.get(media_type)
-        if signature is not None and not signature(header):
+        if _media_signature_mismatch(media_type, header):
             raise ArtifactRevisionMismatch("published bytes do not match the claimed media type")
         blob_store = self._blob_store or LocalContentAddressedBlobStore(
             path.parent / ".asset-library"
@@ -725,6 +1015,139 @@ class SqlArtifactBindingStore:
                 version_id,
                 _derive_receipt(saved),
             )
+
+    async def register_input_asset_version(
+        self,
+        *,
+        project_id: str,
+        revision_id: str,
+        declared_media_kind: str,
+        content_sha256: str,
+        size_bytes: int,
+        media_type: str,
+        storage_uri: str,
+        blob_store: LocalContentAddressedBlobStore | None = None,
+    ) -> InputAssetRegistration:
+        """Atomically register the admitted INPUT bytes as a durable AssetVersion.
+
+        The source file is measured here (a caller digest is only a claim) and
+        the identities mirror the output registration's project+digest content
+        addressing under a ``source_`` prefix, so identical bytes can never
+        collide with a produced artifact.  The bytes are copied into the same
+        content-addressed blob store the outputs use.  Idempotent: re-reading
+        the same source under the same project is a no-op when every immutable
+        fact matches.  No fence, verifier, receipt or artifact binding applies
+        — an admitted input is not an execution's product.
+        """
+        if not project_id or not revision_id or not declared_media_kind:
+            raise ArtifactBindingError("input asset registration identity is incomplete")
+        if not media_type or not storage_uri:
+            raise ArtifactBindingError("input asset metadata is incomplete")
+        if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes <= 0:
+            raise ArtifactBindingError("input asset size must be a positive integer")
+        path = Path(storage_uri)
+        try:
+            digest = content_address_of_file(path)
+            size = path.stat().st_size
+        except OSError as exc:
+            raise ArtifactRevisionMismatch("admitted input is unavailable") from exc
+        normalized = (
+            content_sha256 if content_sha256.startswith("sha256:") else f"sha256:{content_sha256}"
+        )
+        if digest != normalized or size != size_bytes:
+            raise ArtifactRevisionMismatch("admitted input digest or size does not match")
+        with path.open("rb") as source:
+            header = source.read(16)
+        if _media_signature_mismatch(media_type, header):
+            raise ArtifactRevisionMismatch(
+                "admitted input bytes do not match the claimed media type"
+            )
+        blob = (
+            blob_store
+            or self._blob_store
+            or LocalContentAddressedBlobStore(path.parent / ".asset-library")
+        )
+        with path.open("rb") as source:
+            staging_key, staged_digest, staged_size = blob.stage(
+                source, max_bytes=max(size_bytes, 1)
+            )
+        if staged_digest != digest.removeprefix("sha256:") or staged_size != size:
+            blob.remove_staging(staging_key)
+            raise ArtifactRevisionMismatch("blob staging changed the admitted input bytes")
+        blob_key = blob.blob_key_for(staged_digest)
+        try:
+            stored_digest, stored_size, _ = blob.store(staging_key, blob_key)
+        except OSError as exc:
+            blob.remove_staging(staging_key)
+            raise ArtifactRevisionMismatch("canonical blob publication failed") from exc
+        if stored_digest != staged_digest or stored_size != size:
+            blob.remove_staging(staging_key)
+            raise ArtifactRevisionMismatch("canonical blob readback failed integrity verification")
+        if hashlib.sha256(blob.open(blob_key)).hexdigest() != staged_digest:
+            raise ArtifactRevisionMismatch("canonical blob readback failed integrity verification")
+        await self._load_validated_revision(project_id, revision_id)
+        content_identity = f"{project_id}\0{digest}".encode()
+        suffix = hashlib.sha256(content_identity).hexdigest()
+        asset_id = f"source_asset_{suffix}"
+        version_id = f"source_version_{suffix}"
+        link_id = f"source_link_{hashlib.sha256((project_id + version_id).encode()).hexdigest()}"
+
+        async with self._session_factory() as session:
+            asset = await session.get(orm.Asset, asset_id)
+            if asset is None:
+                session.add(orm.Asset(asset_id=asset_id, media_kind=declared_media_kind))
+                await session.flush()
+            elif asset.media_kind != declared_media_kind:
+                raise ArtifactBindingConflict(
+                    "deterministic input Asset identity has conflicting media kind"
+                )
+            version = await session.get(orm.AssetVersion, version_id)
+            if version is None:
+                session.add(
+                    orm.AssetVersion(
+                        version_id=version_id,
+                        asset_id=asset_id,
+                        content_sha256=digest.removeprefix("sha256:"),
+                        size_bytes=size,
+                        media_kind=declared_media_kind,
+                        media_type=media_type,
+                        blob_key=blob_key,
+                        original_filename=path.name,
+                    )
+                )
+                await session.flush()
+            elif (
+                version.asset_id != asset_id
+                or version.content_sha256 != digest.removeprefix("sha256:")
+                or version.size_bytes != size
+                or version.media_type != media_type
+            ):
+                raise ArtifactBindingConflict("deterministic input AssetVersion identity diverged")
+            link = await session.get(orm.ProjectAssetLink, link_id)
+            if link is None:
+                session.add(
+                    orm.ProjectAssetLink(
+                        link_id=link_id,
+                        project_id=project_id,
+                        asset_id=asset_id,
+                        version_id=version_id,
+                    )
+                )
+                await session.flush()
+            elif (
+                link.project_id != project_id
+                or link.asset_id != asset_id
+                or link.version_id != version_id
+            ):
+                raise CrossProjectAccess(
+                    "input AssetVersion is already linked to different project facts"
+                )
+            try:
+                await session.commit()
+            except IntegrityError as exc:
+                await session.rollback()
+                raise ArtifactBindingConflict("input AssetVersion transaction raced") from exc
+        return InputAssetRegistration(asset_id, version_id, link_id)
 
     async def bind(
         self,

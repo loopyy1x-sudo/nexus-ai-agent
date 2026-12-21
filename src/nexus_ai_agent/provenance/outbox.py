@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from nexus_ai_agent.provenance.graph import (
     CreativeGraph,
     EpistemicProof,
     EpistemicStatus,
+    edge_identity,
     node_identity,
 )
 from nexus_ai_agent.provenance.models import canonical_json, digest_of
@@ -69,6 +71,11 @@ CREATE INDEX IF NOT EXISTS idx_provenance_outbox_status_created
 ON provenance_outbox(status, created_at, outbox_id)
 """
 
+PROVENANCE_OUTBOX_JOB_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_provenance_outbox_job_status
+ON provenance_outbox(job_id, status)
+"""
+
 
 def _utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -81,9 +88,10 @@ def make_outbox_id(job_id: str, attempt_epoch: int, event_type: str) -> str:
 
 
 def ensure_outbox_schema(connection: sqlite3.Connection) -> None:
-    """Create the ``provenance_outbox`` table and index if absent."""
+    """Create the ``provenance_outbox`` table and indexes if absent."""
     connection.execute(PROVENANCE_OUTBOX_TABLE_SQL)
     connection.execute(PROVENANCE_OUTBOX_INDEX_SQL)
+    connection.execute(PROVENANCE_OUTBOX_JOB_INDEX_SQL)
 
 
 def insert_outbox_event_tx(
@@ -156,6 +164,74 @@ class OutboxReconcileReport:
     already_applied: int
     failed: int
     errors: tuple[str, ...] = ()
+
+
+#: Fairness toggle for drain selection (module-level because
+#: ``reconcile_queue_provenance`` builds a fresh store per pass while the
+#: alternation must persist ACROSS passes). Protected by a lock: several
+#: threads may reconcile the same sidecar concurrently. ``alternate`` (the
+#: default) hands every other pass to the failed batch first, so endless
+#: clean arrivals cannot starve recoverable failures (counterexample 1) and
+#: a failing batch cannot starve healthy rows (the original clean-first
+#: guarantee). Tests and operators may pin a mode explicitly for
+#: deterministic ordering.
+_PASS_PREFERENCE_LOCK = threading.Lock()
+_PASS_PREFERENCE_MODE = "alternate"  # "alternate" | "clean_first" | "failed_first"
+_PASS_PREFERENCE_ALTERNATOR = False
+#: Ordering WITHIN the failing bucket, independent of class direction:
+#: ``attempts_first`` surfaces low-attempt (possibly recoverable) rows,
+#: ``created_first`` surfaces the oldest rows. The default alternates both
+#: dimensions per pass so NEITHER ordering can starve the other class of
+#: row under a supported workload (F03: continuous arrivals of new
+#: low-attempt failures must not bury older recoverable rows, and CE2's
+#: >batch-limit permanent failures must not bury later recoverable ones).
+_FAILED_ORDER_MODE = "alternate"  # "alternate" | "attempts_first" | "created_first"
+_FAILED_ORDER_ALTERNATOR = False
+
+
+def set_provenance_pass_preference(mode: str | None, *, failed_order: str | None = None) -> None:
+    """Pin or restore the two independent selection dimensions.
+
+    ``mode``: ``clean_first`` / ``failed_first`` / ``None`` (alternate).
+    ``failed_order``: ``attempts_first`` / ``created_first`` / ``None``
+    (alternate) — ordering within the failing bucket.
+    """
+    global _PASS_PREFERENCE_MODE, _FAILED_ORDER_MODE
+    if mode is None:
+        mode = "alternate"
+    if mode not in {"alternate", "clean_first", "failed_first"}:
+        raise ValueError(f"unknown pass preference: {mode!r}")
+    if failed_order is None:
+        failed_order = "alternate"
+    if failed_order not in {"alternate", "attempts_first", "created_first"}:
+        raise ValueError(f"unknown failed-bucket order: {failed_order!r}")
+    with _PASS_PREFERENCE_LOCK:
+        _PASS_PREFERENCE_MODE = mode
+        _FAILED_ORDER_MODE = failed_order
+
+
+def _next_pass_failed_first() -> bool:
+    """Consume one class-direction preference (under the module lock)."""
+    global _PASS_PREFERENCE_ALTERNATOR
+    with _PASS_PREFERENCE_LOCK:
+        if _PASS_PREFERENCE_MODE == "failed_first":
+            return True
+        if _PASS_PREFERENCE_MODE == "clean_first":
+            return False
+        _PASS_PREFERENCE_ALTERNATOR = not _PASS_PREFERENCE_ALTERNATOR
+        return _PASS_PREFERENCE_ALTERNATOR
+
+
+def _next_failed_order_attempts_first() -> bool:
+    """Consume one within-failed-bucket ordering preference (F03)."""
+    global _FAILED_ORDER_ALTERNATOR
+    with _PASS_PREFERENCE_LOCK:
+        if _FAILED_ORDER_MODE == "attempts_first":
+            return True
+        if _FAILED_ORDER_MODE == "created_first":
+            return False
+        _FAILED_ORDER_ALTERNATOR = not _FAILED_ORDER_ALTERNATOR
+        return _FAILED_ORDER_ALTERNATOR
 
 
 class ProvenanceOutboxStore:
@@ -243,18 +319,84 @@ class ProvenanceOutboxStore:
             applied_at=str(row["applied_at"]) if row["applied_at"] is not None else None,
         )
 
-    def list_pending(self, *, limit: int = 100) -> list[OutboxEvent]:
+    def list_pending(
+        self, *, limit: int = 100, failed_first: bool | None = None
+    ) -> list[OutboxEvent]:
+        """Return drain-eligible pending events using only existing columns.
+
+        Two rules make recovery starvation-free without any schema change:
+
+        * **Alternating bucket priority** — rows are ordered by a two-bucket
+          priority (currently-failing ``last_error IS NOT NULL`` vs healthy)
+          with the *direction* chosen per call: ``failed_first=True`` retries
+          the failing batch, ``False`` drains healthy rows first, and ``None``
+          (the default) alternates via the module toggle. Either class is
+          therefore selected within one pass of the other class receiving a
+          full batch: endless clean arrivals cannot starve recoverable
+          failures (counterexample 1) and a failing batch can never occupy
+          the whole batch and starve independent, currently-healthy later
+          events (counterexamples 2/4). Ordering WITHIN the failing bucket
+          alternates per pass between least-tried (``attempts`` ASC — so
+          recoverable rows surface ahead of rows that keep burning retries,
+          counterexample 2) and oldest-first (``created_at`` — so older
+          recoverable rows are never buried by a continuous stream of fresh
+          low-attempt failures, F03). Within the healthy bucket the durable
+          ``created_at, outbox_id`` order is always preserved, so a healthy
+          chain still drains head-first in one pass.
+
+        * **Failing-predecessor guard** — within one ``job_id``, a row whose
+          earlier event is still PENDING *and currently failing*
+          (``last_error IS NOT NULL``) is held back, so a dependent tail is
+          never selected past a known-failing predecessor (no dependent
+          reordering across passes). ``FAILED_DEAD`` predecessors are
+          terminal and hold nothing back; previously-applied-then-replayed
+          predecessors have ``last_error = NULL`` and hold nothing back.
+
+        A poison chain stays honestly ``PENDING`` with ``attempts`` /
+        ``last_error`` visible until it applies or an operator dead-letters it
+        through the existing ``FAILED_DEAD`` + ``requeue_dead_letters`` path;
+        there is deliberately no invented skip/backoff column.
+        """
         if limit < 1:
             raise ValueError("limit must be >= 1")
+        if failed_first is None:
+            failed_first_param = _next_pass_failed_first()
+            attempts_first_param = _next_failed_order_attempts_first()
+        else:
+            failed_first_param = bool(failed_first)
+            # Explicit class direction keeps the within-bucket dimension on
+            # its own default alternation unless the caller pins it via the
+            # module setter (tests pin both for determinism).
+            attempts_first_param = _next_failed_order_attempts_first()
         with self._connection(write=False) as conn:
             rows = conn.execute(
                 """
-                SELECT * FROM provenance_outbox
-                WHERE status = 'PENDING'
-                ORDER BY created_at ASC, outbox_id ASC
+                SELECT * FROM provenance_outbox AS head
+                WHERE head.status = 'PENDING'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM provenance_outbox AS earlier
+                    WHERE earlier.job_id = head.job_id
+                      AND earlier.status = 'PENDING'
+                      AND earlier.last_error IS NOT NULL
+                      AND (earlier.created_at < head.created_at
+                           OR (earlier.created_at = head.created_at
+                               AND earlier.outbox_id < head.outbox_id))
+                  )
+                ORDER BY CASE WHEN head.last_error IS NULL THEN
+                            CASE WHEN ? THEN 1 ELSE 0 END
+                            ELSE CASE WHEN ? THEN 0 ELSE 1 END END,
+                         CASE WHEN head.last_error IS NULL THEN 0
+                              ELSE CASE WHEN ? THEN head.attempts ELSE 0 END
+                         END ASC,
+                         head.created_at ASC, head.outbox_id ASC
                 LIMIT ?
                 """,
-                (limit,),
+                (
+                    int(failed_first_param),
+                    int(failed_first_param),
+                    int(attempts_first_param),
+                    limit,
+                ),
             ).fetchall()
         return [self._from_row(row) for row in rows]
 
@@ -332,8 +474,18 @@ class OutboxReconciler:
         already_applied = 0
         failed = 0
         errors: list[str] = []
+        # In-batch dependency hold (counterexamples 3/8): a job whose event
+        # failed *non-dead* earlier in this same materialized batch must not
+        # have its later events applied behind it — they stay honestly
+        # PENDING with no attempt consumed. DEAD failures are terminal by
+        # existing policy and deliberately do NOT hold successors: the
+        # predecessor can never recover, so its dependents must keep flowing
+        # to a terminal state rather than queue forever behind a dead head.
+        held_jobs: set[str] = set()
 
         for event in pending:
+            if event.job_id in held_jobs:
+                continue
             try:
                 payload = json.loads(event.payload_json)
                 if not isinstance(payload, dict):
@@ -351,6 +503,8 @@ class OutboxReconciler:
                 errors.append(msg)
                 dead = isinstance(exc, (ValueError, json.JSONDecodeError))
                 self._outbox.record_failure(event.outbox_id, error=str(exc), dead_letter=dead)
+                if not dead:
+                    held_jobs.add(event.job_id)
 
         return OutboxReconcileReport(
             scanned=len(pending),
@@ -477,6 +631,10 @@ class OutboxReconciler:
                 ):
                     if payload.get(key) is not None:
                         art_payload[key] = payload[key]
+                # The envelope verifier compares the node's artifact digest to
+                # the envelope's bare-hex ``artifact_sha256``; record it in the
+                # payload (the raw event only carries the prefixed digest).
+                art_payload.setdefault("artifact_sha256", artifact_digest.removeprefix("sha256:"))
                 ev_digest = (
                     str(payload["verification_proof_digest"])
                     if isinstance(payload.get("verification_proof_digest"), str)
@@ -535,6 +693,51 @@ class OutboxReconciler:
                         verification_proof=parsed_proof,
                         evidence_digest=ev_digest,
                     )
+                # Materialize every declared input asset as its graph node and
+                # the derivation edge, the way the stage-2b reconciler does:
+                # the envelope verifier requires each input id to resolve to an
+                # ARTIFACT ancestor of this node (identity-matched, not payload
+                # scanned).  Events without input ids leave the graph untouched.
+                project_for_assets = str(payload.get("project_id") or "")
+                raw_inputs = payload.get("input_asset_version_ids")
+                input_ids = (
+                    sorted({str(value) for value in raw_inputs if str(value)})
+                    if isinstance(raw_inputs, (list, tuple))
+                    else []
+                )
+                if project_for_assets and input_ids:
+                    for input_id in input_ids:
+                        asset_identity = {
+                            "project_id": project_for_assets,
+                            "asset_version_id": input_id,
+                        }
+                        asset_node_id = node_identity("ARTIFACT", asset_identity)
+                        if self._graph.get_node(asset_node_id) is None:
+                            self._graph.put_node(
+                                kind="ARTIFACT",
+                                identity=asset_identity,
+                                payload={"asset_version_id": input_id},
+                                logical_entity_id=(
+                                    f"asset_version:{project_for_assets}:{input_id}"
+                                ),
+                                revision_id=input_id,
+                                content_digest="sha256:"
+                                + hashlib.sha256(
+                                    f"{project_for_assets}:{input_id}".encode()
+                                ).hexdigest(),
+                                source="outbox_reconciler",
+                            )
+                        expected_edge = edge_identity(
+                            "ARTIFACT_DERIVED_FROM", asset_node_id, art_res_id
+                        )
+                        if self._graph.get_edge(expected_edge) is None:
+                            self._graph.put_edge(
+                                relation="ARTIFACT_DERIVED_FROM",
+                                src=asset_node_id,
+                                dst=art_res_id,
+                                payload={"project_id": project_for_assets},
+                                source="outbox_reconciler",
+                            )
 
 
 # --------------------------------------------------------------------------- #

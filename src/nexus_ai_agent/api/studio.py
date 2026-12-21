@@ -114,6 +114,9 @@ def _enforce_optional_principal_rbac(project_id: str, request: Request) -> None:
             )
         except StudioAuthorizationError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        # The authenticated principal is a durable identity fact for write
+        # routes that must record WHO decided (explicit acceptance CAS).
+        request.state.studio_principal_id = principal_id
     finally:
         auth_store.close()
 
@@ -322,12 +325,172 @@ async def submit_studio_render(project_id: str, request: Request) -> JSONRespons
     try:
         result = await service.submit(project_id=project_id, submission=submission)
     except StudioSubmissionRefused as exc:
-        status = 503 if exc.reason == "identity_unavailable" else 400
+        if exc.reason == "idempotency_conflict":
+            raise HTTPException(status_code=409, detail="idempotency_conflict") from None
+        status = 503 if exc.reason in {"identity_unavailable", "queue_unavailable"} else 400
         raise HTTPException(status_code=status, detail=str(exc)) from None
     return JSONResponse(result, status_code=202)
 
 
+def _validated_job_id(job_id: str) -> str:
+    if not job_id or len(job_id) > 128 or "/" in job_id or ".." in job_id:
+        raise HTTPException(status_code=400, detail="invalid job id")
+    return job_id
+
+
+def _acceptance_actor(request: Request) -> str:
+    """The durable identity that performs an explicit acceptance decision.
+
+    The authenticated principal (RBAC lane) is authoritative; a deployment
+    without principal RBAC falls back to the composition-root canonical
+    principal.  A request body can never assert the actor.
+    """
+    actor = str(getattr(request.state, "studio_principal_id", "") or "")
+    if actor:
+        return actor
+    facts = resolve_studio_facts_from_env()
+    if facts is not None and facts.principal_id:
+        return facts.principal_id
+    raise HTTPException(
+        status_code=503,
+        detail="identity_unavailable: no principal identity to record the acceptance",
+    )
+
+
+@router.get(
+    "/projects/{project_id}/acceptance",
+    dependencies=[Depends(require_studio_project)],
+)
+async def get_studio_acceptance(project_id: str) -> dict[str, Any]:
+    """Durable readback of the project's current AcceptedRevision head (CAS)."""
+    from nexus_ai_agent.creative.project_state.store import SqlProjectRevisionStore
+
+    record = await SqlProjectRevisionStore().load_acceptance(project_id)
+    return {"acceptance": record.to_dict() if record is not None else None}
+
+
+@router.post(
+    "/projects/{project_id}/revisions/{revision_id}/acceptance",
+    dependencies=[Depends(require_studio_project)],
+)
+async def accept_studio_revision(
+    project_id: str, revision_id: str, request: Request
+) -> JSONResponse:
+    """Explicit authorized acceptance — the AcceptedRevision CAS (F38/F40).
+
+    Separate from completion: a finished job only *binds* its pinned revision
+    (lineage); this route is the one durable ACCEPT/REJECT decision an
+    authorized caller can make, implemented as the compare-and-swap in
+    ``SqlProjectRevisionStore.accept_revision`` over the SAME database as the
+    revisions (one authority, no parallel store).
+
+    Gates, in order (each refuses closed):
+
+    1. bearer/HttpOnly-session authentication + project scope + principal
+       RBAC (dependency) — an unauthorized caller never reaches the store
+       (401/403/404);
+    2. typed body (``job_id`` required, extra fields refused);
+    3. the job must exist in THIS project (404, no cross-project oracle),
+       be COMPLETED with the queue's independent verification PASS (409
+       ``job_not_completed`` / ``artifact_not_verified``);
+    4. the job's pinned ``base_revision_id`` must be the revision in the path
+       (409 ``revision_mismatch``);
+    5. the store's CAS: unknown/foreign revision → 404, superseded revision →
+       409 ``revision_already_superseded``, stale CAS token → 409
+       ``stale_acceptance``, duplicate → 409 ``already_accepted``.
+    """
+    from nexus_ai_agent.api.app import get_creative_registry
+    from nexus_ai_agent.creative.project_state.models import (
+        CrossProjectAccess,
+        RevisionNotFound,
+    )
+    from nexus_ai_agent.creative.project_state.store import (
+        AcceptanceConflict,
+        SqlProjectRevisionStore,
+    )
+
+    if not revision_id or len(revision_id) > 160 or "/" in revision_id or ".." in revision_id:
+        raise HTTPException(status_code=400, detail="invalid revision id")
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001 - malformed JSON is a typed 400, never a 500
+        raise HTTPException(status_code=400, detail="invalid_request: body is not JSON") from None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="invalid_request: body must be an object")
+    allowed = {"job_id", "expected_prev_revision_id", "idempotency_key"}
+    unexpected = sorted(set(body) - allowed)
+    if unexpected:
+        raise HTTPException(
+            status_code=400, detail=f"invalid_request: unexpected fields {unexpected}"
+        )
+    job_id = body.get("job_id")
+    if not isinstance(job_id, str) or not job_id:
+        raise HTTPException(status_code=400, detail="invalid_request: job_id is required")
+    _validated_job_id(job_id)
+    expected_prev = body.get("expected_prev_revision_id")
+    if expected_prev is not None and not isinstance(expected_prev, str):
+        raise HTTPException(
+            status_code=400, detail="invalid_request: expected_prev_revision_id must be a string"
+        )
+    idem_key = body.get("idempotency_key")
+    if idem_key is not None and (not isinstance(idem_key, str) or len(idem_key) > 256):
+        raise HTTPException(status_code=400, detail="invalid_request: invalid idempotency_key")
+    actor_id = _acceptance_actor(request)
+
+    registry = get_creative_registry()
+    # Project scoping through the one read authority: a foreign/unknown job
+    # is indistinguishable (404), never an existence oracle.
+    try:
+        await StudioReadService(registry).read_job(project_id=project_id, job_id=job_id)
+    except ProjectReadDenied:
+        raise HTTPException(status_code=404, detail="studio state not found") from None
+    try:
+        row = await registry.get_job(job_id)
+    except Exception:  # noqa: BLE001 - an unreadable row is a typed 404
+        raise HTTPException(status_code=404, detail="studio state not found") from None
+    if not isinstance(row, Mapping):
+        raise HTTPException(status_code=404, detail="studio state not found")
+    try:
+        _require_completed_and_verified(row)
+    except DownloadRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.reason) from None
+    result_map = row.get("result")
+    result_map = result_map if isinstance(result_map, Mapping) else {}
+    binding_map = result_map.get("artifact_binding")
+    binding_map = binding_map if isinstance(binding_map, Mapping) else {}
+    # The confirm phase's top-level result mutations are lost to the queue's
+    # shallow copy; the nested binding dict is the durable carrier (same rule
+    # as verification_proof_digest) — accept either spelling of the pin.
+    bound_revision = str(result_map.get("base_revision_id") or binding_map.get("revision_id") or "")
+    if bound_revision != revision_id:
+        raise HTTPException(
+            status_code=409,
+            detail="revision_mismatch",
+        )
+    asset_version_id = result_map.get("asset_version_id") or binding_map.get("artifact_version_id")
+    store = SqlProjectRevisionStore()
+    try:
+        record = await store.accept_revision(
+            project_id=project_id,
+            revision_id=revision_id,
+            job_id=job_id,
+            actor_id=actor_id,
+            asset_version_id=str(asset_version_id) if asset_version_id else None,
+            expected_prev_revision_id=expected_prev,
+            idempotency_key=idem_key,
+        )
+    except AcceptanceConflict as exc:
+        raise HTTPException(status_code=409, detail=exc.reason) from None
+    except RevisionNotFound:
+        raise HTTPException(status_code=404, detail="revision not found") from None
+    except CrossProjectAccess:
+        raise HTTPException(status_code=404, detail="revision not found") from None
+    return JSONResponse({"status": "accepted", "acceptance": record.to_dict()})
+
+
 __all__ = [
+    "accept_studio_revision",
+    "get_studio_acceptance",
     "get_studio_job_state",
     "get_studio_submission_service",
     "require_studio_project",
