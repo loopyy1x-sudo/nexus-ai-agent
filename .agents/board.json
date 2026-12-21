@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-21T06:30:19Z",
+  "updated_at": "2026-12-21T19:28:35Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -10439,7 +10439,7 @@
       "title_fa": "S1: مرز اختصاصی workspace و قابلیت‌های قابل اعتماد عملیات فایل",
       "zone": "pr-backlog-security",
       "priority": "P1",
-      "status": "active",
+      "status": "expired",
       "scope": "Establish S1 workspace and file-tool trust boundary inside the 9 authorized exact paths (Option A-core delegation approved by owner): replace default '.' workspace root with dedicated 'data/workspace'; fail closed on missing/empty/unsafe workspace config without CWD fallback; remove process-global NEXUS_WORKSPACE_ROOT mutation in CLI startup/smoke; harden WorkspaceFilesystem with O_NONBLOCK/S_ISREG checks, bounded read_text/write_text/list_names limits, atomic staging+replace write_text, and sanitized errors without absolute path disclosure; add optional fail-closed PrincipalId/capability enforcement in ToolRegistry while keeping existing callers compatible. Excludes PR #39, PR #40, blob_store.py, Wave 9 regeneration, and F1/S4 redesign Extended (V5, generation 2, zero zone overlap expansion) to add src/nexus_ai_agent/orchestration/graph.py and src/nexus_ai_agent/agents/executor_agent.py for minimal S1.5 trusted PrincipalId/capability propagation and preservation of typed tool error_code/published/stage/retryable outcomes.",
       "scope_fa": "ایجاد مرز اعتماد S1 برای workspace و ابزارهای فایل فقط در ۹ مسیر دقیق مجاز (Option A-core مورد تأیید مالک)، بدون دستکاری PR #39، PR #40، blob_store.py یا بازتولید Wave 9.",
       "prerequisites": [],
@@ -10484,7 +10484,8 @@
       "ttl_hours": 24,
       "gates_owner": false,
       "generation": 5,
-      "note": "Owner-approved Option A-core (4 files added to pr-backlog-security, +17 advisory overlaps, 0 removed). V5 generation 2 adds orchestration/graph.py and agents/executor_agent.py (already inside pr-backlog-security, +0 zone overlaps). Wave9 regeneration locked (FALSE). | V7-A2 gen 3: owner-authorized narrow expansion adding system_shell.py, Dockerfile, koyeb.yaml (zero active claim conflicts). | V8 gen 4: conditionally authorized genuine Wave 9 pre-merge evidence pair for 2ac2d3d3b40f via official scripts/benchmark_wave9_real_media_slice.py --require-clean (OPTION_F unchanged). | V9 gen 5: owner-authorized narrow expansion adding docs/architecture/MODULE_MAP.md (R36) and docs/DECISION_LOG.md (D-0054) per AGENTS.md §7; zero active claim conflicts."
+      "note": "Owner-approved Option A-core (4 files added to pr-backlog-security, +17 advisory overlaps, 0 removed). V5 generation 2 adds orchestration/graph.py and agents/executor_agent.py (already inside pr-backlog-security, +0 zone overlaps). Wave9 regeneration locked (FALSE). | V7-A2 gen 3: owner-authorized narrow expansion adding system_shell.py, Dockerfile, koyeb.yaml (zero active claim conflicts). | V8 gen 4: conditionally authorized genuine Wave 9 pre-merge evidence pair for 2ac2d3d3b40f via official scripts/benchmark_wave9_real_media_slice.py --require-clean (OPTION_F unchanged). | V9 gen 5: owner-authorized narrow expansion adding docs/architecture/MODULE_MAP.md (R36) and docs/DECISION_LOG.md (D-0054) per AGENTS.md §7; zero active claim conflicts.",
+      "release_reason": "auto-released by gc at 2026-12-21T19:28:35Z (stale active lease)"
     },
     {
       "task": "nagar-timeline-trim-studio-lifecycle",
@@ -10530,7 +10531,13 @@
         "tests/architecture/test_studio_read_boundary.py",
         "tests/unit/api/test_studio_rbac_branches.py",
         "tests/integration/test_v12_coverage_guard_paths.py",
-        "OPERATION_TRUTH.json"
+        "OPERATION_TRUTH.json",
+        "docs/README.md",
+        "docs/audits/benchmarks/wave9_real_media_slice_b05283ce5030.json",
+        "docs/audits/benchmarks/wave9_real_media_slice_77b7aea8de8e.json",
+        "docs/audits/benchmarks/wave9_real_media_slice_77b7aea8de8e.md",
+        "docs/audits/benchmarks/wave9_real_media_slice_2e3ad70d3568.json",
+        "docs/audits/benchmarks/wave9_real_media_slice_2e3ad70d3568.md"
       ],
       "agent_branch": "arena/f11c6901-nexus-ai-agent",
       "claimed_at": "2026-12-21T06:30:19Z",
