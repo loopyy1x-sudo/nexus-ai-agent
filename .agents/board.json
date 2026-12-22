@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-22T09:10:54Z",
+  "updated_at": "2026-12-22T12:25:25Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9418,14 +9418,15 @@
         "docs/audits/benchmarks/wave9_real_media_slice_2e3ad70d3568.json",
         "docs/audits/benchmarks/wave9_real_media_slice_56c39ce85812.json",
         "docs/audits/benchmarks/wave9_real_media_slice_56c39ce85812.md",
-        "docs/README.md"
+        "docs/README.md",
+        ".github/dependency-audit.json"
       ],
       "agent_branch": "arena/16d3254a-nexus-ai-agent",
       "claimed_at": "2026-12-22T09:10:54Z",
       "ttl_hours": 24,
       "gates_owner": false,
-      "note": "",
-      "generation": 2,
+      "note": "gen 3 (2026-12-22T12:25:25Z): extended to .github/dependency-audit.json for the owner-authorized CVE-2026-137940 no-fix-released acceptance (ImageMath has 0 occurrences repo-wide).",
+      "generation": 3,
       "previous_release_reason": "auto-released by gc at 2026-12-22T08:28:15Z (stale active lease)"
     },
     {
