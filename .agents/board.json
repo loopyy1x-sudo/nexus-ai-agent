@@ -1403,6 +1403,7 @@
         "./",
         ".agents/",
         ".github/workflows/",
+        ".github/dependency-audit.json",
         ".openhands/memory/",
         "docs/",
         "docs/architecture/",
