@@ -245,6 +245,14 @@ class CreativeRenderPayload(BaseModel):
     revision_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     revision_hash: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
+    # Declared input lineage (Wave 12): content-addressed AssetVersion ids of
+    # the admitted source bytes, registered by the submission surface from
+    # MEASURED files against the pinned revision's declared assets. Empty on
+    # rows written before the binding existed and on submissions whose input
+    # could not honestly be bound; the worker copies it into the result and
+    # the provenance outbox materializes the matching asset nodes and edges.
+    input_asset_version_ids: list[str] = Field(default_factory=list)
+
     @model_validator(mode="after")
     def _revision_pin_is_complete(self) -> CreativeRenderPayload:
         """A revision pin requires the project it belongs to and its hash."""
@@ -1172,6 +1180,15 @@ async def _run_render_branch(
     except Exception as exc:
         raise CreativeRenderError("invalid_request", f"unreadable media: {exc}") from exc
     duration_us = payload.media_duration_us or probed.duration_us
+    if not probed.has_audio:
+        # The render lane's filtergraph is audio-bearing by contract, so an
+        # audio-less container is refused HERE with the same typed code the
+        # audio lane already uses — before any FFmpeg process runs — never a
+        # raw filtergraph error surfacing as a generic render_failed, and
+        # never a half-written artifact.
+        raise CreativeRenderError(
+            "no_audio_stream", "the staged container carries no readable audio stream"
+        )
 
     sha256 = sha256_file(input_path)
     # A pinned job (task-282 Slice 1) executes the EXACT revision it was admitted
@@ -1231,6 +1248,11 @@ async def _run_render_branch(
         "artifact_path": str(out_path),
         "artifact_kind": "video",
         "sha256": sha256_file(out_path),
+        # The digest of the SOURCE media this artifact was measured from —
+        # the same value the pinned revision's assets were reconciled onto
+        # above, and the provenance identity the studio projection seals into
+        # the download passport.
+        "source_sha256": sha256,
         "size_bytes": out_path.stat().st_size,
         "duration_us": measured.duration_us,
         "height": measured.height,
@@ -1772,18 +1794,25 @@ async def creative_render_binding_confirm(
             )
             result["asset_version_id"] = registration.asset_version_id
             result["base_revision_id"] = revision_id
-            result["accepted_revision_id"] = registration.binding.revision_id
+            # F39/F40: completion never *accepts* anything. The binding's
+            # revision is the PINNED input revision (a lineage fact); explicit
+            # authorized acceptance is the separate durable AcceptedRevision
+            # CAS transition (SqlProjectRevisionStore.accept_revision via
+            # POST …/revisions/{revision_id}/acceptance). The queue's completed
+            # outbox payload still projects base_revision_id under the
+            # revision-bound passport's accepted_revision_id field (that field
+            # is the envelope's lineage binding, compare stage2b), but this
+            # result no longer claims an acceptance decision.
             result["verification_proof_digest"] = verifier_digest
             intent["artifact_version_id"] = registration.asset_version_id
             intent["base_revision_id"] = revision_id
-            intent["accepted_revision_id"] = registration.binding.revision_id
             intent["verification_proof_digest"] = verifier_digest
             intent["derived_receipt_ref"] = registration.binding.derived_receipt_ref
         else:
             # Compatibility for payload schemas that carry no persisted
             # ArtifactPassport: those keep the established revision binding and
             # are never presented as first-class AssetVersion lineage.
-            bound = await store.bind(
+            await store.bind(
                 project_id=project_id,
                 revision_id=revision_id,
                 artifact_id=measured,
@@ -1793,10 +1822,11 @@ async def creative_render_binding_confirm(
                 artifact_version_id=intent.get("artifact_version_id") or None,
                 attempt=fencing_token,
             )
+            # F39/F40 (compat branch): same rule — the bound revision is the
+            # pin, never an acceptance; the explicit CAS lives in
+            # SqlProjectRevisionStore.accept_revision.
             result["base_revision_id"] = revision_id
-            result["accepted_revision_id"] = bound.revision_id
             intent["base_revision_id"] = revision_id
-            intent["accepted_revision_id"] = bound.revision_id
         from nexus_ai_agent.provenance.graph import node_identity
 
         raw_inputs = payload.get("input_asset_version_ids") or result.get("input_asset_version_ids")
@@ -2326,7 +2356,13 @@ def _studio_projection(
 
     root = Path(studio_workspace).resolve()
     component = attempt_component or attempt_id
-    job_component = str(payload.get("_queue_job_id"))
+    # The queue threads the job identity through the publish context (see the
+    # `_queue_job_id` sites below); the ORIGINAL submission payload never
+    # carries it, so the result context is the authoritative fallback —
+    # without it every job in a deployment would share ``jobs/None`` and a
+    # second job with the same artifact name would collide with a foreign
+    # artifact instead of projecting under its own job.
+    job_component = str(payload.get("_queue_job_id") or result.get("_queue_job_id"))
     destination = _studio_projection_root(root, job_component, component) / published.name
     try:
         # The chain is inspected BEFORE anything is created: ``mkdir(parents=True)``

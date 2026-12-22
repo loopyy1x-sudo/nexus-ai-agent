@@ -36,13 +36,16 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import mimetypes
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nexus_ai_agent.creative.studio.models import ActorIdentity
+from nexus_ai_agent.jobs.creative_passport import CreativeRequestConflictError
 from nexus_ai_agent.nagar.creative.handoff import (
     AUDIO_BEATS_SURFACE_OPERATION,
     AUDIO_DENOISE_SURFACE_OPERATION,
@@ -269,6 +272,10 @@ class _RevisionStorePort(Protocol):
 
 
 class _QueuePort(Protocol):
+    #: The queue sidecar path — input lineage binds its content-addressed
+    #: blobs to the same artifact root the publication confirm uses.
+    db_path: Path
+
     async def enqueue(
         self, *, job_type: str, idempotency_key: str, payload: dict[str, Any]
     ) -> str: ...
@@ -315,6 +322,7 @@ class StudioRenderSubmissionService:
         # project with no committed revision is refused (there is nothing to pin).
         revision_store = self._revision_store
         revision_pin: tuple[str, str] | None = None
+        head: Any = None
         if revision_store is not None:
             try:
                 head = await revision_store.load_head(project_id)
@@ -361,11 +369,32 @@ class StudioRenderSubmissionService:
         except Exception as exc:  # noqa: BLE001 - a refusal is a typed answer, never a 500
             raise StudioSubmissionRefused("refused", f"{type(exc).__name__}: {exc}") from exc
 
-        job_id = await self._queue.enqueue(
-            job_type=CREATIVE_RENDER_JOB_TYPE,
-            idempotency_key=str(payload["idempotency_key"]),
+        payload = await self._bind_input_lineage(
+            project_id=project_id,
+            head=head,
+            proposal=proposal,
             payload=payload,
+            canonical_operation=canonical_operation,
         )
+
+        try:
+            job_id = await self._queue.enqueue(
+                job_type=CREATIVE_RENDER_JOB_TYPE,
+                idempotency_key=str(payload["idempotency_key"]),
+                payload=payload,
+            )
+        except CreativeRequestConflictError:
+            raise StudioSubmissionRefused("idempotency_conflict") from None
+        except Exception as exc:  # noqa: BLE001 - a queue outage is a typed refusal
+            # F44 contract: the input AssetVersion above is ALREADY committed
+            # (registration precedes enqueue by design).  An enqueue failure
+            # leaves that registration as recoverable residue with NO job —
+            # never a half-admitted row.  Retrying the identical submission is
+            # idempotent: register_input_asset_version returns the same
+            # content-addressed ids and enqueue admits exactly one job, so the
+            # window cannot split-brain.  The caller gets the stable reason
+            # code ONLY — storage internals never reach the response body.
+            raise StudioSubmissionRefused("queue_unavailable") from exc
         facts_row = await self._queue.get_job_facts_async(job_id)
         attempt = int(getattr(facts_row, "attempt", 0) or 0)
         status = str(getattr(facts_row, "status", "pending") or "pending")
@@ -380,6 +409,99 @@ class StudioRenderSubmissionService:
             "revision_id": payload.get("revision_id"),
             "state_url": f"/api/studio/projects/{project_id}/jobs/{job_id}/state",
         }
+
+    async def _bind_input_lineage(
+        self,
+        *,
+        project_id: str,
+        head: Any,
+        proposal: Any,
+        payload: dict[str, Any],
+        canonical_operation: str,
+    ) -> dict[str, Any]:
+        """Register the admitted input's durable AssetVersion and declare it.
+
+        Scope: the canonical trim lane (the only proposal that names a clip
+        asset) against a committed revision that declares that asset.  The
+        source bytes are measured here — a caller digest is only a claim.  An
+        unreadable file, a revision that declares no such asset, or bytes that
+        differ from the revision's declaration admit WITHOUT an input lineage
+        claim (exactly as they did before this binding existed), while a
+        measured file whose bytes disagree with the admitted digest is a typed
+        refusal: a stale or corrupt claim never becomes durable state.
+
+        F43 crash/GC contract (blob publish BEFORE SQL commit):
+        ``register_input_asset_version`` publishes the content-addressed blob
+        first and commits the AssetVersion/link rows second.  A failure in
+        between (crash, storage error, revision load failure) leaves exactly
+        the published blob and ZERO SQL rows — an orphan blob, which is safe
+        by construction: blobs are keyed by their own digest, every failure
+        path removes only *staging* keys (never a published blob), and a
+        published blob may already be referenced by another project's
+        committed AssetVersion, so no failure path may delete or rewrite it.
+        Retry re-runs the same idempotent registration: ``store`` of identical
+        bytes under the same key is a no-op, the readback re-verifies, and the
+        SQL transaction commits — converging to one AssetVersion without ever
+        touching shared content.
+        """
+        if canonical_operation != TRIM_OPERATION or head is None:
+            return payload
+        inputs = dict(getattr(proposal, "input", None) or {})
+        clip_asset_id = inputs.get("clip_asset_id")
+        if not isinstance(clip_asset_id, str) or not clip_asset_id:
+            return payload
+        try:
+            project = head.to_project()
+        except Exception:  # noqa: BLE001 - an unreadable state admits without lineage
+            return payload
+        declared = next(
+            (asset for asset in project.assets if asset.asset_id == clip_asset_id), None
+        )
+        if declared is None:
+            return payload
+        from nexus_ai_agent.creative.assets.blob_store import LocalContentAddressedBlobStore
+        from nexus_ai_agent.creative.project_state.store import (
+            SqlArtifactBindingStore,
+            content_address_of_file,
+        )
+
+        input_path = Path(str(payload.get("input_path") or ""))
+        try:
+            measured = content_address_of_file(input_path)
+            size = input_path.stat().st_size
+        except OSError:
+            return payload
+        claimed = str(payload.get("input_sha256") or "")
+        if claimed and _bare_hex(claimed) != measured.removeprefix("sha256:"):
+            raise StudioSubmissionRefused(
+                "invalid_request", "input_sha256 does not match the measured input bytes"
+            )
+        if _bare_hex(str(declared.content_sha256)) != measured.removeprefix("sha256:"):
+            # The revision declares different bytes than the file on disk: the
+            # submission still admits (as it always did) but claims no input
+            # lineage it cannot honestly bind.
+            return payload
+        media_type = mimetypes.guess_type(str(input_path))[0] or "application/octet-stream"
+        binding_store = SqlArtifactBindingStore(
+            blob_store=LocalContentAddressedBlobStore(
+                Path(f"{self._queue.db_path}.artifacts") / "asset-library"
+            )
+        )
+        try:
+            registration = await binding_store.register_input_asset_version(
+                project_id=project_id,
+                revision_id=str(head.revision_id),
+                declared_media_kind=str(declared.media_kind),
+                content_sha256=measured,
+                size_bytes=size,
+                media_type=media_type,
+                storage_uri=str(input_path),
+            )
+        except Exception as exc:  # noqa: BLE001 - registration failure is a typed refusal
+            message = f"input lineage registration refused: {type(exc).__name__}: {exc}"
+            raise StudioSubmissionRefused("invalid_request", message) from exc
+        payload["input_asset_version_ids"] = [registration.asset_version_id]
+        return payload
 
     @staticmethod
     def _proposal(
@@ -459,10 +581,31 @@ class StudioRenderSubmissionService:
         )
 
 
+#: Domain tag for the request-envelope metadata digest (F42).  The digest is
+#: deliberately NOT a bare hash of the request fields: without this tag its
+#: ``sha256:<hex>`` spelling is indistinguishable from an artifact byte
+#: SHA-256 (or any other bare-hex digest in the pipeline) and could be
+#: presented as, or substituted for, one.  The tag makes the two domains
+#: disjoint by construction: an envelope digest is sha256 over
+#: ``TAG|fields`` and can never equal sha256 over the untagged fields, nor
+#: sha256 over any artifact bytes.
+ENVELOPE_DIGEST_DOMAIN = "NAGAR/STUDIO/SUBMISSION_ENVELOPE/v1"
+
+
 def _envelope_digest(submission: StudioRenderSubmission) -> str:
-    """A stable digest of the admitted request (audit/debug aid, never authority)."""
+    """A domain-separated digest of the admitted request (audit/debug aid).
+
+    Never authority: it identifies *this request's metadata* under the
+    ``ENVELOPE_DIGEST_DOMAIN`` tag only.  Byte digests of inputs/artifacts,
+    revision content addresses, verification proofs and passport payload
+    digests each live in their own construction (canonical state bytes,
+    blob content addressing, verifier-fact JSON, JCS with the provenance
+    passport domain tag) — this function can neither collide with them nor
+    stand in for them.
+    """
     material = "|".join(
         [
+            ENVELOPE_DIGEST_DOMAIN,
             submission.operation,
             str(submission.in_point_us),
             str(submission.out_point_us),

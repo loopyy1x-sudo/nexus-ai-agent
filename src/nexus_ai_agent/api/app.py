@@ -6,10 +6,14 @@ import os
 import secrets
 import sqlite3
 import tempfile
+import threading
 import time
 from collections.abc import AsyncIterator
+from concurrent.futures import Future as ConcurrentFuture
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -111,7 +115,41 @@ def get_creative_registry() -> QueueJobReadAdapter:
         # fresh graph rather than an instance that admits jobs it can never
         # publish.  Ownership — not runtime state — is what a repeat cycle
         # recovers; the old instance is dropped, never reopened.
-        queue = InProcessJobQueue(db_path)
+        # Evidence degrades, execution never dies for the ledger (D-0024) —
+        # the same causal-observer wiring the bot and the CLI drain use.  The
+        # API composition root must journal its durable transitions too:
+        # without it, HTTP-admitted jobs have zero ledger records and the
+        # production PassportBuilder can only reach INCOMPLETE
+        # (missing_transition_record) instead of reconstructing the verified
+        # causal account from durable records.
+        from nexus_ai_agent.provenance import QueueLedgerObserver
+        from nexus_ai_agent.provenance.paths import (
+            causal_journal_db_path,
+            try_open_causal_journal,
+        )
+
+        journal = try_open_causal_journal(causal_journal_db_path(db_path))
+        causal_observer = QueueLedgerObserver(journal) if journal is not None else None
+
+        async def _on_job_finished(_completion: object) -> None:
+            # R1 / W12-R1: the evidence plane after the durable commit — drain
+            # the queue-owned provenance outbox into the durable graph after
+            # every terminal job, the same automatic contract as the bot
+            # (bot/app.py `_run_completion_evidence`). Single-flight with the
+            # lifespan startup drain; bounded passes; structured counters; a
+            # capped progress re-arm when backlog remains. A graph failure
+            # degrades evidence, never execution: the queue stays authoritative.
+            try:
+                stats = await _drain_provenance(db_path, trigger="job_finished")
+                _schedule_provenance_progress(db_path, stats)
+            except Exception:  # noqa: BLE001 - evidence must degrade, not execution
+                logger.warning("provenance_reconciliation_failed", exc_info=True)
+
+        queue = InProcessJobQueue(
+            db_path,
+            causal_observer=causal_observer,
+            on_job_finished=_on_job_finished,
+        )
         handlers = default_job_handlers()
         handlers["video_edit"] = _video_edit_job_handler
         for job_type, handler in handlers.items():
@@ -125,6 +163,503 @@ def get_creative_registry() -> QueueJobReadAdapter:
 
 
 logger = get_logger(__name__)
+
+# --- W12-R1/R2 provenance drain: owned single-flight, fair, shutdown-safe ----
+#: Synchronization domain (honest statement): single-flight is enforced
+#: **per process, per database path** — one owned worker thread per sidecar
+#: file, with the slot registry holding no event-loop references (a closed
+#: loop can never be retained through a slot). Across *processes* the
+#: boundary is the store's ``BEGIN IMMEDIATE`` + 30s SQLite busy timeout
+#: plus the identity-keyed idempotent graph projection: a second process may
+#: run concurrently but a duplicate apply reuses the terminal node instead of
+#: creating a second one. This is NOT a global single-flight claim.
+_DRAIN_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="nexus-provenance-drain")
+#: One pass = one ``reconcile_queue_provenance`` call (batch limit 100).
+_PROVENANCE_DRAIN_MAX_PASSES = 20
+#: Wall budget checked BETWEEN passes with ``time.monotonic()`` — a
+#: scheduling budget for the drain loop, never a hard upper bound on one
+#: blocking pass (a single pass is bounded by the store's 30s SQLite busy
+#: timeout). Worst case ≈ MAX_PASSES × (pass + busy); do not quote this as a
+#: guaranteed 5-second completion.
+_PROVENANCE_DRAIN_TIME_BUDGET_S = 5.0
+#: Caller-side wait for its own worker before returning honest partial stats
+#: (the worker keeps running under slot ownership either way).
+_PROVENANCE_DRAIN_CALLER_TIMEOUT_S = _PROVENANCE_DRAIN_TIME_BUDGET_S + 10.0
+#: Bounded join applied when a caller is cancelled or a previous worker must
+#: be accounted for. Exceeding it never starts a second worker: the slot
+#: keeps refusing until the owned worker actually finishes.
+_PROVENANCE_DRAIN_JOIN_TIMEOUT_S = 10.0
+#: Owned-rearm backoff (never a hard stop): base doubles per stalled round
+#: up to the cap; any progress resets to base. One owned task per database;
+#: no fan-out; refused outright while no lifespan is active (shutdown).
+_PROVENANCE_REARM_BASE_INTERVAL_S = 2.0
+_PROVENANCE_REARM_MAX_INTERVAL_S = 60.0
+#: Guards ``_rearm_tasks`` and ``_lifespans_active`` (E02/E05): schedulers
+#: may run on different loops/threads. Tasks are always CREATED on the
+#: caller's running loop (asyncio loop-ownership rules, E06) while the
+#: registry mutations happen under this lock; it is never nested inside
+#: ``_drain_registry_lock`` (single-level ordering, D18).
+_rearm_registry_lock = threading.Lock()
+_rearm_tasks: dict[str, asyncio.Task[None]] = {}
+_lifespans_active = 0
+
+
+class _ProvenanceDrainSlot:
+    """Per-database single-flight state.
+
+    Deliberately holds only the ``concurrent.futures`` worker handle (which
+    references no event loop) and a counter — so a slot can never keep a
+    closed loop alive through a value-to-key back-reference.
+    """
+
+    __slots__ = ("db_key", "worker", "join_waiters")
+
+    def __init__(self, db_key: str) -> None:
+        self.db_key = db_key
+        self.worker: ConcurrentFuture[dict[str, object]] | None = None
+        self.join_waiters = 0
+
+
+_drain_slots: dict[str, _ProvenanceDrainSlot] = {}
+#: Guards the slot REGISTRY and every ``slot.worker`` / ``join_waiters``
+#: transition. Different event loops run in different OS threads, so the
+#: start critical section (check -> submit -> publish) must be atomic across
+#: threads, not merely free of ``await``. The lock is held only for these
+#: bounded registry operations — never across a join, an await, a database
+#: or filesystem call (linearization points are documented at each use).
+#: Lock ordering: this registry lock may be taken before the executor's
+#: internal lock (inside ``submit``); the reverse order never occurs here.
+_drain_registry_lock = threading.Lock()
+_DRAIN_SLOT_PURGE_AT = 256
+
+
+def _drain_slot_key(db_path: Path) -> str:
+    # ``resolve()`` folds symlinks/relative segments so every supported
+    # alias of one database file maps to one slot (D19).
+    return str(Path(db_path).resolve())
+
+
+def _get_drain_slot(db_path: Path) -> _ProvenanceDrainSlot:
+    """Return (creating as needed) the slot for this database path.
+
+    Registry lookup and creation are atomic (D01). The registry is
+    opportunistically purged once oversized under the same lock (D12/D14):
+    finished slots carry only tiny state, no entry can retain an event loop
+    (D13), and an active (unfinished) worker's slot is never retired.
+    """
+    with _drain_registry_lock:
+        if len(_drain_slots) > _DRAIN_SLOT_PURGE_AT:
+            for stale_key in [
+                key
+                for key, slot in _drain_slots.items()
+                if slot.worker is None or slot.worker.done()
+            ]:
+                del _drain_slots[stale_key]
+        key = _drain_slot_key(db_path)
+        slot = _drain_slots.get(key)
+        if slot is None:
+            slot = _ProvenanceDrainSlot(key)
+            _drain_slots[key] = slot
+        return slot
+
+
+def _sanitize_drain_errors(errors: tuple[str, ...]) -> list[str]:
+    """Keep ``outbox_id`` + exception class only — never payload-bearing text."""
+    sanitized: list[str] = []
+    for err in errors[:5]:
+        head = err.split(":", 2)
+        sanitized.append(":".join(head[:2]) if len(head) >= 2 else err[:80])
+    return sanitized
+
+
+def _pending_outbox_count(db_path: Path) -> int | None:
+    """Read-only PENDING count for drain honesty; ``None`` if unreadable."""
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM provenance_outbox WHERE status = 'PENDING'"
+        ).fetchone()
+        return int(row[0]) if row else 0
+    except sqlite3.Error:  # noqa: BLE001 - honesty: unknown, never faked as 0
+        return None
+    finally:
+        conn.close()
+
+
+def _sync_drain_passes(db_path: Path, trigger: str) -> dict[str, object]:
+    """Multi-pass drain executed entirely inside one owned worker thread.
+
+    Runs to its own monotonic budget so an event-loop caller is never blocked
+    by the pass loop itself; ``OutboxReconcileReport.failed`` is inspected
+    directly, not only raised exceptions. Empty or non-progressing batches
+    stop the loop (no hot spin); everything else is left honestly ``PENDING``
+    for the owned rearm chain. Never raises: a worker failure is reported as
+    structured stats so the single-flight handle always completes cleanly.
+    """
+    from nexus_ai_agent.provenance import reconcile_queue_provenance
+
+    started = time.monotonic()
+    passes = 0
+    scanned = 0
+    applied = 0
+    already_applied = 0
+    failed = 0
+    errors: list[str] = []
+    try:
+        for pass_no in range(1, _PROVENANCE_DRAIN_MAX_PASSES + 1):
+            report = reconcile_queue_provenance(db_path)
+            passes = pass_no
+            scanned += report.scanned
+            applied += report.applied
+            already_applied += report.already_applied
+            failed += report.failed
+            if report.failed:
+                errors = _sanitize_drain_errors(report.errors)
+                logger.warning(
+                    "provenance_drain_failed_events",
+                    trigger=trigger,
+                    pass_number=pass_no,
+                    failed=report.failed,
+                    errors=errors,
+                )
+            progressed = report.applied + report.already_applied
+            if report.scanned == 0 or progressed == 0:
+                # Empty backlog, or nothing selectable progressed (poison
+                # heads) — stop instead of re-running the same batch.
+                break
+            if time.monotonic() - started > _PROVENANCE_DRAIN_TIME_BUDGET_S:
+                break
+        stats: dict[str, object] = {
+            "passes": passes,
+            "scanned": scanned,
+            "applied": applied,
+            "already_applied": already_applied,
+            "failed": failed,
+            "errors": errors,
+            "pending_remaining": _pending_outbox_count(db_path),
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+        }
+    except Exception as exc:  # noqa: BLE001 - worker must always complete
+        stats = {
+            "passes": passes,
+            "scanned": scanned,
+            "applied": applied,
+            "already_applied": already_applied,
+            "failed": failed,
+            "errors": [f"worker:{type(exc).__name__}"],
+            # Honest count even on the failure path: without it an outage
+            # could never schedule the recovery re-arm (counterexample 5).
+            "pending_remaining": _pending_outbox_count(db_path),
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+        }
+        logger.warning("provenance_drain_worker_failed", trigger=trigger, exc_info=exc)
+    return stats
+
+
+async def _await_worker(worker: ConcurrentFuture[Any], *, timeout: float) -> bool:
+    """Await an owned worker without blocking the event loop.
+
+    Returns ``True`` when the worker finished within ``timeout``. Cancelling
+    the awaiting task never cancels the underlying worker: the bridge future
+    is shielded and a completion callback always retrieves any late
+    exception, so nothing becomes unobserved.
+    """
+    if worker.done():
+        return True
+    bridged = asyncio.wrap_future(worker)
+
+    def _consume(done: asyncio.Future[object]) -> None:
+        if not done.cancelled():
+            done.exception()
+
+    bridged.add_done_callback(_consume)
+    try:
+        await asyncio.wait_for(asyncio.shield(bridged), timeout=timeout)
+    except asyncio.TimeoutError:
+        return False
+    return True
+
+
+async def _drain_provenance(
+    db_path: Path,
+    *,
+    trigger: str,
+    rearm_depth: int = 0,
+) -> dict[str, object]:
+    """Single-flight, bounded, multi-pass drain of the queue-owned outbox.
+
+    Ownership invariant: for every (process, database path),
+    ``active_drain_workers <= 1`` — across threads AND event loops. Linearization
+    points, all under ``_drain_registry_lock``:
+
+    * **acquire** — the ``slot.worker = worker`` assignment after a
+      successful ``submit`` (the check/submit/publish sequence is one
+      critical section, so simultaneous first entries from distinct loops
+      cannot both publish);
+    * **publish** — same assignment; a worker that already finished is still
+      a valid published handle (``done()`` is polled, never awaited via
+      callbacks, so completion-before-publication is harmless — D05);
+    * **join** — callers await the published handle *outside* the lock
+      (never while holding it — D17); waiter counters change only under
+      the lock (D06);
+    * **release** — ownership ends when a later start section observes
+      ``previous.done()`` and replaces the handle; cancellation and join
+      timeouts never clear a still-running handle (D07/D08), so no stale
+      completion callback can remove or overwrite a newer worker
+      (D09/D10/D11 — there are no slot-mutating callbacks at all);
+    * **retire** — registry purge removes only ``done`` slots, under the
+      same lock (D12), keeping registry growth bounded (D14).
+
+    An executor ``RuntimeError`` (shut-down) fails the start section
+    without publishing anything — no reservation to roll back (D04).
+    Callers that are cancelled join their worker (bounded) before
+    propagating; a spent join budget refuses rather than double-running.
+    Domain: per process, per database path — never a cross-process claim
+    (D20; cross-process safety is the store's ``BEGIN IMMEDIATE`` +
+    idempotent projection).
+    """
+    slot = _get_drain_slot(db_path)
+    while True:
+        submit_error: str | None = None
+        with _drain_registry_lock:
+            previous = slot.worker
+            if previous is None or previous.done():
+                try:
+                    # Bounded queue insertion only — no DB/FS I/O under the
+                    # lock (D16/D17); lock order: registry -> executor.
+                    worker = _DRAIN_EXECUTOR.submit(_sync_drain_passes, Path(db_path), trigger)
+                except RuntimeError as exc:  # executor unavailable (D04)
+                    submit_error = f"{type(exc).__name__}"
+                else:
+                    slot.worker = worker  # linearization: acquire+publish
+                    break
+            else:
+                slot.join_waiters += 1  # thread-safe accounting (D06)
+        if submit_error is not None:
+            refused_stats: dict[str, object] = {
+                "trigger": trigger,
+                "rearm_depth": rearm_depth,
+                "refused": "executor_unavailable",
+                "passes": 0,
+                "scanned": 0,
+                "applied": 0,
+                "already_applied": 0,
+                "failed": 0,
+                "errors": [f"executor:{submit_error}"],
+                "pending_remaining": _pending_outbox_count(db_path),
+                "elapsed_ms": 0,
+            }
+            logger.warning(
+                "provenance_drain_executor_unavailable",
+                trigger=trigger,
+                db=slot.db_key,
+                error=submit_error,
+            )
+            _schedule_provenance_progress(db_path, refused_stats)
+            return refused_stats
+        # Join path — OUTSIDE the registry lock (D17).
+        assert previous is not None  # narrowed: else-branch read a live handle
+        try:
+            finished = await _await_worker(previous, timeout=_PROVENANCE_DRAIN_JOIN_TIMEOUT_S)
+        finally:
+            with _drain_registry_lock:
+                slot.join_waiters -= 1
+        if not finished:
+            stats: dict[str, object] = {
+                "trigger": trigger,
+                "rearm_depth": rearm_depth,
+                "refused": "previous_sync_drain_still_in_flight",
+                "passes": 0,
+                "scanned": 0,
+                "applied": 0,
+                "already_applied": 0,
+                "failed": 0,
+                "errors": [],
+                "pending_remaining": _pending_outbox_count(db_path),
+                "elapsed_ms": 0,
+            }
+            logger.warning(
+                "provenance_drain_refused_in_flight",
+                trigger=trigger,
+                db=slot.db_key,
+                join_timeout_s=_PROVENANCE_DRAIN_JOIN_TIMEOUT_S,
+            )
+            _schedule_provenance_progress(db_path, stats)
+            return stats
+    # We own ``worker`` now: account for it under cancellation and timeout.
+    try:
+        finished = await _await_worker(worker, timeout=_PROVENANCE_DRAIN_CALLER_TIMEOUT_S)
+    except asyncio.CancelledError:
+        # Shutdown/cancellation does not abandon the sync work: join it
+        # (bounded) so its effects are observed before the caller disappears.
+        # Even if this join is itself interrupted, the slot keeps the worker
+        # as the single-flight boundary — no second worker can start.
+        joined = await _await_worker(worker, timeout=_PROVENANCE_DRAIN_JOIN_TIMEOUT_S)
+        if not joined:
+            logger.warning(
+                "provenance_drain_cancel_join_timeout",
+                trigger=trigger,
+                db=slot.db_key,
+            )
+        raise
+    if not finished:
+        logger.warning(
+            "provenance_drain_caller_timeout",
+            trigger=trigger,
+            db=slot.db_key,
+            note="worker continues under slot ownership; stats partial",
+        )
+        partial: dict[str, object] = {
+            "trigger": trigger,
+            "rearm_depth": rearm_depth,
+            "caller_timeout": True,
+            "passes": 0,
+            "scanned": 0,
+            "applied": 0,
+            "already_applied": 0,
+            "failed": 0,
+            "errors": [],
+            "pending_remaining": _pending_outbox_count(db_path),
+            "elapsed_ms": 0,
+        }
+        _schedule_provenance_progress(db_path, partial)
+        return partial
+    try:
+        stats = dict(worker.result())
+    except Exception as exc:  # noqa: BLE001 - _sync never raises; belt+braces
+        stats = {
+            "trigger": trigger,
+            "rearm_depth": rearm_depth,
+            "errors": [f"worker:{type(exc).__name__}"],
+            "pending_remaining": _pending_outbox_count(db_path),
+            "elapsed_ms": 0,
+        }
+        logger.warning("provenance_drain_worker_failed", trigger=trigger, exc_info=exc)
+    stats["trigger"] = trigger
+    stats["rearm_depth"] = rearm_depth
+    logger.info("provenance_drain", **stats)
+    # Every drain that returns with backlog owns (or joins) the re-arm chain:
+    # callers need not remember to schedule, and scheduling is idempotent
+    # (one owned task per database, refused while no lifespan is active).
+    _schedule_provenance_progress(db_path, stats)
+    return stats
+
+
+def _log_rearm_task_done(db_key: str, task: asyncio.Task[None]) -> None:
+    # Identity-checked removal (E04): a stale generation's callback can
+    # never delete a newer generation's task.
+    with _rearm_registry_lock:
+        if _rearm_tasks.get(db_key) is task:
+            del _rearm_tasks[db_key]
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("provenance_drain_rearm_failed", db=db_key, exc_info=exc)
+
+
+def _note_lifespan_start() -> None:
+    """Mark a lifespan active so drain re-arm scheduling is allowed.
+
+    Counted (not a boolean): one lifespan shutting down can never disable
+    recovery still required by another active lifespan (E05).
+    """
+    global _lifespans_active
+    with _rearm_registry_lock:
+        _lifespans_active += 1
+
+
+def _schedule_provenance_progress(db_path: Path, stats: dict[str, object]) -> None:
+    """Own exactly one follow-up drain per database while backlog remains.
+
+    Liveness without hot-spin or fan-out: the interval backs off from 2s and
+    doubles per *stalled* round up to 60s, resets to base on any progress,
+    and never hard-stops — a graph outage that outlasts every earlier round
+    still recovers on its own once the dependency returns, even when no new
+    job ever arrives. Refused outright while no lifespan is active, so a
+    shutdown can never race a fresh schedule.
+    """
+    pending = stats.get("pending_remaining")
+    if not isinstance(pending, int) or pending <= 0:
+        return
+    db_key = _drain_slot_key(db_path)
+    raw_depth = stats.get("rearm_depth", 0)
+    depth = raw_depth if isinstance(raw_depth, int) else 0
+    progressed = 0
+    for field in ("applied", "already_applied"):
+        value = stats.get(field, 0)
+        if isinstance(value, int):
+            progressed += value
+    next_depth = 0 if progressed > 0 else depth + 1
+    interval = min(
+        _PROVENANCE_REARM_BASE_INTERVAL_S * (2 ** min(next_depth, 6)),
+        _PROVENANCE_REARM_MAX_INTERVAL_S,
+    )
+
+    async def _progress() -> None:
+        await asyncio.sleep(interval)
+        # Release the owned slot BEFORE scheduling the next round: a task
+        # must never refuse to re-arm itself (the chain would die after one
+        # round). Any concurrent scheduler that wins the empty slot first is
+        # respected — still exactly one owned re-arm per database.
+        current = asyncio.current_task()
+        with _rearm_registry_lock:
+            if _rearm_tasks.get(db_key) is current:
+                del _rearm_tasks[db_key]
+        progress_stats = await _drain_provenance(
+            db_path,
+            trigger=f"{stats.get('trigger', 'unknown')}+progress",
+            rearm_depth=next_depth,
+        )
+        _schedule_provenance_progress(db_path, progress_stats)
+
+    with _rearm_registry_lock:
+        if _lifespans_active <= 0:
+            return  # no active lifespan: never schedule during shutdown (E08)
+        existing = _rearm_tasks.get(db_key)
+        if existing is not None:
+            if not existing.done() and not existing.get_loop().is_closed():
+                return  # one owned rearm per database — no fan-out (E01/E03)
+            # Stale generation: task finished or its loop closed (E07) —
+            # safe to replace; a stale DONE callback can never remove the
+            # replacement because every removal checks identity (E04).
+            del _rearm_tasks[db_key]
+        try:
+            # Created on the CALLER's running loop (E06), under the registry
+            # lock so two schedulers cannot both publish (E02/E03).
+            task = asyncio.get_running_loop().create_task(_progress())
+        except RuntimeError as exc:  # no running loop / closed loop (E09)
+            logger.warning(
+                "provenance_drain_rearm_schedule_failed",
+                db=db_key,
+                error=f"{type(exc).__name__}",
+            )
+            return
+        _rearm_tasks[db_key] = task
+
+    def _on_rearm_done(done: asyncio.Task[None], *, key: str = db_key) -> None:
+        _log_rearm_task_done(key, done)
+
+    task.add_done_callback(_on_rearm_done)
+
+
+def _cancel_provenance_progress() -> None:
+    """Shutdown path: stop scheduling, then cancel and clear owned re-arms.
+
+    The counter drop and registry clear happen under the registry lock, so a
+    drain finishing concurrently either sees ``lifespans_active == 0`` and
+    refuses to schedule, or its task is already in the collected set —
+    shutdown cannot resurrect a stale chain (E08) and cannot lose a
+    concurrently-published one. ``cancel()`` runs outside the lock (E06:
+    never hold a threading lock across loop operations).
+    """
+    global _lifespans_active
+    with _rearm_registry_lock:
+        _lifespans_active = max(0, _lifespans_active - 1)
+        tasks = list(_rearm_tasks.values())
+        _rearm_tasks.clear()
+    for task in tasks:
+        task.cancel()
 
 
 @asynccontextmanager
@@ -146,6 +681,7 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     failure there is logged rather than masking the exit path.
     """
     _app.state.lifespan_startup_complete = False
+    _note_lifespan_start()
     from nexus_ai_agent.adapters.in_process_job_queue import QueueOwnershipError
     from nexus_ai_agent.api.studio_federation import FederationDiagnosticExecutor
 
@@ -183,9 +719,22 @@ async def _api_lifespan(_app: FastAPI) -> AsyncIterator[None]:
         except Exception as exc:  # noqa: BLE001 — mandatory queue recovery
             logger.exception("api_queue_recovery_failed")
             raise RuntimeError("mandatory queue recovery failed") from exc
+        # R1 startup drain: replay outbox events committed while this process
+        # was down into the durable graph — bounded multi-pass with a wall
+        # clock budget (FastAPI startup stays healthy), then an owned
+        # backoff re-arm (2s doubling to 60s, no hard stop) when backlog
+        # remains. Same contract as the bot's startup
+        # reconciliation: an unavailable graph is degraded evidence, never a
+        # failed API.
+        try:
+            startup_stats = await _drain_provenance(queue.db_path, trigger="startup")
+            _schedule_provenance_progress(queue.db_path, startup_stats)
+        except Exception:  # noqa: BLE001 - evidence plane must not kill the API
+            logger.warning("provenance_reconciliation_startup_failed", exc_info=True)
         _app.state.lifespan_startup_complete = True
         yield
     finally:
+        _cancel_provenance_progress()
         _app.state.lifespan_startup_complete = False
         try:
             await diagnostic_executor.shutdown()

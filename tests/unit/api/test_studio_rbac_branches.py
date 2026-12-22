@@ -15,11 +15,16 @@ from nexus_ai_agent.api.studio import _enforce_optional_principal_rbac
 
 
 def _request(token: str | None = None, method: str = "GET") -> object:
+    from types import SimpleNamespace
+
     headers = {} if token is None else {"x-nexus-principal-token": token}
+    # ``state`` mirrors the real Starlette Request contract: the RBAC gate
+    # records the authenticated principal there for write routes that must
+    # record WHO decided (V10 F40 explicit-acceptance actor).
     return type(
         "_Request",
         (),
-        {"headers": headers, "scope": {"method": method}},
+        {"headers": headers, "scope": {"method": method}, "state": SimpleNamespace()},
     )()
 
 
