@@ -2,8 +2,9 @@
 
 Verifies that 6 surgical AST mutations attacking outbox duplicate-event
 idempotency, pending-to-applied state transitions, tampered payload digest
-rejection, epistemic non-downgrade preservation (MEASURED_EVIDENCE /
-VERIFIED_COMMIT), and terminal-node replay idempotency are ALL validly killed
+rejection, epistemic non-downgrade preservation (the reconciler's upgrade_only
+clamp on the COMMAND and EXECUTION writes), and terminal-node replay idempotency
+are ALL validly killed
 (0 survived, 0 invalid) under strict anti-.pyc hygiene and SHA-256-verified
 byte-exact restoration.
 """
@@ -90,6 +91,30 @@ class MutationSpec:
     transform: Callable[[ast.AST], ast.AST]
 
 
+def _is_clamped_put_node(node: ast.AST, kind: str) -> bool:
+    """A reconciler ``put_node`` of one kind that carries the ``upgrade_only`` clamp."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+        return False
+    if node.func.attr != "put_node":
+        return False
+
+    def _constant(name: str, value: object) -> bool:
+        return any(
+            kw.arg == name and isinstance(kw.value, ast.Constant) and kw.value.value == value
+            for kw in node.keywords
+        )
+
+    return _constant("kind", kind) and _constant("upgrade_only", True)
+
+
+def _drop_upgrade_only_clamp(node: ast.AST) -> ast.AST:
+    assert isinstance(node, ast.Call)
+    for kw in node.keywords:
+        if kw.arg == "upgrade_only":
+            kw.value = ast.Constant(value=False)
+    return node
+
+
 def _is_if_unparsing(node: ast.AST, expected_test: str) -> bool:
     return isinstance(node, ast.If) and ast.unparse(node.test) == expected_test
 
@@ -150,30 +175,21 @@ MUTATIONS: tuple[MutationSpec, ...] = (
     ),
     MutationSpec(
         mutant_id="MO4_attempt_epistemic_non_downgrade_guard_removed",
-        invariant="Subsequent non-evidence outbox events never downgrade MEASURED_EVIDENCE",
+        invariant="A replayed attempt never downgrades a concurrent MEASURED_EVIDENCE commit",
         func_name="_apply_event",
-        test_selector="test_outbox_store_validation_memory_and_error_paths",
+        test_selector="test_replay_racing_a_concurrent_stronger_commit_keeps_the_stronger_tier",
         expected_error_tokens=("AssertionError", "cannot downgrade epistemic status"),
-        predicate=lambda n: _is_if_unparsing(
-            n,
-            "existing_attempt is not None "
-            "and existing_attempt.epistemic_status is not EpistemicStatus.HYPOTHESIS "
-            "and (attempt_status_tier is EpistemicStatus.HYPOTHESIS)",
-        ),
-        transform=_weaken_if_to_false,
+        predicate=lambda n: _is_clamped_put_node(n, "EXECUTION"),
+        transform=_drop_upgrade_only_clamp,
     ),
     MutationSpec(
         mutant_id="MO5_verified_commit_artifact_downgraded_on_replay",
-        invariant="VERIFIED_COMMIT artifact nodes are preserved on outbox crash replay",
+        invariant="A replayed job never downgrades a concurrent MEASURED_EVIDENCE COMMAND node",
         func_name="_apply_event",
-        test_selector="test_outbox_reconciler_crash_replay_and_idempotency",
+        test_selector="test_stale_attempt_replay_never_downgrades_a_stronger_durable_tier",
         expected_error_tokens=("AssertionError", "cannot downgrade epistemic status"),
-        predicate=lambda n: _is_if_unparsing(
-            n,
-            "existing_art is not None and (existing_art.status in TERMINAL_STATUSES "
-            "or existing_art.epistemic_status is EpistemicStatus.VERIFIED_COMMIT)",
-        ),
-        transform=_weaken_if_to_false,
+        predicate=lambda n: _is_clamped_put_node(n, "COMMAND"),
+        transform=_drop_upgrade_only_clamp,
     ),
     MutationSpec(
         mutant_id="MO6_terminal_job_node_reopened_on_replay",
