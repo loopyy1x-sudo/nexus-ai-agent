@@ -536,13 +536,21 @@ def _resolve_ledger(request: Request) -> Any:
     elif env_kr:
         resolved_kr = Path(env_kr)
 
-    cache_key = f"{db_path}::{resolved_kr}"
+    # Deterministic-evidence seam: a test that judges the *verdict* must pin the
+    # measured trial latency instead of the runner's wall clock (a descheduled
+    # trial stretches the GUM interval over the SLO and flips G6/G10 with no
+    # product change).  Production leaves this unset and measures for real.
+    oracle_override = getattr(request.app.state, "l4_certification_replay_oracle", None)
+
+    cache_key = f"{db_path}::{resolved_kr}::oracle:{id(oracle_override) if oracle_override else 0}"
     with _LEDGER_CACHE_LOCK:
         cached = _LEDGER_CACHE.get(cache_key)
         if cached is not None and not getattr(cached, "closed", False):
             return cached
         try:
-            store = L4CertificationLedgerStore(db_path, keyring_path=resolved_kr)
+            store = L4CertificationLedgerStore(
+                db_path, keyring_path=resolved_kr, replay_oracle=oracle_override
+            )
         except KeyringColocationError as exc:
             # L4-1: the exception names both absolute paths; the body states the
             # condition and the paths stay in the log.

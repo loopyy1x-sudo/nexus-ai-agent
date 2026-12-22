@@ -32,6 +32,9 @@ from nexus_ai_agent.creative.editorial_interval_algebra.nonlinear_trim_calculus 
     slip_trim,
     solve_three_point_and_four_point_edit,
 )
+from nexus_ai_agent.verification.l4_canary_and_replay.deterministic_replay_oracle import (
+    DeterministicReplayOracle,
+)
 from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestrator import (
     ActorRole,
     ActorStatus,
@@ -39,6 +42,17 @@ from nexus_ai_agent.verification.l4_canary_and_replay.l4_certification_orchestra
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+# The certification verdict consumes the *measured* trial latency (GUM trial
+# state and the G10 SLO budget).  Pinning the observation keeps a verdict
+# assertion independent of runner scheduling; production measures the clock.
+_PINNED_TRIAL_LATENCIES_NS = (20_000_000, 20_200_000, 20_400_000)
+
+
+def _pinned_trial_latency_ns(trial_index: int) -> int:
+    return _PINNED_TRIAL_LATENCIES_NS[trial_index % len(_PINNED_TRIAL_LATENCIES_NS)]
+
+
 FPS_24 = Fraction(1, 24)
 
 
@@ -370,7 +384,10 @@ def test_studio_l4_certification_http_api_auth_rbac_and_all_6_routes(
         sign_certification_telemetry_payload,
     )
 
-    ledger = L4CertificationLedgerStore(tmp_path / "api_ledger.sqlite3")
+    ledger = L4CertificationLedgerStore(
+        tmp_path / "api_ledger.sqlite3",
+        replay_oracle=DeterministicReplayOracle(trial_latency_provider=_pinned_trial_latency_ns),
+    )
     ledger.upsert_actor("cert-alice", role=ActorRole.CERTIFIER, status=ActorStatus.ACTIVE)
     ledger.upsert_actor("approver-frank", role=ActorRole.APPROVER, status=ActorStatus.ACTIVE)
     ledger.upsert_actor("view-bob", role=ActorRole.VIEWER, status=ActorStatus.ACTIVE)
@@ -1122,6 +1139,9 @@ def test_trim_and_api_validation_error_branches(
     monkeypatch.setenv(ENV_L4_CERT_LEDGER_DB, str(env_db))
     standalone_app = FastAPI()
     install_l4_certification_routes(standalone_app)
+    standalone_app.state.l4_certification_replay_oracle = DeterministicReplayOracle(
+        trial_latency_provider=_pinned_trial_latency_ns
+    )
     client = TestClient(standalone_app)
     headers = {"Authorization": "Bearer wave8-secret-token"}
 
@@ -1173,6 +1193,9 @@ def test_trim_and_api_validation_error_branches(
     reset_ledger_cache()
     restarted_app = FastAPI()
     install_l4_certification_routes(restarted_app)
+    restarted_app.state.l4_certification_replay_oracle = DeterministicReplayOracle(
+        trial_latency_provider=_pinned_trial_latency_ns
+    )
     restarted_client = TestClient(restarted_app)
     r_restarted_contracts = restarted_client.get(
         "/api/v1/studio/l4-certification/surface-contracts",
