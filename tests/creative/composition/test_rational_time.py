@@ -180,6 +180,32 @@ def test_time_range_union_mixed_grid_touching_is_exact_and_symmetric(reverse: bo
     assert result.duration.time_base == Fraction(1, 48000)
 
 
+def test_time_range_union_is_physically_symmetric_and_keeps_left_representation() -> None:
+    frame = TimeRange(RationalTime(0, Fraction(1, 24)), RationalTime(1, Fraction(1, 24)))
+    sample = TimeRange(
+        RationalTime(0, Fraction(1, 48000)),
+        RationalTime(2000, Fraction(1, 48000)),
+    )
+    assert (frame.start.seconds, frame.end.seconds) == (
+        sample.start.seconds,
+        sample.end.seconds,
+    )
+    assert frame.start != sample.start
+
+    frame_then_sample = frame.union(sample)
+    sample_then_frame = sample.union(frame)
+    assert (frame_then_sample.start.seconds, frame_then_sample.end.seconds) == (
+        sample_then_frame.start.seconds,
+        sample_then_frame.end.seconds,
+    )
+    # Representation is not canonicalized: on a physical tie the left operand wins.
+    assert frame_then_sample.start == frame.start
+    assert frame_then_sample.end == frame.end
+    assert sample_then_frame.start == sample.start
+    assert sample_then_frame.end == sample.end
+    assert frame_then_sample != sample_then_frame
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_time_range_union_mixed_grid_positive_audio_sample_gap_is_refused(
     reverse: bool,
@@ -363,10 +389,10 @@ def test_time_range_union_preserves_structural_equality_hash_and_keys() -> None:
     assert frame_time.seconds == sample_time.seconds
     assert frame_time != sample_time
     assert len({frame_time, sample_time}) == 2
-    assert {frame_time: "frame", sample_time: "sample"} == {
-        frame_time: "frame",
-        sample_time: "sample",
-    }
+    keyed = {frame_time: "frame", sample_time: "sample"}
+    assert len(keyed) == 2
+    assert keyed[frame_time] == "frame"
+    assert keyed[sample_time] == "sample"
 
     a = TimeRange(RationalTime(0, Fraction(1, 24)), RationalTime(1, Fraction(1, 24)))
     result = a.union(a)
