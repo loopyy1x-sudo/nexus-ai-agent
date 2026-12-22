@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-22T08:28:15Z",
+  "updated_at": "2026-12-22T09:10:54Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -9414,10 +9414,14 @@
       ],
       "exclusive_paths": [
         "src/nexus_ai_agent/creative/composition/rational_time.py",
-        "tests/creative/composition/test_rational_time.py"
+        "tests/creative/composition/test_rational_time.py",
+        "docs/audits/benchmarks/wave9_real_media_slice_2e3ad70d3568.json",
+        "docs/audits/benchmarks/wave9_real_media_slice_56c39ce85812.json",
+        "docs/audits/benchmarks/wave9_real_media_slice_56c39ce85812.md",
+        "docs/README.md"
       ],
       "agent_branch": "arena/16d3254a-nexus-ai-agent",
-      "claimed_at": "2026-12-22T08:28:15Z",
+      "claimed_at": "2026-12-22T09:10:54Z",
       "ttl_hours": 24,
       "gates_owner": false,
       "note": "",
