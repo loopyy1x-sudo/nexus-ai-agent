@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from nexus_ai_agent.creative.packs.caption.models import TranscriptRef
 
@@ -29,6 +29,7 @@ class CaptionProfileUnavailableError(CaptionEngineError):
         super().__init__(message)
 
 
+@runtime_checkable
 class CaptionEnginePort(Protocol):
     """Application port for local/native caption transcription engines."""
 

@@ -12,7 +12,7 @@ from nexus_ai_agent.llm.fake_llm import FakeLLMProvider
 
 @pytest.fixture()
 def fake_llm() -> FakeLLMProvider:
-    return FakeLLMProvider()
+    return FakeLLMProvider(allow_synthetic=True)
 
 
 @pytest.fixture(autouse=True)

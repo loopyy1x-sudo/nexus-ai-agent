@@ -230,6 +230,11 @@ def test_factory_ignores_llama_server_by_default(
         NEXUS_LLM_ROUTING_ENABLED="false",
         NEXUS_MODEL_PATH="/nonexistent/model.gguf",
     )
-    llm, label = build_llm_provider(settings)
+    from nexus_ai_agent.llm.errors import ModelNotInstalled
+
+    with pytest.raises(ModelNotInstalled):
+        build_llm_provider(settings)
+
+    llm, label = build_llm_provider(settings.model_copy(update={"allow_fake_llm": True}))
     assert not isinstance(llm, LocalLlamaServerProvider)
     assert "FakeLLM" in label

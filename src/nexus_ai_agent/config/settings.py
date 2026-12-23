@@ -98,20 +98,31 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("NEXUS_OWNER_TELEGRAM_ID", "OWNER_TELEGRAM_ID"),
     )
     # Dedicated workspace for the file tools and restricted shell tool.
-    # Canonical environment variable is NEXUS_WORKSPACE_ROOT. Legacy
-    # WORKSPACE_ROOT is rejected fail-closed to eliminate split-brain.
+    # One resolver, two accepted names: NEXUS_WORKSPACE_ROOT (canonical) and
+    # NEXUS_STUDIO_WORKSPACE_ROOT (the Studio-facing spelling). Setting both to
+    # different values is refused rather than silently preferring one, and the
+    # legacy bare WORKSPACE_ROOT stays rejected, so no caller can end up with a
+    # different root than the one an operator configured.
     # Must stay separate from application state (data/*.sqlite), secrets (.env),
     # and the repository root; "." / "" / symlinks are refused by the tools.
     workspace_root: str = Field(
         default="data/workspace",
-        validation_alias=AliasChoices("NEXUS_WORKSPACE_ROOT", "workspace_root"),
+        validation_alias=AliasChoices(
+            "NEXUS_WORKSPACE_ROOT", "NEXUS_STUDIO_WORKSPACE_ROOT", "workspace_root"
+        ),
     )
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_legacy_workspace_root(cls, data: Any) -> Any:
-        legacy = os.environ.get("WORKSPACE_ROOT")
+    def _unify_workspace_root_names(cls, data: Any) -> Any:
         canonical = os.environ.get("NEXUS_WORKSPACE_ROOT")
+        studio = os.environ.get("NEXUS_STUDIO_WORKSPACE_ROOT")
+        if canonical is not None and studio is not None and canonical != studio:
+            raise ValueError(
+                "Conflicting NEXUS_WORKSPACE_ROOT and NEXUS_STUDIO_WORKSPACE_ROOT; "
+                "set one workspace root."
+            )
+        legacy = os.environ.get("WORKSPACE_ROOT")
         if legacy is not None:
             if canonical is not None and legacy != canonical:
                 raise ValueError(
@@ -492,9 +503,15 @@ class Settings(BaseSettings):
         description="Workspace directory for creative jobs (registry + render workspaces)",
     )
 
+    #: Test-harness escape hatch.  Off by default: a deployment with no model
+    #: must fail closed (``MODEL_NOT_INSTALLED``) instead of answering with
+    #: synthetic text.
+    allow_fake_llm: bool = Field(default=False, validation_alias="NEXUS_ALLOW_FAKE_LLM")
+
     # Image generation is distinct from image analysis/upload authorization.
-    image_gen_provider: Literal["pollinations", "gemini"] = Field(
-        default="pollinations", validation_alias="NEXUS_IMAGE_GEN_PROVIDER"
+    #: Offline by default: a network image provider must be named explicitly.
+    image_gen_provider: Literal["disabled", "pollinations", "gemini"] = Field(
+        default="disabled", validation_alias="NEXUS_IMAGE_GEN_PROVIDER"
     )
     image_gen_paid_tier: bool = Field(default=False, validation_alias="NEXUS_IMAGE_GEN_PAID_TIER")
     image_gen_model: str = Field(

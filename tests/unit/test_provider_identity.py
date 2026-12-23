@@ -118,7 +118,7 @@ async def test_persona_agents_forward_state_identity() -> None:
 
     class _IdSpy(FakeLLMProvider):
         def __init__(self) -> None:
-            super().__init__()
+            super().__init__(allow_synthetic=True)
             self.ids: list[int | None] = []
 
         async def generate(self, prompt: str, system: str = "", **kwargs: Any) -> str:
@@ -211,7 +211,7 @@ async def test_graph_chat_agent_forwards_caller_identity() -> None:
 
     class _IdSpy(FakeLLMProvider):
         def __init__(self) -> None:
-            super().__init__()
+            super().__init__(allow_synthetic=True)
             self.ids: list[int | None] = []
 
         async def generate(self, prompt: str, system: str = "", **kwargs: Any) -> str:
@@ -250,7 +250,7 @@ async def test_moderate_forwards_caller_identity() -> None:
 
     class _IdSpy(FakeLLMProvider):
         def __init__(self) -> None:
-            super().__init__()
+            super().__init__(allow_synthetic=True)
             self.ids: list[int | None] = []
 
         async def generate(self, prompt: str, system: str = "", **kwargs: Any) -> str:

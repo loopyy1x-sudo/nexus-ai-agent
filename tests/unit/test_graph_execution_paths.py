@@ -113,7 +113,7 @@ def test_the_planner_selects_a_registered_tool_named_in_the_users_message() -> N
 
     state = asyncio.run(
         _planner_agent(
-            FakeLLMProvider(),
+            FakeLLMProvider(allow_synthetic=True),
             _state(messages=[{"role": "user", "content": "please use echo now"}]),
             tool_registry=registry,
         )
@@ -131,7 +131,7 @@ def test_the_planner_selects_no_tool_when_the_message_names_none() -> None:
 
     state = asyncio.run(
         _planner_agent(
-            FakeLLMProvider(),
+            FakeLLMProvider(allow_synthetic=True),
             _state(messages=[{"role": "user", "content": "nothing relevant here"}]),
             tool_registry=registry,
         )
@@ -147,7 +147,7 @@ def test_the_planner_stops_at_the_first_matching_tool() -> None:
 
     state = asyncio.run(
         _planner_agent(
-            FakeLLMProvider(),
+            FakeLLMProvider(allow_synthetic=True),
             _state(messages=[{"role": "user", "content": "run echo and guarded"}]),
             tool_registry=registry,
         )
@@ -159,7 +159,9 @@ def test_the_planner_stops_at_the_first_matching_tool() -> None:
 
 def test_the_planner_keeps_an_existing_plan_instead_of_replanning() -> None:
     existing = {"goal": "g", "steps": [{"id": 1, "task": "t", "tool": None, "status": "done"}]}
-    state = asyncio.run(_planner_agent(FakeLLMProvider(), _state(current_task=dict(existing))))
+    state = asyncio.run(
+        _planner_agent(FakeLLMProvider(allow_synthetic=True), _state(current_task=dict(existing)))
+    )
     assert state["current_task"] == existing
 
 
@@ -551,7 +553,8 @@ def test_the_planner_runs_without_a_tool_registry() -> None:
     """
     state = asyncio.run(
         _planner_agent(
-            FakeLLMProvider(), _state(messages=[{"role": "user", "content": "run echo"}])
+            FakeLLMProvider(allow_synthetic=True),
+            _state(messages=[{"role": "user", "content": "run echo"}]),
         )
     )
     assert state["current_task"]["steps"][0]["tool"] is None  # type: ignore[index]
@@ -583,7 +586,7 @@ def test_a_registry_with_no_tools_selects_no_tool() -> None:
     empty = ToolRegistry()
     state = asyncio.run(
         _planner_agent(
-            FakeLLMProvider(),
+            FakeLLMProvider(allow_synthetic=True),
             _state(messages=[{"role": "user", "content": "run something"}]),
             tool_registry=empty,
         )

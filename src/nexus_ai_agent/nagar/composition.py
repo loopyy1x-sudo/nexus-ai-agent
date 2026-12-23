@@ -52,9 +52,14 @@ def build_cognition_provider(settings: Any | None = None) -> tuple[Any | None, P
         except Exception:  # noqa: BLE001 — no settings means no provider, not a crash
             return None, ProviderStatus.NOT_CONFIGURED
     try:
+        from nexus_ai_agent.llm.errors import ModelNotInstalled
         from nexus_ai_agent.llm.litellm_provider import build_llm_provider
 
         provider, label = build_llm_provider(settings)
+    except ModelNotInstalled:
+        # Fail-closed composition is the *expected* state of an offline
+        # deployment, not a build defect.
+        return None, ProviderStatus.NOT_CONFIGURED
     except Exception:  # noqa: BLE001 — surfaced honestly as build_failed, never echoed
         logger.warning("cognition_provider_build_failed")
         return None, ProviderStatus.BUILD_FAILED

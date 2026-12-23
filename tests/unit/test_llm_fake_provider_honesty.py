@@ -66,14 +66,17 @@ def _unconfigured_settings() -> Settings:
     )
 
 
-def test_a_deployment_with_no_provider_logs_at_warning(
+def test_a_deployment_with_no_provider_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with _captured(monkeypatch) as captured:
-        provider, label = build_llm_provider(_unconfigured_settings())
+    """No model, no harness flag: a deterministic typed refusal, never an answer."""
+    from nexus_ai_agent.llm.errors import ModelNotInstalled
 
-    assert isinstance(provider, FakeLLMProvider)
-    assert "FakeLLM" in label
+    with _captured(monkeypatch) as captured:
+        with pytest.raises(ModelNotInstalled) as refused:
+            build_llm_provider(_unconfigured_settings())
+
+    assert refused.value.error_code == "MODEL_NOT_INSTALLED"
     events = [entry for entry in captured if entry["event"] == EVENT]
     assert len(events) == 1, [entry["event"] for entry in captured]
     assert events[0]["log_level"] == "warning", events[0]
@@ -87,6 +90,29 @@ def test_a_deployment_with_no_provider_logs_at_warning(
     assert "GROQ_API_KEY" in rendered
     assert "GEMINI_API_KEY" in rendered
     assert "OPENROUTER_API_KEY" in rendered
+
+
+def test_the_harness_flag_is_the_only_way_to_get_a_fake_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fake provider is reachable only through an explicit opt-in."""
+    allowed = _unconfigured_settings().model_copy(update={"allow_fake_llm": True})
+    with _captured(monkeypatch):
+        provider, label = build_llm_provider(allowed)
+    assert isinstance(provider, FakeLLMProvider)
+    assert provider.allow_synthetic is True
+    assert "explicitly allowed" in label
+
+
+def test_a_fake_provider_without_the_flag_never_generates() -> None:
+    """Reaching a fake provider by accident is a typed failure, not an answer."""
+    import asyncio
+
+    from nexus_ai_agent.llm.errors import ModelNotInstalled
+
+    with pytest.raises(ModelNotInstalled):
+        asyncio.run(FakeLLMProvider().generate("hello"))
+    assert asyncio.run(FakeLLMProvider(allow_synthetic=True).generate("hello")).startswith("[FAKE]")
 
 
 def test_the_warning_does_not_fire_when_a_provider_is_configured(
@@ -184,10 +210,12 @@ def test_the_factory_reports_a_missing_litellm_installation(
         raise ImportError("no litellm")
 
     monkeypatch.setattr(module, "LiteLLMRoutingProvider", explode)
-    with _captured(monkeypatch) as captured:
-        provider, _label = build_llm_provider(_unconfigured_settings())
+    from nexus_ai_agent.llm.errors import ModelNotInstalled
 
-    assert isinstance(provider, FakeLLMProvider)
+    with _captured(monkeypatch) as captured:
+        with pytest.raises(ModelNotInstalled):
+            build_llm_provider(_unconfigured_settings())
+
     events = {entry["event"]: entry for entry in captured}
     assert "litellm_not_installed" in events
     assert events["litellm_not_installed"]["log_level"] == "warning"

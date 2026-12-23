@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-22T12:37:07Z",
+  "updated_at": "2026-12-23T11:04:11Z",
   "protocol": {
     "protocol_version": 2,
     "manifesto_fa": "پیروی از این پروتکل ۱۰۰٪ الزامی است. هر عامل باید بدون حتی یک میلی‌متر تداخل با حوزه‌های انحصاری دیگران، با بالاترین کیفیت مهندسی، بدون پس‌رفت و بدون باگ کار کند؛ پیش از کدنویسی claim بگیرد و claim را همان لحظه push کند.",
@@ -1586,6 +1586,23 @@
       "title": "NAGAR eight-engine productionization",
       "title_fa": "تولیدی‌سازی هشت موتور نگار",
       "owner_hint": ""
+    },
+    {
+      "id": "pr-security-failclosed",
+      "title": "PR-A fail-closed security closure, workspace-root unification and anti-island gates",
+      "paths": [
+        "src/nexus_ai_agent/tools/",
+        "src/nexus_ai_agent/llm/",
+        "src/nexus_ai_agent/config/",
+        "src/nexus_ai_agent/application/",
+        "src/nexus_ai_agent/storage/checkpoint_lifecycle_adapter.py",
+        "src/nexus_ai_agent/nagar/composition.py",
+        "src/nexus_ai_agent/cli.py",
+        "tests/",
+        "docs/",
+        "pyproject.toml",
+        ".agents/board.json"
+      ]
     }
   ],
   "claims": [
@@ -9398,7 +9415,7 @@
       "title_fa": "اصلاح اتصال دقیق بازه‌های دارای timebase متفاوت در TimeRange.union",
       "zone": "pr-backlog-creative",
       "priority": "P2",
-      "status": "active",
+      "status": "expired",
       "scope": "Correct exact physical endpoint adjacency in composition.TimeRange.union for the two authorized files only. Preserve structural RationalTime equality and hashing, reject positive gaps, and implement only the owner-approved positioned-empty endpoint policy. No unrelated temporal redesign.",
       "prerequisites": [],
       "acceptance_criteria": [
@@ -9430,7 +9447,8 @@
       "gates_owner": false,
       "note": "gen 3 (2026-12-22T12:25:25Z): extended to .github/dependency-audit.json for the owner-authorized CVE-2026-137940 no-fix-released acceptance (ImageMath has 0 occurrences repo-wide). | gen 4 (2026-12-22T12:37:07Z): added the S2=e0364d09 Wave9 artifact pair (JSON+MD) that E2 commits.",
       "generation": 4,
-      "previous_release_reason": "auto-released by gc at 2026-12-22T08:28:15Z (stale active lease)"
+      "previous_release_reason": "auto-released by gc at 2026-12-22T08:28:15Z (stale active lease)",
+      "release_reason": "auto-released by gc at 2026-12-23T11:03:31Z (stale active lease)"
     },
     {
       "task": "pr-backlog-studio-2026-11-27",
@@ -10589,6 +10607,87 @@
       "note": "",
       "previous_release_reason": "auto-released by gc at 2026-12-21T06:30:19Z (stale active lease)",
       "release_reason": "auto-released by gc at 2026-12-22T08:28:15Z (stale active lease)"
+    },
+    {
+      "task": "pra-security-failclosed-anti-island",
+      "title": "PR-A: fail-closed security closure, workspace-root unification and the anti-island ledger",
+      "title_fa": "PR-A: بستن امنیتی fail-closed، یکسان‌سازی ریشهٔ کارگاه و دفتر ضد‌جزیره",
+      "zone": "pr-security-failclosed",
+      "priority": "P0",
+      "status": "active",
+      "scope": "52 files: system_shell/filesystem_policy TOCTOU + fd-lifetime fixes, no silent pollinations or fake-LLM fallback, one workspace-root resolver, install profiles, the machine-verified island ledger and the reachability/exposure/authority fitness gates. No overlap with PR #40 except the additive docs/README.md row.",
+      "scope_fa": "۵۲ فایل: بستن امنیتی، حذف fallback خاموش، یک ریشهٔ کارگاه، پروفایل نصب، دفتر جزیرهٔ ماشینی و گیت‌های تناسب.",
+      "prerequisites": [],
+      "acceptance_criteria": [
+        "every touched gate is fail-closed with a deterministic error code",
+        "the island ledger is machine-verified (verify_ledger_predicates exits 0) and covers 244 rows",
+        "ruff, mypy, architecture tests and the targeted integration tree pass on origin/main 957f7dc4"
+      ],
+      "evidence_required": [
+        "exact command, exit code and log path for each gate",
+        "before/after census counts and the ratchet negative control"
+      ],
+      "exclusive_paths": [
+        "docs/README.md",
+        "docs/architecture/adr/0016-exposure-known-violations-register.md",
+        "docs/architecture/adr/README.md",
+        "src/nexus_ai_agent/application/image_generation.py",
+        "src/nexus_ai_agent/application/ports/caption_engine.py",
+        "src/nexus_ai_agent/application/ports/checkpoint_lifecycle.py",
+        "src/nexus_ai_agent/application/ports/conversation_store.py",
+        "src/nexus_ai_agent/application/ports/job_queue.py",
+        "src/nexus_ai_agent/application/ports/llm.py",
+        "src/nexus_ai_agent/application/ports/object_storage.py",
+        "src/nexus_ai_agent/application/ports/outbox_port.py",
+        "src/nexus_ai_agent/cli.py",
+        "src/nexus_ai_agent/config/settings.py",
+        "src/nexus_ai_agent/llm/errors.py",
+        "src/nexus_ai_agent/llm/fake_llm.py",
+        "src/nexus_ai_agent/llm/fallback_provider.py",
+        "src/nexus_ai_agent/llm/litellm_provider.py",
+        "src/nexus_ai_agent/nagar/composition.py",
+        "src/nexus_ai_agent/storage/checkpoint_lifecycle_adapter.py",
+        "src/nexus_ai_agent/tools/files.py",
+        "src/nexus_ai_agent/tools/filesystem_policy.py",
+        "src/nexus_ai_agent/tools/system_shell.py",
+        "tests/architecture/authority_map.json",
+        "tests/architecture/exposure_known_violations.json",
+        "tests/architecture/island_decision_table.csv",
+        "tests/architecture/test_application_ports_contract.py",
+        "tests/architecture/test_exposure_matches_truth.py",
+        "tests/architecture/test_no_parallel_authority.py",
+        "tests/architecture/test_offline_default_no_egress.py",
+        "tests/architecture/test_w3a_production_reachability_ratchet.py",
+        "tests/architecture/wiring_inventory.json",
+        "tests/conftest.py",
+        "tests/integration/test_agents.py",
+        "tests/integration/test_graph.py",
+        "tests/unit/test_execution_truth.py",
+        "tests/unit/test_fake_llm_embedding_contract.py",
+        "tests/unit/test_fallback_provider_law10.py",
+        "tests/unit/test_graph_execution_paths.py",
+        "tests/unit/test_graph_memory.py",
+        "tests/unit/test_graph_offline_moderation.py",
+        "tests/unit/test_image_provider_fails_closed.py",
+        "tests/unit/test_litellm_provider.py",
+        "tests/unit/test_llm_fake_provider_honesty.py",
+        "tests/unit/test_local_server_provider.py",
+        "tests/unit/test_memory_consent_scope.py",
+        "tests/unit/test_memory_context_failclosed.py",
+        "tests/unit/test_memory_scope_isolation.py",
+        "tests/unit/test_provider_identity.py",
+        "tests/unit/test_run_bot_fails_closed_before_polling.py",
+        "tests/unit/test_tools_sandbox.py",
+        "tests/unit/test_tools_wave_a_closure.py",
+        "tests/unit/test_workspace_root_alias.py",
+        ".agents/board.json"
+      ],
+      "owner_hint": "nagar/pra-security-failclosed-anti-island",
+      "agent_branch": "nagar/pra-security-failclosed-anti-island",
+      "claimed_at": "2026-12-23T11:04:11Z",
+      "ttl_hours": 24,
+      "gates_owner": false,
+      "note": "Scope verified disjoint from PR #40 before the claim: agent_board check --repo read 7 sources and reported no overlap. The outbox.py P1 lineage race and tests/integration/test_storyboard_render_queue.py belong to PR39-REMEDIATION, not to this claim."
     }
   ],
   "deferred_log": [

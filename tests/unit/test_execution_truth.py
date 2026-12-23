@@ -101,7 +101,7 @@ async def test_graph_executor_refuses_missing_tool_instead_of_fake_success() -> 
 
 @pytest.mark.asyncio
 async def test_executor_agent_refuses_when_registry_is_not_wired() -> None:
-    result = await ExecutorAgent(FakeLLMProvider()).run(_state())
+    result = await ExecutorAgent(FakeLLMProvider(allow_synthetic=True)).run(_state())
     assert result["current_task"]["steps"][0]["status"] == "failed"
     assert result["tool_results"][0]["success"] is False
     assert result["tool_results"][0]["error_code"] == "unsupported_operation"
@@ -168,7 +168,9 @@ async def test_executor_agent_surfaces_confirmation_request_not_fake_success() -
     registry = ToolRegistry()
     registry.register(tool)
 
-    result = await ExecutorAgent(FakeLLMProvider(), registry=registry).run(_guarded_state())
+    result = await ExecutorAgent(FakeLLMProvider(allow_synthetic=True), registry=registry).run(
+        _guarded_state()
+    )
     step = result["current_task"]["steps"][0]
 
     assert step["status"] == "failed"
@@ -207,7 +209,9 @@ async def test_executor_agent_runs_guarded_tool_with_explicit_confirmation() -> 
     state = _guarded_state()
     state["current_task"]["steps"][0]["confirmed"] = True
 
-    result = await ExecutorAgent(FakeLLMProvider(), registry=registry).run(state)
+    result = await ExecutorAgent(FakeLLMProvider(allow_synthetic=True), registry=registry).run(
+        state
+    )
     step = result["current_task"]["steps"][0]
 
     assert step["status"] == "done"

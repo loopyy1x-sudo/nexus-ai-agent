@@ -53,7 +53,9 @@ class FallbackProvider(LLMProvider):
         disclaimer: str = _FALLBACK_DISCLAIMER,
     ) -> None:
         self._primary = primary
-        self._fallback = fallback or FakeLLMProvider()
+        # A degraded answer carries a user-visible disclaimer, so it is not
+        # silent; the flag makes that intent explicit at the construction site.
+        self._fallback = fallback or FakeLLMProvider(allow_synthetic=True)
         self._disclaimer = disclaimer
         self._fallback_count: int = 0
         self._primary_count: int = 0

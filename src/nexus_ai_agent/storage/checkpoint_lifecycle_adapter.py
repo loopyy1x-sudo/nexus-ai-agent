@@ -18,7 +18,7 @@ from nexus_ai_agent.domain.glossary import POST_V1_CHECKPOINT_DELETION
 from nexus_ai_agent.storage.checkpoint_lifecycle import CheckpointRecord, LifecycleStore
 
 
-class SQLiteCheckpointLifecycleAdapter:
+class SQLiteCheckpointLifecycleAdapter(CheckpointLifecyclePort):
     """Lifecycle port adapter; satisfies :class:`CheckpointLifecyclePort`."""
 
     def __init__(self, store: LifecycleStore) -> None:

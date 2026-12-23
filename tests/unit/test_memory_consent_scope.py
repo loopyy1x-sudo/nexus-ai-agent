@@ -374,7 +374,7 @@ def _writer_state(user_id: int, memory_consent: bool | None = None) -> dict[str,
 
 async def test_writer_missing_consent_yields_zero_writes(mem_db) -> None:
     """Absent consent is denied: the writer must not reach the store."""
-    mem = _StoreSpy(FakeLLMProvider())
+    mem = _StoreSpy(FakeLLMProvider(allow_synthetic=True))
     await _memory_writer(_writer_state(101), long_term_memory=mem)
     assert mem.store_calls == [], (
         "the writer stored a turn although no consent decision was carried in state"
@@ -383,7 +383,7 @@ async def test_writer_missing_consent_yields_zero_writes(mem_db) -> None:
 
 async def test_writer_denied_consent_yields_zero_writes(mem_db) -> None:
     """An explicit deny keeps the user's turns out of long-term memory."""
-    mem = _StoreSpy(FakeLLMProvider())
+    mem = _StoreSpy(FakeLLMProvider(allow_synthetic=True))
     await _memory_writer(_writer_state(102, memory_consent=False), long_term_memory=mem)
     assert mem.store_calls == [], "a denied user's turn was stored in long-term memory"
 
@@ -392,14 +392,14 @@ async def test_writer_malformed_consent_yields_zero_writes(mem_db) -> None:
     """Unproven shapes (e.g. the string ``"granted"``) never count as proof."""
     state = _writer_state(103)
     state["memory_consent"] = "granted"
-    mem = _StoreSpy(FakeLLMProvider())
+    mem = _StoreSpy(FakeLLMProvider(allow_synthetic=True))
     await _memory_writer(state, long_term_memory=mem)
     assert mem.store_calls == [], "a malformed consent value was treated as proof"
 
 
 async def test_writer_granted_consent_with_memory_enabled_stores_the_turn(mem_db) -> None:
     """Positive control: grant + enabled feature writes, in the personal scope."""
-    mem = _StoreSpy(FakeLLMProvider())
+    mem = _StoreSpy(FakeLLMProvider(allow_synthetic=True))
     state = _writer_state(104, memory_consent=True)
     await _memory_writer(state, long_term_memory=mem)
     assert len(mem.store_calls) == 1, "a consented turn was not stored"
@@ -418,7 +418,7 @@ async def test_writer_feature_disabled_blocks_even_a_granted_consent_value(
 
     monkeypatch.setenv("NEXUS_AI_MEMORY_ENABLED", "false")
     settings_module.get_settings.cache_clear()
-    mem = _StoreSpy(FakeLLMProvider())
+    mem = _StoreSpy(FakeLLMProvider(allow_synthetic=True))
     await _memory_writer(_writer_state(105, memory_consent=True), long_term_memory=mem)
     assert mem.store_calls == [], "the writer stored while the memory feature was disabled"
 
@@ -431,7 +431,7 @@ async def test_unset_or_denied_consent_still_answers_via_the_full_graph(mem_db) 
     performs zero long-term-memory writes in both cases.
     """
     for label, consent in (("unset", None), ("denied", False)):
-        llm = FakeLLMProvider()
+        llm = FakeLLMProvider(allow_synthetic=True)
         mem = _StoreSpy(llm)
         graph = compile_graph(
             llm,

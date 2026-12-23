@@ -11,21 +11,43 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import numbers
 from pathlib import Path
 
 import pytest
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "nexus_ai_agent"
+
+
+def _executable_modules() -> tuple[str, ...]:
+    """Every module a user can run directly with ``python -m``.
+
+    A module with an ``if __name__ == "__main__"`` block is an entry point, so
+    treating it as an orphan is a measurement error, not a wiring gap. The list
+    is discovered, not hard-coded, so a new CLI entry point is credited on the
+    commit that adds it.
+    """
+    found: list[str] = []
+    for path in sorted(SRC_ROOT.rglob("*.py")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if '__name__ == "__main__"' not in text:
+            continue
+        relative = path.relative_to(SRC_ROOT).with_suffix("")
+        parts = list(relative.parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        found.append("nexus_ai_agent." + ".".join(parts))
+    return tuple(found)
+
+
 PRODUCTION_ROOTS = (
     "nexus_ai_agent.api.app",
     "nexus_ai_agent.worker",
-    "nexus_ai_agent.creative.studio_cli",
     "nexus_ai_agent.creative.studio_typer",
-    # The repository's executable module is `nagar/__main__.py`; it is nested
-    # under the package's `nagar` namespace.
     "nexus_ai_agent.nagar.__main__",
     "nexus_ai_agent.cli",
+    *_executable_modules(),
 )
 
 # Current, reviewed orphan ceiling. New modules in these scientific packages
@@ -351,3 +373,258 @@ def test_runtime_import_visitor_prunes_unreachable_import_mutant() -> None:
         for alias in node.names
     }
     assert imported == {"nexus_ai_agent.creative.live_handler"}
+
+
+# ── Package-wide wiring inventory ───────────────────────────────────────
+#
+# ``ORPHAN_CEILING`` above only constrains five subsystems.  The gate below
+# constrains the *whole* package: a production module that no used import reaches
+# from a production root is an island, and every island must be listed in
+# ``tests/architecture/wiring_inventory.json`` with a disposition, an owner and a
+# reason.  The list is monotonic — wiring a module removes its entry, and adding a
+# module that nothing reaches fails here instead of landing silently.
+#
+# "Reached by an import" is not enough: a bare ``import x`` that never uses ``x``,
+# and a ``from a import b`` re-exported through ``__all__``, both make a module
+# *look* wired while nothing calls it (the anti-gaming rule).  The reachability
+# used here therefore only follows imports whose bound name is actually used.
+
+WIRING_INVENTORY = Path(__file__).with_name("wiring_inventory.json")
+ALLOWED_DISPOSITIONS = frozenset(
+    {
+        "WIRE_ACTIVE",
+        "WIRE_GATED",
+        "WIRE_VIA_ADAPTER",
+        "RECONCILE",
+        "RESERVED_CONTRACT",
+        "FALSE_POSITIVE_ROOT",
+    }
+)
+
+
+def _resolve_module(name: str, graph: dict[str, set[str]]) -> str | None:
+    """Longest module prefix of ``name`` that exists in the graph."""
+    candidate = name
+    while candidate:
+        if candidate in graph:
+            return candidate
+        candidate = candidate.rsplit(".", 1)[0] if "." in candidate else ""
+    return None
+
+
+def _bound_names(node: ast.Import | ast.ImportFrom, current_module: str) -> list[tuple[str, str]]:
+    """``(bound_name, absolute_target)`` pairs for one import statement."""
+    if isinstance(node, ast.Import):
+        return [(alias.asname or alias.name.split(".")[0], alias.name) for alias in node.names]
+    if node.level:
+        parts = current_module.split(".")
+        base = ".".join(parts[: len(parts) - node.level])
+        module = f"{base}.{node.module}" if node.module else base
+    else:
+        module = node.module or ""
+    return [
+        (alias.asname or alias.name, module if alias.name == "*" else f"{module}.{alias.name}")
+        for alias in node.names
+    ]
+
+
+def _used_names(tree: ast.Module) -> set[str]:
+    used: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            used.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            root: ast.expr = node
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if isinstance(root, ast.Name):
+                used.add(root.id)
+    return used
+
+
+def _used_import_graph() -> tuple[dict[str, ast.Module], dict[str, set[str]]]:
+    """Import graph that only follows imports whose bound name is actually used."""
+    trees, graph = _import_graph()
+    pruned: dict[str, set[str]] = {}
+    for module, targets in graph.items():
+        tree = trees.get(module)
+        if tree is None:
+            pruned[module] = set(targets)
+            continue
+        used = _used_names(tree)
+        kept: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+                continue
+            for bound, target in _bound_names(node, module):
+                if bound == "*" or bound in used:
+                    resolved = _resolve_module(target, graph)
+                    if resolved is not None:
+                        kept.add(resolved)
+        pruned[module] = kept
+    return trees, pruned
+
+
+def _reachable(graph: dict[str, set[str]]) -> set[str]:
+    reachable: set[str] = set()
+    pending = [root for root in PRODUCTION_ROOTS if root in graph]
+    while pending:
+        current = pending.pop()
+        if current in reachable:
+            continue
+        reachable.add(current)
+        pending.extend(t for t in graph.get(current, ()) if t not in reachable)
+    return reachable
+
+
+def _unwired_modules() -> set[str]:
+    _, graph = _used_import_graph()
+    return set(graph) - _reachable(graph)
+
+
+def _inventory() -> dict[str, dict[str, object]]:
+    return json.loads(WIRING_INVENTORY.read_text(encoding="utf-8"))["modules"]
+
+
+def test_every_unwired_module_is_in_the_inventory_and_vice_versa() -> None:
+    inventory = _inventory()
+    measured = _unwired_modules()
+    missing = sorted(measured - set(inventory))
+    stale = sorted(set(inventory) - measured)
+    assert missing == [], (
+        "production modules that no used import reaches and that the inventory does not "
+        f"record: {missing}; wire them or add them with a disposition and a reason"
+    )
+    assert stale == [], f"inventory entries that are now wired (delete them): {stale}"
+
+
+def test_every_inventory_entry_is_a_reviewed_decision() -> None:
+    for module, entry in _inventory().items():
+        assert entry.get("disposition") in ALLOWED_DISPOSITIONS, (
+            f"{module}: disposition {entry.get('disposition')!r} is not allowed"
+        )
+        for field in ("owner", "reason"):
+            assert str(entry.get(field) or "").strip(), f"{module}: missing {field}"
+        assert isinstance(entry.get("fake_consumer"), bool), (
+            f"{module}: fake_consumer must be stated explicitly"
+        )
+        relative = Path(*module.split(".")[1:])
+        assert (SRC_ROOT / relative).with_suffix(".py").exists() or (
+            SRC_ROOT / relative / "__init__.py"
+        ).exists(), f"{module}: inventory names a module that does not exist"
+
+
+def _fake_consumers() -> set[str]:
+    """Unwired modules whose only inbound imports from a reachable module are unused."""
+    _, naive_graph = _import_graph()
+    _, used_graph = _used_import_graph()
+    naive_reach = _reachable(naive_graph)
+    used_reach = _reachable(used_graph)
+    fake: set[str] = set()
+    for module in _unwired_modules():
+        inbound_naive = {
+            source
+            for source, targets in naive_graph.items()
+            if module in targets and source in naive_reach
+        }
+        inbound_used = {
+            source
+            for source, targets in used_graph.items()
+            if module in targets and source in used_reach
+        }
+        if inbound_naive and not inbound_used:
+            fake.add(module)
+    return fake
+
+
+def test_no_module_counts_as_wired_through_an_unused_import() -> None:
+    """A bare import or an ``__all__`` re-export is not a consumer.
+
+    A module is a *fake consumer* when something reachable imports it but never
+    uses the bound name: the module looks wired while nothing calls it.  Such a
+    module must be inventoried with ``fake_consumer: true`` so the claim is
+    visible instead of implied.
+    """
+    fake = _fake_consumers()
+    inventory = _inventory()
+    for module in sorted(fake):
+        entry = inventory.get(module)
+        assert entry is not None, f"{module} is imported but never used and is not inventoried"
+        assert entry.get("fake_consumer") is True, (
+            f"{module} is imported but never used; mark fake_consumer: true"
+        )
+    mislabelled = sorted(
+        module
+        for module, entry in inventory.items()
+        if entry.get("fake_consumer") is True and module not in fake
+    )
+    assert mislabelled == [], (
+        f"inventory claims a fake consumer that is now genuinely used: {mislabelled}"
+    )
+
+
+ISLAND_STATES = {
+    "WIRED_AND_PROVEN",
+    "WIRE_GATED",
+    "RESERVED_CONTRACT",
+    "BLOCKED_BY",
+    "UNWIRED_OPEN",
+}
+
+
+def _island_rows() -> dict[str, dict[str, str]]:
+    import csv
+
+    path = Path(__file__).parent / "island_decision_table.csv"
+    with path.open(encoding="utf-8") as fh:
+        return {row["module"]: row for row in csv.DictReader(fh)}
+
+
+def test_every_unwired_module_has_an_island_decision_row() -> None:
+    """The ledger and the measurement must name the same modules.
+
+    A module that is measured unwired and has no decision row would be an island
+    nobody decided about; a row for a module that is now wired is a stale claim.
+    """
+    rows = _island_rows()
+    measured = _unwired_modules()
+    assert sorted(measured - set(rows)) == [], (
+        f"unwired modules with no decision row: {sorted(measured - set(rows))}"
+    )
+    assert sorted(set(rows) - measured) == [], (
+        "decision rows for modules that are no longer unwired (delete the row): "
+        f"{sorted(set(rows) - measured)}"
+    )
+
+
+def test_every_island_row_lands_in_exactly_one_allowed_state() -> None:
+    for module, row in _island_rows().items():
+        state = row.get("status") or row["state"]
+        assert state in ISLAND_STATES, f"{module}: state {state!r} is not one of the four"
+        assert row["mechanism"].strip(), f"{module}: no mechanism"
+        assert row["canonical_owner"].strip(), f"{module}: no canonical owner"
+        if state == "BLOCKED_BY":
+            assert row["blocked_by"].strip(), f"{module}: BLOCKED_BY without a blocker"
+        else:
+            assert not row["blocked_by"].strip(), f"{module}: a non-blocked row names a blocker"
+        assert row["exposure"] in {"GATED_HIDDEN", "LAB_ONLY", "NOT_EXPOSED"}, (
+            f"{module}: exposure {row['exposure']!r} would advertise an unwired module"
+        )
+
+
+def test_no_island_row_claims_a_wiring_the_census_cannot_see() -> None:
+    """``WIRED_AND_PROVEN`` must be measured, never declared.
+
+    If the census still counts the module as unwired, the row may not claim it is
+    wired; the only honest rows for an unwired module are the three gated states.
+    """
+    rows = _island_rows()
+    measured = _unwired_modules()
+    liars = [
+        m
+        for m in measured
+        if (rows.get(m, {}).get("status") or rows.get(m, {}).get("state")) == "WIRED_AND_PROVEN"
+    ]
+    assert liars == [], f"rows claim a wiring the census does not see: {liars}"
