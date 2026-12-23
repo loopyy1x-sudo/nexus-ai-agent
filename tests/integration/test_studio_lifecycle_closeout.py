@@ -1992,6 +1992,82 @@ def test_overlapping_drains_project_the_same_event_exactly_once(tmp_path: Path) 
     assert int(execution_count) == 1, execution_count
 
 
+def _execution_tier(graph_path: Path) -> str:
+    with sqlite3.connect(graph_path) as conn:
+        row = conn.execute(
+            "SELECT epistemic_status FROM nexus_graph_node WHERE kind = 'EXECUTION'"
+            " ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+    assert row is not None, "no EXECUTION node was projected"
+    return str(row[0])
+
+
+def test_stale_snapshot_replay_never_downgrades_a_committed_evidence_tier(
+    tmp_path: Path,
+) -> None:
+    """(W12-R1 e) A stale replay must not fail on a concurrent higher-tier commit.
+
+    The reconciler derives the EXECUTION tier from a read that precedes its own
+    write by one transaction, so a second drain can commit ``MEASURED_EVIDENCE``
+    in that window.  That race failed a whole reconcile in CI with
+    ``EpistemicProofError: node EXECUTION:sha256:... cannot downgrade epistemic
+    status from MEASURED_EVIDENCE to HYPOTHESIS``.  A replay over the stale
+    (pre-commit) view must instead keep the durable tier and report no failure.
+    """
+    from nexus_ai_agent.provenance.graph import CreativeGraph
+    from nexus_ai_agent.provenance.outbox import OutboxReconciler, ProvenanceOutboxStore
+    from nexus_ai_agent.provenance.paths import creative_graph_db_path
+
+    db_path = tmp_path / "q-stale-tier.sqlite3"
+    job_id = "job-stale-tier"
+    store = ProvenanceOutboxStore(db_path)
+    _enqueue_drain_event(
+        store,
+        job_id=job_id,
+        event_type="JOB_STARTED",
+        created_at="2026-12-19T18:00:00.000001+00:00",
+    )
+    _enqueue_drain_event(
+        store,
+        job_id=job_id,
+        event_type="JOB_COMPLETED",
+        created_at="2026-12-19T18:00:00.000002+00:00",
+        payload={
+            "job_type": "creative_render",
+            "project_id": _DRAIN_PROJECT,
+            "evidence_digest": "sha256:" + "a" * 64,
+        },
+    )
+    graph_path = creative_graph_db_path(db_path)
+    graph = CreativeGraph(graph_path)
+    reconciler = OutboxReconciler(store, graph)
+
+    # The draining snapshot names the weaker event before the tier commits.
+    pending = store.list_pending()
+    weaker = next(event for event in pending if event.event_type == "JOB_STARTED")
+
+    first = reconciler.reconcile_pending()
+    assert first.failed == 0, first
+    assert _execution_tier(graph_path) == "MEASURED_EVIDENCE"
+
+    real_get_node = graph.get_node
+
+    def stale_get_node(node_id: str) -> object | None:
+        node = real_get_node(node_id)
+        if node is not None and str(getattr(node, "kind", "")) == "EXECUTION":
+            return None  # a snapshot taken before the tier committed holds no row
+        return node
+
+    graph.get_node = stale_get_node  # type: ignore[method-assign]
+    try:
+        reconciler._apply_event(weaker, json.loads(weaker.payload_json))  # noqa: SLF001
+    finally:
+        graph.get_node = real_get_node  # type: ignore[method-assign]
+
+    assert _execution_tier(graph_path) == "MEASURED_EVIDENCE", "durable tier was weakened"
+    assert reconciler.reconcile_pending().failed == 0, "the drain is no longer idempotent"
+
+
 def test_crash_between_graph_commit_and_outbox_ack_recovers_idempotently(
     tmp_path: Path,
 ) -> None:

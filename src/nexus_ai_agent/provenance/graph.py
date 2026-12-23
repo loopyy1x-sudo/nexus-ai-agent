@@ -1004,6 +1004,7 @@ class CreativeGraph:
         evidence_digest: str | None = None,
         source: str = "direct",
         source_seq: int | None = None,
+        upgrade_only: bool = False,
     ) -> WriteResult:
         """Create or advance one node with explicit ontology & epistemic checks."""
         with self._lock, self._write_connection() as connection:
@@ -1021,6 +1022,7 @@ class CreativeGraph:
                 evidence_digest=evidence_digest,
                 source=source,
                 source_seq=source_seq,
+                upgrade_only=upgrade_only,
             )
 
     def _resolve_ontology(
@@ -1098,6 +1100,7 @@ class CreativeGraph:
         evidence_digest: str | None = None,
         source: str = "direct",
         source_seq: int | None = None,
+        upgrade_only: bool = False,
     ) -> WriteResult:
         node_id = node_identity(kind, identity)
         body = dict(payload or {})
@@ -1166,10 +1169,17 @@ class CreativeGraph:
             ):
                 return WriteResult(node=self._node(connection, node_id), unchanged=True)
             if _EPISTEMIC_RANK[epistemic] < _EPISTEMIC_RANK[EpistemicStatus(prev_epistemic)]:
-                raise EpistemicProofError(
-                    f"node {node_id} cannot downgrade epistemic status from "
-                    f"{prev_epistemic} to {epistemic.value}"
-                )
+                if not upgrade_only:
+                    raise EpistemicProofError(
+                        f"node {node_id} cannot downgrade epistemic status from "
+                        f"{prev_epistemic} to {epistemic.value}"
+                    )
+                # ``upgrade_only`` callers (the idempotent outbox reconciler) never
+                # weaken durable knowledge and never fail the whole reconcile for a
+                # stale replay. The whole stored record is kept: retaining only the
+                # tier would pair the stored evidence/proof with this write's weaker
+                # payload, which for a VERIFIED_COMMIT node breaks the proof binding.
+                return WriteResult(node=self._node(connection, node_id), unchanged=True)
             connection.execute(
                 "UPDATE nexus_graph_node SET logical_entity_id = ?, revision_id = ?,"
                 " content_digest = ?, payload_json = ?, payload_digest = ?,"
@@ -1312,6 +1322,7 @@ class CreativeGraph:
         evidence_digest: str | None = None,
         source: str = "direct",
         source_seq: int | None = None,
+        upgrade_only: bool = False,
     ) -> WriteResult:
         """Create one directed causal edge. Refuses missing endpoints and cycles."""
         with self._lock, self._write_connection() as connection:
@@ -1326,6 +1337,7 @@ class CreativeGraph:
                 evidence_digest=evidence_digest,
                 source=source,
                 source_seq=source_seq,
+                upgrade_only=upgrade_only,
             )
 
     def _put_edge_tx(
@@ -1341,6 +1353,7 @@ class CreativeGraph:
         evidence_digest: str | None = None,
         source: str = "direct",
         source_seq: int | None = None,
+        upgrade_only: bool = False,
     ) -> WriteResult:
         edge_id = edge_identity(relation, src, dst)
         body = dict(payload or {})
@@ -1408,10 +1421,12 @@ class CreativeGraph:
             ):
                 return WriteResult(edge=self._edge(connection, edge_id), unchanged=True)
             if _EPISTEMIC_RANK[epistemic] < _EPISTEMIC_RANK[EpistemicStatus(prev_epistemic)]:
-                raise EpistemicProofError(
-                    f"edge {edge_id} cannot downgrade epistemic status from "
-                    f"{prev_epistemic} to {epistemic.value}"
-                )
+                if not upgrade_only:
+                    raise EpistemicProofError(
+                        f"edge {edge_id} cannot downgrade epistemic status from "
+                        f"{prev_epistemic} to {epistemic.value}"
+                    )
+                return WriteResult(edge=self._edge(connection, edge_id), unchanged=True)
             connection.execute(
                 "UPDATE nexus_graph_edge SET payload_json = ?, payload_digest = ?,"
                 " epistemic_status = ?, evidence_digest = ?, proof_json = ?,"

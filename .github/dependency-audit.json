@@ -25,6 +25,11 @@
       "reason": "fix-requires-newer-python",
       "requires_python": ">=3.11.5"
     },
+    "CVE-2026-137940": {
+      "note": "GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 affects pillow <= 13.0.0 (first_patched_version=None). Repo grep confirms zero PIL.ImageMath / ImageMath.eval usage in src/, scripts/, or tests/. Auto-expires (STALE) when upstream releases a fix.",
+      "package": "pillow",
+      "reason": "no-fix-released"
+    },
     "PYSEC-2026-2447": {
       "note": "Unsafe pickle deserialization. diskcache is a transitive of the optional llama_cpp_python (local-llm extra), not a first-party dependency, and no released version fixes it (5.6.3 is latest and still affected). Not on any default path.",
       "package": "diskcache",

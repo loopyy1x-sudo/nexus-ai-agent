@@ -182,6 +182,122 @@ def test_outbox_reconciler_rejects_tampered_payload_fail_closed(tmp_path: Path) 
     assert graph.counts()["nodes"] == 0
 
 
+def test_stale_attempt_replay_never_downgrades_a_stronger_durable_tier(tmp_path: Path) -> None:
+    """A replay that races a stronger writer keeps the stronger tier and never fails.
+
+    The reconciler derives the COMMAND/EXECUTION tier from a read taken before its
+    write transaction, so the R1 drain can commit MEASURED_EVIDENCE in that window.
+    The replayed weaker tier must be clamped, not raised as a downgrade.
+    """
+    outbox = ProvenanceOutboxStore(tmp_path / "race_q.sqlite3")
+    graph = CreativeGraph(tmp_path / "race_g.sqlite3", proof_verification_keys=_KEYS)
+    reconciler = OutboxReconciler(outbox, graph)
+
+    outbox.enqueue(
+        event_type=OUTBOX_EVENT_ATTEMPT_RESERVED,
+        job_id="job-race",
+        attempt_id="att-race",
+        attempt_epoch=1,
+        payload={"job_type": "creative_render", "project_id": "proj-1", "revision_id": "rev-1"},
+        created_at="2026-11-25T11:00:00+00:00",
+    )
+
+    evidence = "sha256:" + "c" * 64
+    for kind, identity, logical in (
+        ("COMMAND", {"job_id": "job-race"}, "job:job-race"),
+        ("EXECUTION", {"job_id": "job-race", "attempt_epoch": 1}, "attempt:att-race"),
+    ):
+        graph.put_node(
+            kind=kind,
+            identity=identity,
+            payload={"job_id": "job-race"},
+            logical_entity_id=logical,
+            revision_id=logical,
+            epistemic_status=EpistemicStatus.MEASURED_EVIDENCE,
+            evidence_digest=evidence,
+            source="wave12-r1-drain",
+        )
+
+    report = reconciler.reconcile_pending()
+
+    assert report.failed == 0, report
+    assert report.applied == 1
+    job = graph.get_node(node_identity("COMMAND", {"job_id": "job-race"}))
+    attempt = graph.get_node(node_identity("EXECUTION", {"job_id": "job-race", "attempt_epoch": 1}))
+    assert job is not None and job.epistemic_status is EpistemicStatus.MEASURED_EVIDENCE
+    assert attempt is not None and attempt.epistemic_status is EpistemicStatus.MEASURED_EVIDENCE
+    assert job.payload.get("injected_by") is None and attempt.payload.get("injected_by") is None
+    assert graph.integrity_check().ok is True
+
+
+class _RacingGraph:
+    """Delegate that commits a stronger writer's fact inside the reconciler's read/write gap.
+
+    ``_apply_event`` reads the stored tier and writes it in a later transaction; the
+    R1 automatic drain can commit MEASURED_EVIDENCE in between.  The proxy injects
+    exactly that intermediate commit, so the race is deterministic instead of timing
+    dependent.  Both writes still go through the real ``CreativeGraph.put_node``.
+    """
+
+    def __init__(self, graph: CreativeGraph) -> None:
+        self._graph = graph
+        self.injected = 0
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._graph, name)
+
+    def put_node(self, *args: object, **kwargs: object) -> object:
+        if (
+            kwargs.get("kind") == "EXECUTION"
+            and kwargs.get("epistemic_status") is EpistemicStatus.HYPOTHESIS
+            and self.injected == 0
+        ):
+            self._graph.put_node(
+                kind="EXECUTION",
+                identity=kwargs["identity"],
+                payload={"job_id": "job-race", "injected_by": "wave12-r1-drain"},
+                logical_entity_id=str(kwargs["logical_entity_id"]),
+                revision_id=str(kwargs["revision_id"]),
+                epistemic_status=EpistemicStatus.MEASURED_EVIDENCE,
+                evidence_digest="sha256:" + "d" * 64,
+                source="wave12-r1-drain",
+            )
+            self.injected = 1
+        return self._graph.put_node(*args, **kwargs)
+
+
+def test_replay_racing_a_concurrent_stronger_commit_keeps_the_stronger_tier(tmp_path: Path) -> None:
+    """The stale replay must keep MEASURED_EVIDENCE and must not fail the reconcile."""
+    outbox = ProvenanceOutboxStore(tmp_path / "racing_q.sqlite3")
+    racing = _RacingGraph(
+        CreativeGraph(tmp_path / "racing_g.sqlite3", proof_verification_keys=_KEYS)
+    )
+    reconciler = OutboxReconciler(outbox, racing)
+
+    outbox.enqueue(
+        event_type=OUTBOX_EVENT_ATTEMPT_RESERVED,
+        job_id="job-race",
+        attempt_id="att-race",
+        attempt_epoch=1,
+        payload={"job_type": "creative_render", "project_id": "proj-1", "revision_id": "rev-1"},
+        created_at="2026-11-25T11:30:00+00:00",
+    )
+
+    report = reconciler.reconcile_pending()
+
+    assert racing.injected == 1, "the race window was never exercised"
+    assert report.failed == 0, report
+    attempt = racing.get_node(
+        node_identity("EXECUTION", {"job_id": "job-race", "attempt_epoch": 1})
+    )
+    assert attempt is not None
+    assert attempt.epistemic_status is EpistemicStatus.MEASURED_EVIDENCE, "tier was weakened"
+    assert attempt.evidence_digest == "sha256:" + "d" * 64
+    assert attempt.payload.get("injected_by") == "wave12-r1-drain", "payload was swapped"
+    assert attempt.payload_digest != "" and attempt.content_digest is not None
+    assert racing.integrity_check().ok is True, "replay broke the proof-to-content binding"
+
+
 def test_commit_verified_revision_and_invalidate_downstream(tmp_path: Path) -> None:
     graph = CreativeGraph(tmp_path / "verify_inv.sqlite3", proof_verification_keys=_KEYS)
     rev = graph.put_node(
