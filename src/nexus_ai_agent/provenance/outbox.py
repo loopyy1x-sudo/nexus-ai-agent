@@ -623,7 +623,7 @@ class OutboxReconciler:
                     "attempt_epoch": event.attempt_epoch,
                     "content_digest": artifact_digest,
                 }
-                for key in (
+                lineage_keys = (
                     "project_id",
                     "base_revision_id",
                     "accepted_revision_id",
@@ -631,7 +631,8 @@ class OutboxReconciler:
                     "output_asset_version_id",
                     "verification_proof_digest",
                     "artifact_path",
-                ):
+                )
+                for key in lineage_keys:
                     if payload.get(key) is not None:
                         art_payload[key] = payload[key]
                 # The envelope verifier compares the node's artifact digest to
@@ -651,6 +652,17 @@ class OutboxReconciler:
                 }
                 art_node_id = node_identity("ARTIFACT", art_identity)
                 existing_art = self._graph.get_node(art_node_id)
+                if existing_art is not None:
+                    # ATTEMPT_VERIFIED and JOB_COMPLETED address this same artifact
+                    # node, and only the completed event carries the full lineage.
+                    # Whichever lands last must not erase the other's facts, or the
+                    # node's passport loses its base/accepted revision binding.
+                    for key in lineage_keys:
+                        if (
+                            art_payload.get(key) is None
+                            and existing_art.payload.get(key) is not None
+                        ):
+                            art_payload[key] = existing_art.payload[key]
                 raw_proof = payload.get("verification_proof")
                 parsed_proof = (
                     EpistemicProof.from_dict(raw_proof) if isinstance(raw_proof, dict) else None
