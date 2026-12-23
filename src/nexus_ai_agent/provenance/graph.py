@@ -1175,12 +1175,11 @@ class CreativeGraph:
                         f"{prev_epistemic} to {epistemic.value}"
                     )
                 # ``upgrade_only`` callers (the idempotent outbox reconciler) never
-                # weaken durable knowledge: a replay that races a higher-tier
-                # writer keeps the stored tier, evidence and proof instead of
-                # failing the whole reconcile.
-                epistemic = EpistemicStatus(prev_epistemic)
-                resolved_evidence = prev_evidence
-                proof_json = prev_proof_json
+                # weaken durable knowledge and never fail the whole reconcile for a
+                # stale replay. The whole stored record is kept: retaining only the
+                # tier would pair the stored evidence/proof with this write's weaker
+                # payload, which for a VERIFIED_COMMIT node breaks the proof binding.
+                return WriteResult(node=self._node(connection, node_id), unchanged=True)
             connection.execute(
                 "UPDATE nexus_graph_node SET logical_entity_id = ?, revision_id = ?,"
                 " content_digest = ?, payload_json = ?, payload_digest = ?,"
@@ -1427,9 +1426,7 @@ class CreativeGraph:
                         f"edge {edge_id} cannot downgrade epistemic status from "
                         f"{prev_epistemic} to {epistemic.value}"
                     )
-                epistemic = EpistemicStatus(prev_epistemic)
-                resolved_evidence = prev_evidence
-                proof_json = prev_proof_json
+                return WriteResult(edge=self._edge(connection, edge_id), unchanged=True)
             connection.execute(
                 "UPDATE nexus_graph_edge SET payload_json = ?, payload_digest = ?,"
                 " epistemic_status = ?, evidence_digest = ?, proof_json = ?,"

@@ -226,6 +226,8 @@ def test_stale_attempt_replay_never_downgrades_a_stronger_durable_tier(tmp_path:
     attempt = graph.get_node(node_identity("EXECUTION", {"job_id": "job-race", "attempt_epoch": 1}))
     assert job is not None and job.epistemic_status is EpistemicStatus.MEASURED_EVIDENCE
     assert attempt is not None and attempt.epistemic_status is EpistemicStatus.MEASURED_EVIDENCE
+    assert job.payload.get("injected_by") is None and attempt.payload.get("injected_by") is None
+    assert graph.integrity_check().ok is True
 
 
 class _RacingGraph:
@@ -291,6 +293,9 @@ def test_replay_racing_a_concurrent_stronger_commit_keeps_the_stronger_tier(tmp_
     assert attempt is not None
     assert attempt.epistemic_status is EpistemicStatus.MEASURED_EVIDENCE, "tier was weakened"
     assert attempt.evidence_digest == "sha256:" + "d" * 64
+    assert attempt.payload.get("injected_by") == "wave12-r1-drain", "payload was swapped"
+    assert attempt.payload_digest != "" and attempt.content_digest is not None
+    assert racing.integrity_check().ok is True, "replay broke the proof-to-content binding"
 
 
 def test_commit_verified_revision_and_invalidate_downstream(tmp_path: Path) -> None:
