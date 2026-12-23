@@ -632,7 +632,7 @@ async def test_s1_5_graph_and_executor_principal_propagation_and_durability(
 
     alice = PrincipalId.new()
     bob = PrincipalId.new()
-    llm = FakeLLMProvider()
+    llm = FakeLLMProvider(allow_synthetic=True)
 
     registry = ToolRegistry(workspace_root=ws, require_authorization=True)
     registry.register(ReadFileTool())
@@ -1010,7 +1010,7 @@ async def test_v7_a1_f03_f04_typed_errors_and_publish_outcomes(tmp_path: Path) -
 
     # Unknown outcome on os.replace(EIO) propagates through ExecutorAgent with staging preserved
     before_staging = {p.name for p in ws.iterdir() if p.name.startswith(".staging-")}
-    agent = ExecutorAgent(llm=FakeLLMProvider(), registry=registry)
+    agent = ExecutorAgent(llm=FakeLLMProvider(allow_synthetic=True), registry=registry)
     with patch(
         "nexus_ai_agent.tools.filesystem_policy.os.replace",
         side_effect=OSError(errno.EIO, "i/o fault"),
@@ -1048,9 +1048,9 @@ async def test_v7_a1_f03_f04_typed_errors_and_publish_outcomes(tmp_path: Path) -
     from nexus_ai_agent.orchestration.graph import compile_graph
 
     g_unk = compile_graph(
-        FakeLLMProvider(),
+        FakeLLMProvider(allow_synthetic=True),
         MemorySaver(),
-        LongTermMemory(":memory:", FakeLLMProvider()),
+        LongTermMemory(":memory:", FakeLLMProvider(allow_synthetic=True)),
         registry,
         authorization_provider=lambda _s: (alice, {CAPABILITY_FILE_WRITE}),
     )

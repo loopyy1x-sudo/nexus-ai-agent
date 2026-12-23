@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
+@runtime_checkable
 class CheckpointLifecyclePort(Protocol):
     """Metadata and safe thread-level lifecycle operations only.
 

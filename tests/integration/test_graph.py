@@ -13,7 +13,7 @@ from nexus_ai_agent.tools.registry import ToolRegistry
 
 @pytest.mark.asyncio
 async def test_smoke_chat_flow(settings_override):
-    llm = FakeLLMProvider()
+    llm = FakeLLMProvider(allow_synthetic=True)
     checkpointer = get_checkpointer(":memory:")
     long_term = LongTermMemory(":memory:", llm)
     registry = ToolRegistry(enable_shell=False, workspace_root=".")
@@ -53,7 +53,7 @@ async def test_smoke_chat_flow(settings_override):
 
 @pytest.mark.asyncio
 async def test_resume_after_restart(settings_override):
-    llm = FakeLLMProvider()
+    llm = FakeLLMProvider(allow_synthetic=True)
     checkpointer = get_checkpointer(":memory:")
     long_term = LongTermMemory(":memory:", llm)
     registry = ToolRegistry(enable_shell=False, workspace_root=".")

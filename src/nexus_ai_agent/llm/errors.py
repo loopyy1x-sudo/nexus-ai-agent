@@ -56,3 +56,27 @@ class LLMError(RuntimeError):
 def is_retryable(exc: BaseException) -> bool:
     """True only for a typed :class:`LLMError` whose ``kind`` is retryable."""
     return isinstance(exc, LLMError) and exc.retryable
+
+
+class ModelNotInstalled(LLMError):
+    """No model is available to answer: fail closed, never fabricate.
+
+    Raised by the composition root when online routing is disabled and no local
+    GGUF / llama.cpp server is configured, and by :class:`FakeLLMProvider` when
+    it is used outside an explicit test harness.  ``error_code`` is the
+    deterministic string the UI and the API surface.
+    """
+
+    error_code = "MODEL_NOT_INSTALLED"
+
+    def __init__(self, message: str = "no local model is installed") -> None:
+        super().__init__(message, kind="MODEL_NOT_INSTALLED")
+
+
+class OnlineProviderNotEnabled(LLMError):
+    """An online provider was required but the operator never enabled one."""
+
+    error_code = "ONLINE_PROVIDER_NOT_ENABLED"
+
+    def __init__(self, message: str = "no online LLM provider is enabled") -> None:
+        super().__init__(message, kind="ONLINE_PROVIDER_NOT_ENABLED")

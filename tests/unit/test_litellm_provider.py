@@ -218,7 +218,7 @@ async def test_drained_router_degrades_to_fake_llm_via_outer_layer() -> None:
     """The phase-2 contract: router exhausted → FallbackProvider → FakeLLM."""
     router = FakeRouter(error=RuntimeError("no deployments available"))
     routing = LiteLLMRoutingProvider(make_settings(), router=router)
-    llm = FallbackProvider(primary=routing, fallback=FakeLLMProvider())
+    llm = FallbackProvider(primary=routing, fallback=FakeLLMProvider(allow_synthetic=True))
     result = await llm.generate("hi")
     assert result.startswith("[FAKE] Response to: hi")
     assert "Fallback mode" in result
@@ -250,17 +250,21 @@ async def test_factory_builds_routing_chain_wrapped_in_fallback() -> None:
 
 async def test_factory_respects_routing_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir("/")  # keep away from any repo-level model files
-    llm, label = build_llm_provider(
-        make_settings(
-            NEXUS_LLM_ROUTING_ENABLED="false",
-            **{
-                "GROQ_API_KEY": None,
-                "GEMINI_API_KEY": None,
-                "OPENROUTER_API_KEY": None,
-                "NEXUS_OLLAMA_MODEL": "",
-                "NEXUS_MODEL_PATH": "/nonexistent/model.gguf",
-            },
-        )
+    from nexus_ai_agent.llm.errors import ModelNotInstalled
+
+    disabled = make_settings(
+        NEXUS_LLM_ROUTING_ENABLED="false",
+        **{
+            "GROQ_API_KEY": None,
+            "GEMINI_API_KEY": None,
+            "OPENROUTER_API_KEY": None,
+            "NEXUS_OLLAMA_MODEL": "",
+            "NEXUS_MODEL_PATH": "/nonexistent/model.gguf",
+        },
     )
+    with pytest.raises(ModelNotInstalled):
+        build_llm_provider(disabled)
+
+    llm, label = build_llm_provider(disabled.model_copy(update={"allow_fake_llm": True}))
     assert isinstance(llm, FakeLLMProvider)
     assert "FakeLLM" in label

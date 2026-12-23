@@ -58,7 +58,7 @@ async def test_successful_output_mentioning_429_stays_success() -> None:
         "exponential backoff; do not hammer the endpoint."
     )
     primary = _StubProvider(result=answer)
-    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider())
+    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider(allow_synthetic=True))
 
     result = await llm.generate("how do I handle 429s?")
 
@@ -71,7 +71,7 @@ async def test_successful_output_mentioning_429_stays_success() -> None:
 async def test_successful_output_mentioning_quota_and_rate_limit_stays_success() -> None:
     answer = "Your daily quota resets at midnight UTC; the rate limit is 60 req/min."
     primary = _StubProvider(result=answer)
-    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider())
+    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider(allow_synthetic=True))
 
     result = await llm.generate("what are the limits?")
 
@@ -84,7 +84,7 @@ async def test_successful_output_mentioning_quota_and_rate_limit_stays_success()
 
 async def test_typed_rate_limit_falls_back_with_disclaimer() -> None:
     primary = _StubProvider(raises=LLMError("429 Too Many Requests", kind="RATE_LIMIT", status=429))
-    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider())
+    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider(allow_synthetic=True))
 
     result = await llm.generate("hi")
 
@@ -96,7 +96,7 @@ async def test_typed_rate_limit_falls_back_with_disclaimer() -> None:
 async def test_typed_timeout_and_unavailable_fall_back() -> None:
     for kind in ("TIMEOUT", "UNAVAILABLE"):
         primary = _StubProvider(raises=LLMError("transient", kind=kind))
-        llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider())
+        llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider(allow_synthetic=True))
         result = await llm.generate("hi")
         assert "Fallback mode" in result, kind
 
@@ -104,7 +104,7 @@ async def test_typed_timeout_and_unavailable_fall_back() -> None:
 async def test_typed_non_retryable_error_propagates() -> None:
     """Invalid response is a real failure — fail closed, do not silently degrade."""
     primary = _StubProvider(raises=LLMError("malformed schema", kind="INVALID_RESPONSE"))
-    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider())
+    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider(allow_synthetic=True))
 
     with pytest.raises(LLMError):
         await llm.generate("hi")
@@ -115,7 +115,7 @@ async def test_untyped_exception_propagates_regardless_of_text() -> None:
     """LAW 10: an exception whose *text* contains '429' is not necessarily a
     provider rate-limit. Only typed errors trigger fallback."""
     primary = _StubProvider(raises=ValueError("unexpected 429 in an unrelated traceback"))
-    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider())
+    llm = FallbackProvider(primary=primary, fallback=FakeLLMProvider(allow_synthetic=True))
 
     with pytest.raises(ValueError):
         await llm.generate("hi")

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
+@runtime_checkable
 class ConversationStorePort(Protocol):
     async def append_message(self, thread_id: str, role: str, content: str) -> str: ...
 

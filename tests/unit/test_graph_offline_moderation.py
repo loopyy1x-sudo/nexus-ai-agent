@@ -13,7 +13,7 @@ is entitled to know which one happened.
 
 The trap this module must avoid
 -------------------------------
-``FallbackProvider(primary=<real>, fallback=FakeLLMProvider())`` is the *normal*
+``FallbackProvider(primary=<real>, fallback=FakeLLMProvider(allow_synthetic=True))`` is the *normal*
 production topology (``litellm_provider.build_llm_provider``).  A FakeLLM sits in
 that wrapper graph for every configured deployment, because the router needs
 somewhere to degrade to.  **The presence of a fake anywhere in the wrapper graph
@@ -103,8 +103,8 @@ class _ExhaustedRouter(LLMProvider):
 
 
 def test_a_bare_fake_provider_is_the_offline_deployment() -> None:
-    """``build_llm_provider``'s last branch returns exactly ``FakeLLMProvider()``."""
-    assert offline_reason(FakeLLMProvider()) is not None
+    """``offline_reason`` recognises the fake provider by type."""
+    assert offline_reason(FakeLLMProvider(allow_synthetic=True)) is not None
 
 
 def test_the_configuration_message_names_the_configuration() -> None:
@@ -114,7 +114,7 @@ def test_the_configuration_message_names_the_configuration() -> None:
 
 
 def test_a_bare_fake_provider_reports_that_it_is_a_fake() -> None:
-    reason = offline_reason(FakeLLMProvider())
+    reason = offline_reason(FakeLLMProvider(allow_synthetic=True))
 
     assert reason is not None
     assert "fake" in reason.lower()
@@ -143,10 +143,12 @@ def test_a_real_primary_with_a_fake_fallback_is_NOT_offline() -> None:
     """The single most important case: this is what production builds.
 
     ``build_llm_provider`` returns ``FallbackProvider(primary=routing,
-    fallback=FakeLLMProvider())`` for every configured deployment.  Classifying
+    fallback=FakeLLMProvider(allow_synthetic=True))`` for every configured deployment.  Classifying
     that as offline would bypass moderation for real output.
     """
-    provider = FallbackProvider(primary=_RealProvider(), fallback=FakeLLMProvider())
+    provider = FallbackProvider(
+        primary=_RealProvider(), fallback=FakeLLMProvider(allow_synthetic=True)
+    )
 
     assert offline_reason(provider) is None
 
@@ -164,7 +166,9 @@ def test_a_real_primary_with_the_default_fake_fallback_is_NOT_offline() -> None:
 
 def test_an_exhausted_real_chain_is_not_a_configuration_error() -> None:
     """A rate-limited deployment is configured; it is just busy."""
-    provider = FallbackProvider(primary=_ExhaustedRouter(), fallback=FakeLLMProvider())
+    provider = FallbackProvider(
+        primary=_ExhaustedRouter(), fallback=FakeLLMProvider(allow_synthetic=True)
+    )
 
     assert offline_reason(provider) is None
 
@@ -176,7 +180,9 @@ def test_a_degraded_generation_does_not_make_the_deployment_unconfigured() -> No
     must still report a configured deployment — the wrapper tracks calls, not
     configuration.
     """
-    provider = FallbackProvider(primary=_ExhaustedRouter(), fallback=FakeLLMProvider())
+    provider = FallbackProvider(
+        primary=_ExhaustedRouter(), fallback=FakeLLMProvider(allow_synthetic=True)
+    )
 
     produced = asyncio.run(provider.generate("hi"))
 
@@ -193,7 +199,10 @@ def test_a_fake_wrapped_in_a_fallback_is_still_offline() -> None:
     Degrading from a fake to a fake is still an offline deployment, and saying
     so is honest.  This is the one nesting that must read as offline.
     """
-    provider = FallbackProvider(primary=FakeLLMProvider(), fallback=FakeLLMProvider())
+    provider = FallbackProvider(
+        primary=FakeLLMProvider(allow_synthetic=True),
+        fallback=FakeLLMProvider(allow_synthetic=True),
+    )
 
     assert offline_reason(provider) is not None
 
@@ -201,7 +210,11 @@ def test_a_fake_wrapped_in_a_fallback_is_still_offline() -> None:
 def test_a_fake_in_the_fallback_slot_alone_is_NOT_enough() -> None:
     """The fallback slot being a fake never classifies the deployment offline."""
     assert (
-        offline_reason(FallbackProvider(primary=_RealProvider(), fallback=FakeLLMProvider()))
+        offline_reason(
+            FallbackProvider(
+                primary=_RealProvider(), fallback=FakeLLMProvider(allow_synthetic=True)
+            )
+        )
         is None
     )
 
@@ -254,7 +267,7 @@ def test_an_unconfigured_deployment_shows_the_configuration_message() -> None:
     """The whole point: the user learns the cause, and it is not their content."""
     from nexus_ai_agent.orchestration.graph import build_moderation_node
 
-    moderate = build_moderation_node(FakeLLMProvider())
+    moderate = build_moderation_node(FakeLLMProvider(allow_synthetic=True))
 
     result = asyncio.run(moderate(_state("[FAKE] Response to: hello")))
 
@@ -273,12 +286,14 @@ def test_an_unconfigured_deployment_is_not_reported_as_moderated_content() -> No
     """
     from nexus_ai_agent.orchestration.graph import build_moderation_node
 
-    moderate = build_moderation_node(FakeLLMProvider())
+    moderate = build_moderation_node(FakeLLMProvider(allow_synthetic=True))
 
     result = asyncio.run(moderate(_state("[FAKE] Response to: hello")))
 
     assert result["moderation_passed"] is True
-    assert result["moderation_skipped_reason"] == offline_reason(FakeLLMProvider())
+    assert result["moderation_skipped_reason"] == offline_reason(
+        FakeLLMProvider(allow_synthetic=True)
+    )
 
 
 def test_an_empty_response_is_passed_through_without_classification() -> None:
@@ -304,7 +319,9 @@ def test_a_configured_but_exhausted_provider_still_moderates_and_fails_closed() 
     """
     from nexus_ai_agent.orchestration.graph import build_moderation_node
 
-    provider = FallbackProvider(primary=_ExhaustedRouter(), fallback=FakeLLMProvider())
+    provider = FallbackProvider(
+        primary=_ExhaustedRouter(), fallback=FakeLLMProvider(allow_synthetic=True)
+    )
     moderate = build_moderation_node(provider)
 
     result = asyncio.run(moderate(_state("some model output")))
@@ -316,8 +333,8 @@ def test_a_configured_but_exhausted_provider_still_moderates_and_fails_closed() 
 
 def test_the_reason_is_stable_for_equal_providers() -> None:
     """The recorded reason is derived from the class, not from object identity."""
-    first: Any = offline_reason(FakeLLMProvider())
-    second: Any = offline_reason(FakeLLMProvider())
+    first: Any = offline_reason(FakeLLMProvider(allow_synthetic=True))
+    second: Any = offline_reason(FakeLLMProvider(allow_synthetic=True))
 
     assert first == second
 
@@ -369,7 +386,7 @@ def test_a_cycle_containing_a_fake_is_offline() -> None:
         async def embed(self, text: str) -> list[float]:
             return []
 
-    fake = FakeLLMProvider()
+    fake = FakeLLMProvider(allow_synthetic=True)
     outer = _Loop(fake)
     fake.primary = outer  # type: ignore[attr-defined]
 

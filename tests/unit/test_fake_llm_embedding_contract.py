@@ -37,6 +37,7 @@ settings = Settings(
     openrouter_api_key=None,
     llama_server_base_url="",
     model_path=str(Path(db_path).with_name("missing-model.gguf")),
+    NEXUS_ALLOW_FAKE_LLM=True,
 )
 provider, label = build_llm_provider(settings)
 assert isinstance(provider, FakeLLMProvider), label
@@ -130,7 +131,7 @@ def _embed_in_fresh_process(text: str, hash_seed: str) -> list[float]:
     script = (
         "import asyncio, json\n"
         "from nexus_ai_agent.llm.fake_llm import FakeLLMProvider\n"
-        f"vector = asyncio.run(FakeLLMProvider().embed({text!r}))\n"
+        f"vector = asyncio.run(FakeLLMProvider(allow_synthetic=True).embed({text!r}))\n"
         'print(json.dumps(vector, allow_nan=False, separators=(",", ":")))\n'
     )
     return json.loads(_run_in_fresh_process(script, hash_seed))
@@ -160,7 +161,7 @@ def test_fake_vector_bytes_match_geminis_documented_synthetic_embedding() -> Non
     from nexus_ai_agent.llm.fake_llm import FakeLLMProvider
     from nexus_ai_agent.llm.gemini_provider import GeminiProvider
 
-    fake = FakeLLMProvider()
+    fake = FakeLLMProvider(allow_synthetic=True)
     gemini = GeminiProvider(api_key="")
 
     async def compare_vectors() -> None:
@@ -185,7 +186,7 @@ from concurrent.futures import ThreadPoolExecutor
 from nexus_ai_agent.llm.fake_llm import FakeLLMProvider
 text_a = {first_text!r}
 text_b = {second_text!r}
-provider = FakeLLMProvider()
+provider = FakeLLMProvider(allow_synthetic=True)
 def embed_digest(text):
     vector = asyncio.run(provider.embed(text))
     payload = struct.pack(str(len(vector)) + "f", *vector)
@@ -229,6 +230,7 @@ settings = Settings(
     openrouter_api_key=None,
     llama_server_base_url="",
     model_path=str(Path(db_path).with_name("missing-model.gguf")),
+    NEXUS_ALLOW_FAKE_LLM=True,
 )
 provider, label = build_llm_provider(settings)
 assert isinstance(provider, FakeLLMProvider), label
@@ -269,7 +271,7 @@ def test_default_provider_persists_and_reloads_fake_vectors_across_processes(
 
     assert writer == {
         "provider": "FakeLLMProvider",
-        "label": "FakeLLM (no providers configured, no GGUF model found)",
+        "label": "FakeLLM (explicitly allowed by NEXUS_ALLOW_FAKE_LLM)",
         "sqlite_vec": True,
     }
     assert reader["sqlite_vec"] is True
@@ -363,7 +365,7 @@ def test_concurrent_factory_processes_preserve_sqlite_vectors_and_thread_scope(
     from nexus_ai_agent.llm.fake_llm import FakeLLMProvider
     from nexus_ai_agent.memory.long_term import LongTermMemory
 
-    memory = LongTermMemory(str(db_path), FakeLLMProvider())
+    memory = LongTermMemory(str(db_path), FakeLLMProvider(allow_synthetic=True))
 
     async def read_rows() -> tuple[list[str], list[str]]:
         thread_a = await memory.search("thread-A", "thread-A-memory-00", top_k=100)

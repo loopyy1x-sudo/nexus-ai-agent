@@ -1,0 +1,1730 @@
+{
+ "counts": {
+  "by_disposition": {
+   "RECONCILE": 3,
+   "RESERVED_CONTRACT": 13,
+   "WIRE_GATED": 228
+  },
+  "fake_consumer": 150,
+  "total": 244,
+  "wired": 5
+ },
+ "measured_on": "origin/main 0e7edd9d + local PR-A patches",
+ "modules": {
+  "nexus_ai_agent": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.durable_plan_dedupe": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.durable_studio_runtime": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.effect": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.effect.effect_delivery": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.effect.observability_backend": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.effect.outbox_dispatcher": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.fenced_filesystem_destination": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.ibpc_plan_approval": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.langgraph": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.native_local_backend": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.adapters.sqlite_update_inbox": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "adapters",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.agent": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.agents": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.agents.executor_agent": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "agents",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.application": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.application.ports": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "application",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.application.ports.audio_engine": {
+   "disposition": "RECONCILE",
+   "fake_consumer": false,
+   "owner": "application",
+   "reason": "compatibility re-export superseded by the canonical path; kept for external callers, never imported by the new chain",
+   "wired": false
+  },
+  "nexus_ai_agent.application.ports.channel": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "application",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": true,
+   "wired_via": "tests/architecture/test_application_ports_contract.py"
+  },
+  "nexus_ai_agent.application.ports.conversation_store": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "application",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": true,
+   "wired_via": "tests/architecture/test_application_ports_contract.py"
+  },
+  "nexus_ai_agent.application.ports.llm": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "application",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": true,
+   "wired_via": "tests/architecture/test_application_ports_contract.py"
+  },
+  "nexus_ai_agent.application.ports.object_storage": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "application",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": true,
+   "wired_via": "tests/architecture/test_application_ports_contract.py"
+  },
+  "nexus_ai_agent.application.ports.outbox_port": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "application",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": true,
+   "wired_via": "tests/architecture/test_application_ports_contract.py"
+  },
+  "nexus_ai_agent.benchmarks": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.benchmarks.provenance": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "benchmarks",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.bot.surface.ads": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "bot",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.bot.surface.channel_management": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "bot",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.bot.surface.docs": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "bot",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.bot.surface.gamification": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "bot",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.bot.surface.moderation": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "bot",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.bot.surface.onboarding": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "bot",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.bot.surface.viral": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "bot",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.config": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.connect": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.connect.contracts": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "connect",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.connect.crypto": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "connect",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.connect.persistence": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "connect",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.continuum": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.continuum.gate": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "continuum",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.continuum.mutations": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "continuum",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.core": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.assets": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.assets.authz": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.atlas": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.audio_engine": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.caption": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.caption.bench": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.catalog_runtime_closure": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.character": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.character.continuity": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.character.model": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos.audio_continuity": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos.biomechanics_motion": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos.bridge": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos.chronos_port": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos.compositor_25d": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos.episode_pipeline": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos.scene_portrait_ops": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos.timeline": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.chronos.verifier": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.composition": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.composition.compiler": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.composition.compositor_2d": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.composition.contracts": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.composition.dag": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.composition.engine": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.composition.montage_optimizer": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.composition.verifier": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.director": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.director.atlas_bridge": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.director.contracts": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.director.errors": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.director.fountain_parser": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.director.shot_planner": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.editorial_interval_algebra": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.episode_causality_lab.handoff": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.episode_causality_lab.incremental": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.episode_causality_lab.story": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.hyper_compiler.bounded_memory_pipe_runner": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.hyper_compiler.errors": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.hyper_compiler.ffmpeg_filter_graph_compiler": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.hyper_compiler.segment_cas_dag": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.hyper_compiler.shot_orchestrator": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.intelligence": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.intelligence.diff": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.intelligence.errors": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.intelligence.identity": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.intelligence.ir": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.intelligence.revision": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.intelligence.semantics": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.job_registry": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.corotational_fem_soft_tissue": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.coupled_multiphysics_ipc_contact": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.cranio_facial_morphable_lock": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.dual_quaternion_skeletal_rig": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.episodic_character_capsule_vault": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.gaussian_deferred_relighting_taa": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.gaussian_splatting_pbr_rasterizer": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.morpheus_port": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.neuromuscular_facs_articulatory_solver": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.morpheus.ocular_corneal_refraction_meniscus": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.audio": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.caption": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.delivery": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.delivery.signing": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.edit": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.motion": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.perception": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.portrait": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.scene": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.slideshow": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.vision_portrait": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.packs.vision_scene": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.perception": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.perception.parsers": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.photoreal_intrinsic": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.photoreal_intrinsic.benchmark": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.photoreal_intrinsic.log_chromophore_tomography_baker": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.photoreal_intrinsic.ocular_caustics_and_film_chemistry": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.photoreal_intrinsic.riemannian_strain_wrinkle_tensor": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.photoreal_intrinsic.screened_poisson_skin_transport": {
+   "disposition": "RESERVED_CONTRACT",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "needs infrastructure this build does not have; the contract is recorded and activation stays off",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.playground_marketplace": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.project_state": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.project_state.lifecycle": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.real_media_vertical_slice": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.rendering": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.rendering.bench": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.science": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.science.optimal_transport_spd": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.science.photochemical_emulsion": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.science.physical_optics_radiometry": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.science.symplectic_hamiltonian_pipeline": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.speech_cinema": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.speech_cinema.color_contract": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.speech_cinema.color_ops": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.speech_cinema.forced_aligner": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.speech_cinema.isochronous_dubbing": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.speech_cinema.subtitle_compiler": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.speech_cinema.vad_detector": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.spine": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.spine.compiler": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.spine.execution": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.spine.reference": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.storyboard_compiler.editorial_cut_solver": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.studio": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.studio.discovery": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.studio.plan_execution": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.studio.plan_ir": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.studio.runtime": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.studio_workbench": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.studio_workbench.storyboard_delivery_bridge": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.temporal.adapters": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.temporal.core": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.temporal.scene_optimal_transport": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.verification": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.veritas": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.veritas.biophysical_human": {
+   "disposition": "RECONCILE",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "compatibility re-export superseded by the canonical path; kept for external callers, never imported by the new chain",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.veritas.catoptric_and_projective_optics": {
+   "disposition": "RECONCILE",
+   "fake_consumer": true,
+   "owner": "creative",
+   "reason": "compatibility re-export superseded by the canonical path; kept for external callers, never imported by the new chain",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.vision": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.vision.biophysical_portrait": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.creative.vision.scene_optimal_transport": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "creative",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.diagnostics": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.domain": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.domain.idempotent_inbox": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "domain",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.domain.policies.effect_key": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "domain",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.domain.policies.outbox_policy": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "domain",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.execution.contract": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "execution",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.execution.multihost_fencing_and_dr": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "execution",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.features": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.features.ads": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "features",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.features.channel_manager": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "features",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.features.gamification": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "features",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.features.onboarding": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "features",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.integrations": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.jobs": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.knowledge": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.knowledge_retrieval.repository": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "knowledge_retrieval",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.knowledge_retrieval.scanner": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "knowledge_retrieval",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.knowledge_retrieval.service": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "knowledge_retrieval",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.llm": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.llm.gateway": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "llm",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.llm.gateway.control_theory_governor": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "llm",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.maintenance": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.maintenance.content_digest": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "maintenance",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.maintenance.durability": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "maintenance",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.maintenance.pg_safety": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "maintenance",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.memory": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.memory.causal_store": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "memory",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.memory.eval": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "memory",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.memory.evaluation_harness": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "memory",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.memory.lineage_reconciler": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "memory",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.memory.riemannian_vector_fallback": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "memory",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.memory.sequential_inference": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "memory",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.memory.strategy_memory": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "memory",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.nagar": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.nagar.causal_memory": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "nagar",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.nagar.causal_memory.do_calculus": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "nagar",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.nagar.director": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "nagar",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.nagar.director.bounded_director": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "nagar",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.nagar.ibpc": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "nagar",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.nagar.p0": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "nagar",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.nagar.p0.nel_algebra": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "nagar",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.nagar.p0.semantic_time": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "nagar",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.observability": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.orchestration": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.personality": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.product": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.provenance.reconcile": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "provenance",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.retrieval": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.retrieval.conformal_hybrid": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "retrieval",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.selfhood": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.selfhood.amend": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "selfhood",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.selfhood.witness": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "selfhood",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.ai_storage_manager": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.artifact_vault": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.artifact_vault.cdc_chunker": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.artifact_vault.galois_erasure": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.artifact_vault.vault_manager": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.connect_persistence": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.local_object_store": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.neon_object_storage": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.object_store": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.personal_cloud_vault.byos_drivers": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.personal_cloud_vault.crypto_chunk_envelope": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.personal_cloud_vault.errors": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.personal_cloud_vault.sync_journal_manager": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.providers": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.providers.github_releases": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.providers.huggingface": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.providers.mega": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.providers.rclone": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.resilience": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.resource_packs.delivery": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.resource_packs.delta_and_hydration_planner": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.resource_packs.pack_sync_manager": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.storage.sqlite_pragma_calculus": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": false,
+   "owner": "storage",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.tools": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "core",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  },
+  "nexus_ai_agent.verification.l4_canary_and_replay": {
+   "disposition": "WIRE_GATED",
+   "fake_consumer": true,
+   "owner": "verification",
+   "reason": "no used inbound edge from a production root; to be reached behind the canonical loader with exposure GATED_HIDDEN",
+   "wired": false
+  }
+ },
+ "note": "Every production module that no chain of USED imports reaches from a production root. Exact: test_w3a_production_reachability_ratchet.py compares this file with the measured set and fails in both directions. `wired` is the status; `disposition` is the plan, so a WIRE_GATED entry is NOT yet wired.",
+ "schema": 1
+}

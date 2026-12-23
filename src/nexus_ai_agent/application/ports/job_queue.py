@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
 class JobStatus(str, Enum):
@@ -51,6 +51,7 @@ class JobStatus(str, Enum):
     FAILED_TERMINAL = "failed_terminal"
 
 
+@runtime_checkable
 class JobQueuePort(Protocol):
     async def enqueue(
         self, *, job_type: str, idempotency_key: str, payload: dict[str, object]

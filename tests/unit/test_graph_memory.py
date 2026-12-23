@@ -26,7 +26,7 @@ class DummyEchoTool(BaseTool):
 
 @pytest.mark.asyncio
 async def test_long_term_memory_written_on_turn_end(settings_override) -> None:
-    llm = FakeLLMProvider()
+    llm = FakeLLMProvider(allow_synthetic=True)
     checkpointer = get_checkpointer(":memory:")
     long_term = LongTermMemory(":memory:", llm)
     registry = ToolRegistry(enable_shell=False, workspace_root=".")
@@ -74,7 +74,7 @@ async def test_long_term_memory_written_on_turn_end(settings_override) -> None:
 
 @pytest.mark.asyncio
 async def test_executor_agent_runs_registered_tool(settings_override) -> None:
-    llm = FakeLLMProvider()
+    llm = FakeLLMProvider(allow_synthetic=True)
     checkpointer = get_checkpointer(":memory:")
     long_term = LongTermMemory(":memory:", llm)
     registry = ToolRegistry(enable_shell=False, workspace_root=".")

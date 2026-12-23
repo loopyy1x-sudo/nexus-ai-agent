@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from nexus_ai_agent.config.settings import Settings
-from nexus_ai_agent.llm.errors import LLMError
+from nexus_ai_agent.llm.errors import LLMError, ModelNotInstalled
 from nexus_ai_agent.llm.fake_llm import FakeLLMProvider
 from nexus_ai_agent.llm.fallback_provider import FallbackProvider
 from nexus_ai_agent.llm.provider import LLMProvider
@@ -307,7 +307,8 @@ def build_llm_provider(settings: Settings) -> tuple[LLMProvider, str]:
          wrapped in the existing ``FallbackProvider`` (outer layer → FakeLLM).
       2. llama.cpp server (when ``llama_server_base_url`` is set).
       3. Legacy local GGUF path (unchanged behaviour).
-      4. ``FakeLLMProvider`` when nothing is available.
+      4. ``FakeLLMProvider`` only when ``NEXUS_ALLOW_FAKE_LLM`` is set; otherwise
+         :class:`ModelNotInstalled` (``MODEL_NOT_INSTALLED``) is raised.
 
     Returns ``(provider, human-readable label)``.
     """
@@ -328,7 +329,9 @@ def build_llm_provider(settings: Settings) -> tuple[LLMProvider, str]:
                 keys_checked=("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"),
             )
         else:
-            outer = FallbackProvider(primary=routing, fallback=FakeLLMProvider())
+            outer = FallbackProvider(
+                primary=routing, fallback=FakeLLMProvider(allow_synthetic=True)
+            )
             label = f"litellm routing chain ({' → '.join(routing.chain_names)}) + FakeLLM outer"
             return outer, label
 
@@ -356,4 +359,13 @@ def build_llm_provider(settings: Settings) -> tuple[LLMProvider, str]:
         )
         return local, f"local GGUF ({settings.model_path})"
 
-    return FakeLLMProvider(), "FakeLLM (no providers configured, no GGUF model found)"
+    if settings.allow_fake_llm:
+        # Explicit harness flag (NEXUS_ALLOW_FAKE_LLM=1): the label still says
+        # FakeLLM so no caller can mistake the answer for a model's.
+        return FakeLLMProvider(allow_synthetic=True), (
+            "FakeLLM (explicitly allowed by NEXUS_ALLOW_FAKE_LLM)"
+        )
+    raise ModelNotInstalled(
+        "no online provider is configured and no local GGUF model was found at "
+        f"{settings.model_path}; set NEXUS_ALLOW_FAKE_LLM=1 only for a test harness"
+    )

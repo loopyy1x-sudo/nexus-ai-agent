@@ -53,7 +53,7 @@ class PromptSpy(FakeLLMProvider):
     """FakeLLM that records every (prompt, system) pair the provider sees."""
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(allow_synthetic=True)
         self.calls: list[tuple[str, str]] = []
 
     async def generate(self, prompt: str, system: str = "", **kwargs: Any) -> str:

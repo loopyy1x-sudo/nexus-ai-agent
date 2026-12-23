@@ -245,6 +245,12 @@ def provision_workspace_root(
                     created_any = True
                 except FileExistsError:
                     pass
+                except OSError as exc:
+                    # A read-only or otherwise unusable parent (e.g. /proc) must be a
+                    # configuration fault, not a raw OSError escaping to the CLI.
+                    raise WorkspaceConfigurationError(
+                        "workspace root cannot be created safely"
+                    ) from exc
                 child = _open_directory(part, dir_fd=fd)
                 if parent_created:
                     WorkspaceFilesystem._fsync_dir_fd(fd)

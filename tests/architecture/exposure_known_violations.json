@@ -1,0 +1,24 @@
+{
+ "schema": 2,
+ "note": "Temporary register of PRE-EXISTING violations of the strict exposure rule, measured on main. A data file, not code: the truth generator scans tests/**/*.py, so naming an operation here cannot rewrite OPERATION_TRUTH.json. This register grants nothing, activates nothing and is not a second authority: it only records what already leaks so the gate can fail on anything NEW. Shrink-only.",
+ "not_a_second_authority": true,
+ "real_fix_owner": "Arena remediation mission (D2 audio artifact:PARTIAL -> PROVEN)",
+ "allowed_dispositions": ["PRE_EXISTING_BLOCKER_FOR_V1"],
+ "violations": {
+  "audio.detect_beats": {
+   "disposition": "PRE_EXISTING_BLOCKER_FOR_V1",
+   "owner": "perception pack",
+   "reason": "artifact stage is not COMPLETE and no recorded proof exists; the operation stays exposed until the Arena remediation mission produces a PROVEN artifact"
+  },
+  "audio.normalize_loudness": {
+   "disposition": "PRE_EXISTING_BLOCKER_FOR_V1",
+   "owner": "perception pack",
+   "reason": "artifact stage is not COMPLETE and no recorded proof exists; the operation stays exposed until the Arena remediation mission produces a PROVEN artifact"
+  },
+  "audio.remove_noise": {
+   "disposition": "PRE_EXISTING_BLOCKER_FOR_V1",
+   "owner": "perception pack",
+   "reason": "artifact stage is PARTIAL (D2 blocker); the real fix belongs to the Arena remediation mission, not to this register"
+  }
+ }
+}

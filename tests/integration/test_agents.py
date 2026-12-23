@@ -27,26 +27,26 @@ def _state(text):
 
 @pytest.mark.asyncio
 async def test_phi():
-    r = await PhiAgent(FakeLLMProvider()).run(_state("Explain AI"))
+    r = await PhiAgent(FakeLLMProvider(allow_synthetic=True)).run(_state("Explain AI"))
     assert r["active_persona"] == "phi"
     assert r["response"]
 
 
 @pytest.mark.asyncio
 async def test_qwen():
-    r = await QwenAgent(FakeLLMProvider()).run(_state("Tell me a story"))
+    r = await QwenAgent(FakeLLMProvider(allow_synthetic=True)).run(_state("Tell me a story"))
     assert r["active_persona"] == "qwen"
     assert r["response"]
 
 
 @pytest.mark.asyncio
 async def test_gemma():
-    r = await GemmaAgent(FakeLLMProvider()).run(_state("I feel sad today"))
+    r = await GemmaAgent(FakeLLMProvider(allow_synthetic=True)).run(_state("I feel sad today"))
     assert r["active_persona"] == "gemma"
     assert r["response"]
 
 
 @pytest.mark.asyncio
 async def test_phi_moderate():
-    result = await PhiAgent(FakeLLMProvider()).moderate("Hello world")
+    result = await PhiAgent(FakeLLMProvider(allow_synthetic=True)).moderate("Hello world")
     assert "safe" in result

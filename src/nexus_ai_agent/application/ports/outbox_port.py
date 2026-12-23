@@ -45,6 +45,7 @@ class EffectIntent(Protocol):
     last_error: str | None
 
 
+@runtime_checkable
 class OutboxPort(Protocol):
     """Durable delivery-intent contract (persistence + dispatch lifecycle)."""
 
@@ -70,6 +71,7 @@ class OutboxPort(Protocol):
         ...
 
 
+@runtime_checkable
 class EffectAdapter(Protocol):
     """The external effect itself, behind a key-aware contract.
 

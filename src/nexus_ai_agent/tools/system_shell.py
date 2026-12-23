@@ -85,6 +85,7 @@ import os
 import shlex
 import stat
 import subprocess
+import threading
 from enum import Enum
 from pathlib import Path
 from typing import ClassVar, Final
@@ -115,6 +116,42 @@ class FlagKind(str, Enum):
 #: budget the tool documents to callers.
 _MAX_OUTPUT_CHARS = 200_000
 _OUTPUT_TRUNCATION_MARKER = "[output truncated]"
+
+
+class _WorkerDescriptor:
+    """Exactly-one-closer ownership for the descriptor handed to a worker thread.
+
+    ``asyncio.to_thread`` cannot be cancelled once the call is queued, and a
+    cancelled coroutine must not close a descriptor its queued worker is about to
+    spawn with.  Two closers therefore share this object: the worker (after it
+    spawns) and the coroutine (when the call never started).  ``take`` transfers
+    ownership; ``close_if_unclaimed`` closes only when no worker took it; every
+    close is idempotent so a reused descriptor number is never closed twice.
+    """
+
+    def __init__(self, fd: int) -> None:
+        self._fd: int | None = fd
+        self._lock = threading.Lock()
+        self._claimed = False
+
+    def take(self) -> bool:
+        with self._lock:
+            if self._fd is None:
+                return False
+            self._claimed = True
+            return True
+
+    def close(self) -> None:
+        with self._lock:
+            fd, self._fd = self._fd, None
+        if fd is not None:
+            os.close(fd)
+
+    def close_if_unclaimed(self) -> None:
+        with self._lock:
+            if self._claimed:
+                return
+        self.close()
 
 
 # ---------------------------------------------------------------------------
@@ -573,10 +610,18 @@ class ShellTool(BaseTool):
 
     # ── validation ──────────────────────────────────────────────────
 
-    def _validate_path(self, arg: str, *, what: str = "argument") -> None:
-        """Reject traversal and symlink escapes before subprocess execution."""
+    def _validate_path(self, arg: str, *, what: str = "argument", base: Path | None = None) -> None:
+        """Reject traversal and symlink escapes before subprocess execution.
+
+        ``base`` is the directory the command will actually run in.  Validating
+        a relative name against the workspace root while the subprocess opens it
+        relative to a sub-directory would check one path and open another.
+        """
         try:
-            self._workspace.resolve(arg, allow_root=arg in ("", "."))
+            if base is None:
+                self._workspace.resolve(arg, allow_root=arg in ("", "."))
+            else:
+                self._workspace.resolve_from(base, arg, allow_root=arg in ("", "."))
         except (OSError, ValueError) as exc:
             raise ShellCommandError(f"Path is outside the workspace ({what}): {arg}") from exc
 
@@ -597,13 +642,13 @@ class ShellTool(BaseTool):
             return True
         return "/" in token or "\\" in token
 
-    def _net_check(self, token: str, *, what: str) -> None:
+    def _net_check(self, token: str, *, what: str, base: Path | None = None) -> None:
         """M2: a path-shaped token must be contained, in any position or spelling."""
         candidate = token
         if token.startswith("--") and "=" in token:
             candidate = token.partition("=")[2]
         if self._looks_like_a_path(candidate):
-            self._validate_path(candidate, what=what)
+            self._validate_path(candidate, what=what, base=base)
 
     @staticmethod
     def _refusal(command: str, flag: str) -> ShellCommandError:
@@ -620,12 +665,14 @@ class ShellTool(BaseTool):
             return _FLAG_TUPLES[flag]
         return (kind.value,)
 
-    def _validate_args(self, command: str, args: list[str]) -> None:
+    def _validate_args(self, command: str, args: list[str], *, base: Path | None = None) -> None:
         """Walk the vector once, accepting declared tokens and refusing the rest.
 
         Raises :class:`ShellCommandError` for an undeclared flag, a flag used
         with the wrong shape (``--flag=value`` on a boolean, a missing value),
-        or any argument naming a path outside the workspace.
+        or any argument naming a path outside the workspace.  ``base`` is the
+        resolved working directory the command will run in, so a relative name
+        is validated against the file that will actually be opened.
         """
         if command not in self.FLAGS:  # pragma: no cover - the allowlist gate runs first
             raise ShellCommandError(f"Command not allowed: {command}")
@@ -648,14 +695,14 @@ class ShellTool(BaseTool):
             if not end_of_options and token == "--":
                 end_of_options = True
                 for extra in args[i + 1 :]:
-                    self._net_check(extra, what="argument after --")
+                    self._net_check(extra, what="argument after --", base=base)
                 positionals.extend(args[i + 1 :])
                 if command == "find":
                     find_paths.extend(args[i + 1 :])
                 break
 
             if not end_of_options and token.startswith("-") and token != "-":
-                i, consumed = self._consume_flag(command, args, i, bundles)
+                i, consumed = self._consume_flag(command, args, i, bundles, base=base)
                 if command == "find":
                     expression_started = True
                 elif consumed in self._GREP_PATTERN_SOURCES:
@@ -663,7 +710,7 @@ class ShellTool(BaseTool):
                 continue
 
             # -- a positional token -----------------------------------------
-            self._net_check(token, what="positional argument")
+            self._net_check(token, what="positional argument", base=base)
             if command == "find":
                 if not expression_started:
                     if token in self._FIND_EXPRESSION_TOKENS:
@@ -678,14 +725,22 @@ class ShellTool(BaseTool):
 
         if command == "find":
             for path in find_paths:
-                self._validate_path(path, what="find path")
+                self._validate_path(path, what="find path", base=base)
         elif command == "date":
             self._validate_date_operands(positionals)
         else:
-            self._validate_positionals(command, positionals, pattern_supplied=grep_pattern_supplied)
+            self._validate_positionals(
+                command, positionals, pattern_supplied=grep_pattern_supplied, base=base
+            )
 
     def _consume_flag(
-        self, command: str, args: list[str], index: int, bundles: bool
+        self,
+        command: str,
+        args: list[str],
+        index: int,
+        bundles: bool,
+        *,
+        base: Path | None = None,
     ) -> tuple[int, str]:
         """Validate the flag token at ``index``.
 
@@ -711,7 +766,9 @@ class ShellTool(BaseTool):
                 self._net_check(token, what=f"value of {name}")
                 return index + 1, name
             return (
-                self._consume_kinds(command, name, kinds, args, index, attached if sep else None),
+                self._consume_kinds(
+                    command, name, kinds, args, index, attached if sep else None, base=base
+                ),
                 name,
             )
 
@@ -719,7 +776,7 @@ class ShellTool(BaseTool):
             kinds = self._flag_kinds(command, token)
             if kinds == ("optional_value",):
                 return index + 1, token
-            return self._consume_kinds(command, token, kinds, args, index, None), token
+            return self._consume_kinds(command, token, kinds, args, index, None, base=base), token
 
         # Short-flag cluster: ``-la`` is ``-l -a``.  A value-taking flag must be
         # last in the cluster; its value may be attached (``-A3``) or the next
@@ -733,7 +790,10 @@ class ShellTool(BaseTool):
             if kinds == ("bool",):
                 continue
             remainder = cluster[position + 1 :] or None
-            return self._consume_kinds(command, flag, kinds, args, index, remainder), flag
+            return (
+                self._consume_kinds(command, flag, kinds, args, index, remainder, base=base),
+                flag,
+            )
         self._net_check(token, what="flag")
         return index + 1, token
 
@@ -745,6 +805,8 @@ class ShellTool(BaseTool):
         args: list[str],
         index: int,
         attached: str | None,
+        *,
+        base: Path | None = None,
     ) -> int:
         """Consume and validate the value tokens a flag declares."""
         cursor = index + 1
@@ -756,7 +818,7 @@ class ShellTool(BaseTool):
                 continue
             if kind == "optional_value":
                 if pending is not None:
-                    self._check_piece(pending, kind, command, flag)
+                    self._check_piece(pending, kind, command, flag, base=base)
                     pending = None
                 continue
             if pending is not None and position == 0:
@@ -767,17 +829,25 @@ class ShellTool(BaseTool):
                     raise ShellCommandError(f"Flag requires a value for {command}: {flag}")
                 value = args[cursor]
                 cursor += 1
-            self._check_piece(value, kind, command, flag)
+            self._check_piece(value, kind, command, flag, base=base)
         return cursor
 
-    def _check_piece(self, value: str, kind: str, command: str, flag: str) -> None:
+    def _check_piece(
+        self,
+        value: str,
+        kind: str,
+        command: str,
+        flag: str,
+        *,
+        base: Path | None = None,
+    ) -> None:
         """Validate one value token against both mechanisms."""
         if kind == "path":
             # M1: the table says this token is a file the command will open.
-            self._validate_path(value, what=f"value of {flag}")
+            self._validate_path(value, what=f"value of {flag}", base=base)
         elif self._looks_like_a_path(value):
             # M2: path-shaped values are contained whatever the table said.
-            self._validate_path(value, what=f"value of {flag}")
+            self._validate_path(value, what=f"value of {flag}", base=base)
 
     def _validate_date_operands(self, positionals: list[str]) -> None:
         """Refuse a ``date`` operand that would *set* the clock.
@@ -800,7 +870,12 @@ class ShellTool(BaseTool):
             )
 
     def _validate_positionals(
-        self, command: str, positionals: list[str], *, pattern_supplied: bool = False
+        self,
+        command: str,
+        positionals: list[str],
+        *,
+        pattern_supplied: bool = False,
+        base: Path | None = None,
     ) -> None:
         policy = _POSITIONAL_POLICY.get(command)
         if policy == "none":
@@ -823,7 +898,7 @@ class ShellTool(BaseTool):
         for target in targets:
             if command == "cat" and target == "-":
                 continue  # stdin marker: opens nothing on the filesystem
-            self._validate_path(target, what="positional argument")
+            self._validate_path(target, what="positional argument", base=base)
 
     # ── execution ───────────────────────────────────────────────────
 
@@ -969,13 +1044,16 @@ class ShellTool(BaseTool):
             }
 
         try:
-            self._validate_args(parts[0], parts[1:])
+            # Resolve the working directory FIRST: argument validation must be
+            # evaluated against the directory the subprocess will actually run
+            # in, not against the workspace root.
             root = self._workspace.resolve(".", allow_root=True)
             cwd_target = (
                 self._workspace.resolve(raw_cwd, allow_root=raw_cwd == ".")
                 if raw_cwd is not None
                 else root
             )
+            self._validate_args(parts[0], parts[1:], base=cwd_target)
             pinned_fd, cwd_identity = self._pin_directory_fd(cwd_target)
         except ShellCommandError as exc:
             return {
@@ -1010,18 +1088,32 @@ class ShellTool(BaseTool):
                     "error_code": getattr(exc, "error_code", None) or "workspace_race_detected",
                 }
 
-            proc_fd_cwd = Path(f"/proc/self/fd/{pinned_fd}")
+            # The worker owns its own descriptor.  ``asyncio.to_thread`` cannot
+            # be cancelled once the call is queued, so the coroutine's ``finally``
+            # must not close the descriptor the queued worker is about to use:
+            # it would spawn with a dangling /proc/self/fd path.
+            worker_fd = os.dup(pinned_fd)
+            os.set_inheritable(worker_fd, False)
+            proc_fd_cwd = Path(f"/proc/self/fd/{worker_fd}")
             spawn_cwd: Path = proc_fd_cwd if proc_fd_cwd.is_dir() else cwd_target
+            worker = _WorkerDescriptor(worker_fd)
 
             def _run() -> subprocess.CompletedProcess[str]:
-                return subprocess.run(
-                    parts,
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
-                    cwd=spawn_cwd,
-                )
+                if not worker.take():
+                    # The coroutine was cancelled before this item started and
+                    # already closed the descriptor; never touch it here.
+                    return subprocess.CompletedProcess(parts, -1, "", "worker cancelled")
+                try:
+                    return subprocess.run(
+                        parts,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                        cwd=spawn_cwd,
+                    )
+                finally:
+                    worker.close()
 
             try:
                 proc = await asyncio.to_thread(_run)
@@ -1050,5 +1142,9 @@ class ShellTool(BaseTool):
                     "error": "Command execution failed.",
                     "error_code": "execution_error",
                 }
+            finally:
+                # Covers cancellation (the worker keeps ownership when it started)
+                # and a thread-pool that refused the call before it ran.
+                worker.close_if_unclaimed()
         finally:
             os.close(pinned_fd)

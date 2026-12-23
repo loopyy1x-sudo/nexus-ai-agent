@@ -9,6 +9,7 @@ from uuid import uuid4
 import typer
 
 from nexus_ai_agent.creative.studio_typer import studio_app
+from nexus_ai_agent.llm.errors import ModelNotInstalled, OnlineProviderNotEnabled
 from nexus_ai_agent.llm.litellm_provider import build_llm_provider
 from nexus_ai_agent.llm.provider import LLMProvider  # noqa: F401 — re-exported for typing
 
@@ -1976,23 +1977,31 @@ def run_bot(
     schema = ensure_startup_schema()
     typer.echo(f"✓ Schema ready ({schema['backend']}/{schema['source']})")
 
-    # Initialize LLM — v3.7.0 multi-provider routing chain:
-    #   litellm chain (Ollama → Groq → Gemini → OpenRouter:free, wrapped in
-    #   FallbackProvider → FakeLLM) with legacy local-GGUF/FakeLLM as the
-    #   fallback path when routing is disabled/unavailable.
-    llm, llm_label = build_llm_provider(settings)
-    typer.echo(f"✓ LLM engine: {llm_label}")
-
     # Tools — explicitly provision and bind the dedicated workspace
     # instance-locally without mutating process-global NEXUS_WORKSPACE_ROOT.
     # Require explicit authorization on the user-facing bot registry so
     # unprotected file tool calls fail closed until bot/handlers.py wires a
     # canonical per-user PrincipalDirectory + capability grant policy.
+    # The boundary is validated *before* any capability is composed: an unsafe
+    # workspace must be reported as such, never masked by a later failure
+    # (e.g. MODEL_NOT_INSTALLED from the LLM factory).
     try:
         workspace = provision_workspace_root(settings.workspace_root)
     except ValueError as exc:
         typer.echo("Invalid or unsafe workspace configuration.", err=True)
         raise typer.Exit(code=1) from exc
+
+    # Initialize LLM — v3.7.0 multi-provider routing chain:
+    #   litellm chain (Ollama → Groq → Gemini → OpenRouter:free, wrapped in
+    #   FallbackProvider) with legacy local-GGUF as the fallback path when
+    #   routing is disabled/unavailable; with nothing configured this fails
+    #   closed (MODEL_NOT_INSTALLED) unless NEXUS_ALLOW_FAKE_LLM is set.
+    try:
+        llm, llm_label = build_llm_provider(settings)
+    except (ModelNotInstalled, OnlineProviderNotEnabled) as exc:
+        typer.echo(f"{exc.error_code}: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"✓ LLM engine: {llm_label}")
     registry = ToolRegistry(
         enable_shell=settings.enable_shell,
         workspace_root=workspace,
@@ -2067,7 +2076,7 @@ def smoke(
     settings = get_settings()
     bootstrap_tracing(settings)
 
-    llm = FakeLLMProvider()
+    llm = FakeLLMProvider(allow_synthetic=True)
     try:
         workspace = provision_workspace_root(settings.workspace_root)
     except ValueError as exc:

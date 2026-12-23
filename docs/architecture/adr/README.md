@@ -25,6 +25,7 @@ This directory holds **decisions about how the architecture documentation and it
 | [0012](0012-local-first-llamaindex-retrieval.md) | Knowledge-retrieval documentation is a living view enforced by a named fitness test | accepted | 2026-10-23 |
 | [0014](0014-repository-authority.md) | `loopyy1x-sudo/nexus-ai-agent` is the single repository authority; its tree board is the only board | accepted | 2026-12-12 |
 | [0015](0015-eight-engine-truth-reachability.md) | Engine truth is a measured reachability ladder, not a declaration | accepted | 2026-12-15 |
+| [0016](0016-exposure-known-violations-register.md) | The exposure known-violations register is a shrink-only record, not a second authority | accepted | 2026-12-21 |
 
 ## Rules
 

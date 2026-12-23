@@ -32,7 +32,7 @@ SECRET = "My secret code is ALPHA-42"
 
 
 def _build_graph():
-    llm = FakeLLMProvider()
+    llm = FakeLLMProvider(allow_synthetic=True)
     checkpointer = get_checkpointer(":memory:")
     long_term = LongTermMemory(":memory:", llm)
     registry = ToolRegistry(enable_shell=False, workspace_root=".")
@@ -138,7 +138,7 @@ async def test_user_still_reads_their_own_memory_later(settings_override) -> Non
 
 async def test_personal_write_round_trip_is_per_user(settings_override) -> None:
     """Storage-level round-trip with two identities under one conversation key."""
-    llm = FakeLLMProvider()
+    llm = FakeLLMProvider(allow_synthetic=True)
     ltm = LongTermMemory(":memory:", llm)
     scope_a = memory_scope_id(111)
     scope_b = memory_scope_id(222)

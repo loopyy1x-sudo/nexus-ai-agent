@@ -41,6 +41,19 @@ class FilesystemBoundaryError(ValueError):
         self.error_code = error_code
 
 
+class PublicationLockTimeout(FilesystemBoundaryError, TimeoutError):
+    """The workspace-wide publication lock could not be taken in time.
+
+    Dual inheritance on purpose: callers that fail closed on
+    ``FilesystemBoundaryError`` (the module's boundary contract) and callers that
+    already handle a lock timeout as ``TimeoutError`` both keep working, and no
+    route can turn it into an unhandled 500.
+    """
+
+    def __init__(self, message: str = "publication lock timed out") -> None:
+        super().__init__(message, error_code="publication_lock_timeout")
+
+
 class FilesystemIntegrityError(FilesystemBoundaryError):
     """A publication candidate or destination failed integrity checks."""
 
@@ -122,6 +135,14 @@ _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _PUBLICATION_LOCK = threading.RLock()
+
+#: Name of the workspace-wide publication lock file.  It is sandbox
+#: infrastructure, never user content, so listings hide it.
+_PUBLICATION_LOCK_NAME = ".blob_publish.lock"
+#: ``flock`` errnos that mean "this filesystem cannot lock", not "someone holds it".
+_LOCK_UNSUPPORTED_ERRNOS = frozenset(
+    {errno.ENOLCK, errno.EOPNOTSUPP, errno.EINVAL, getattr(errno, "ENOSYS", errno.EINVAL)}
+)
 _PROCESS_LOCKS: dict[tuple[str, str], threading.RLock] = {}
 _PROCESS_LOCKS_GUARD = threading.Lock()
 
@@ -187,6 +208,13 @@ def _validate_relative(raw: str, *, allow_root: bool = False) -> tuple[str, ...]
         return ()
     if any(part == ".." for part in parts):
         raise FilesystemBoundaryError("path traversal is not allowed")
+    if parts and parts[-1] == _PUBLICATION_LOCK_NAME:
+        # The lock is an internal coordination file: a caller that could unlink
+        # or rewrite it would let a second publisher create a fresh inode and
+        # hold a *different* lock, silently breaking mutual exclusion.
+        raise FilesystemBoundaryError(
+            "path is reserved for the publication lock", error_code="reserved_name"
+        )
     return parts
 
 
@@ -230,6 +258,26 @@ class WorkspaceFilesystem:
         if not resolved.is_relative_to(self.root):
             raise FilesystemBoundaryError("path escapes the workspace")
         self._reject_existing_symlink_components(parts)
+        return resolved
+
+    def resolve_from(self, base: Path, raw: str, *, allow_root: bool = False) -> Path:
+        """Resolve ``raw`` relative to an already-contained directory ``base``.
+
+        ``resolve`` anchors a relative path at the workspace root, which is the
+        wrong anchor when a caller runs a command with a sub-directory as its
+        working directory: the validated path and the opened path would differ.
+        """
+        parts = _validate_relative(raw, allow_root=allow_root)
+        base_resolved = Path(base).resolve(strict=False)
+        if not base_resolved.is_relative_to(self.root):
+            raise FilesystemBoundaryError("base directory escapes the workspace")
+        candidate = base_resolved.joinpath(*parts)
+        # Walk the *unresolved* components: ``resolve`` collapses a link, so a
+        # check on the resolved path cannot see the link it just followed.
+        self._reject_existing_symlink_components(candidate.relative_to(self.root).parts)
+        resolved = candidate.resolve(strict=False)
+        if not resolved.is_relative_to(self.root):
+            raise FilesystemBoundaryError("path escapes the workspace")
         return resolved
 
     def _reject_existing_symlink_components(self, parts: tuple[str, ...]) -> None:
@@ -412,7 +460,11 @@ class WorkspaceFilesystem:
             raise ContentLimitExceeded(f"content exceeds the {limit}-byte limit")
         resolved = self.resolve(raw)
         try:
-            with self._parent_fd(parts, create=True) as (parent_fd, name):
+            # The recovery path (``reconcile_staged_publication``) enumerates
+            # ``.staging-*`` entries; writer and recovery must hold the SAME
+            # workspace-wide lock across the whole publication window, otherwise
+            # a reconciler can publish or delete a half-written staging file.
+            with self._publication_lock(), self._parent_fd(parts, create=True) as (parent_fd, name):
                 assert name is not None
                 staging_name = f".staging-{secrets.token_hex(16)}"
                 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC
@@ -505,6 +557,8 @@ class WorkspaceFilesystem:
                             pass
                     raise
         except FilesystemBoundaryError:
+            # Includes PublicationLockTimeout: a held window is a boundary
+            # failure with a deterministic error_code, not a raw TimeoutError.
             raise
         except OSError as exc:
             raise FilesystemBoundaryError("file could not be written") from exc
@@ -592,7 +646,11 @@ class WorkspaceFilesystem:
 
         results: list[dict[str, object]] = []
         durability_fsynced = False
-        with self._parent_fd(parts, create=False) as (parent_fd, name):
+        # The recovery path (``reconcile_staged_publication``) enumerates
+        # ``.staging-*`` entries; writer and recovery must hold the SAME
+        # workspace-wide lock across the whole publication window, otherwise
+        # a reconciler can publish or delete a half-written staging file.
+        with self._publication_lock(), self._parent_fd(parts, create=False) as (parent_fd, name):
             assert name is not None
             locked = False
             if _fcntl is not None:
@@ -753,7 +811,14 @@ class WorkspaceFilesystem:
         parts = _validate_relative(raw)
         resolved = self.resolve(raw)
         try:
-            with self._parent_fd(parts, create=create_parents) as (parent_fd, name):
+            # The recovery path (``reconcile_staged_publication``) enumerates
+            # ``.staging-*`` entries; writer and recovery must hold the SAME
+            # workspace-wide lock across the whole publication window, otherwise
+            # a reconciler can publish or delete a half-written staging file.
+            with (
+                self._publication_lock(),
+                self._parent_fd(parts, create=create_parents) as (parent_fd, name),
+            ):
                 assert name is not None
                 flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW | _CLOEXEC
                 try:
@@ -767,6 +832,8 @@ class WorkspaceFilesystem:
                         handle.write(content)
                 except OSError as exc:
                     raise FilesystemBoundaryError("file could not be written safely") from exc
+        except TimeoutError:
+            raise
         except FilesystemBoundaryError:
             raise
         except OSError as exc:
@@ -807,7 +874,14 @@ class WorkspaceFilesystem:
         digest = hashlib.sha256()
         size = 0
         try:
-            with self._parent_fd(parts, create=create_parents) as (parent_fd, name):
+            # The recovery path (``reconcile_staged_publication``) enumerates
+            # ``.staging-*`` entries; writer and recovery must hold the SAME
+            # workspace-wide lock across the whole publication window, otherwise
+            # a reconciler can publish or delete a half-written staging file.
+            with (
+                self._publication_lock(),
+                self._parent_fd(parts, create=create_parents) as (parent_fd, name),
+            ):
                 assert name is not None
                 staging_name = f".staging-{secrets.token_hex(16)}"
                 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC
@@ -842,6 +916,8 @@ class WorkspaceFilesystem:
                     except OSError:
                         pass
                     raise
+        except TimeoutError:
+            raise
         except FilesystemBoundaryError:
             # Typed boundary failures — including ContentLimitExceeded, a
             # subclass — keep their type so callers can switch on it.
@@ -980,6 +1056,8 @@ class WorkspaceFilesystem:
             names: list[str] = []
             with os.scandir(dir_fd) as entries:
                 for entry in entries:
+                    if entry.name == _PUBLICATION_LOCK_NAME:
+                        continue
                     if limit is not None and len(names) >= limit:
                         raise ContentLimitExceeded(f"directory exceeds the {limit}-entry limit")
                     names.append(entry.name)
@@ -1015,6 +1093,8 @@ class WorkspaceFilesystem:
                 continue
             for entry in entries:
                 try:
+                    if entry.name == _PUBLICATION_LOCK_NAME:
+                        continue
                     if entry.is_symlink():
                         continue
                     if entry.is_dir(follow_symlinks=False):
@@ -1180,17 +1260,25 @@ class WorkspaceFilesystem:
 
     @contextmanager
     def _publication_lock(self) -> Iterator[None]:
-        """Serialize cooperating publishers; non-cooperating writers are not fenced."""
-        import fcntl
+        """Serialize cooperating publishers; non-cooperating writers are not fenced.
+
+        Fails closed with a typed boundary error when ``flock`` is unavailable
+        (no ``fcntl`` module) or unsupported by the filesystem, so a publish can
+        never proceed unlocked.
+        """
+        if _fcntl is None:
+            raise FilesystemBoundaryError(
+                "publication lock requires POSIX fcntl", error_code="lock_unsupported"
+            )
 
         deadline = time.monotonic() + self._lock_timeout_seconds
         if not _PUBLICATION_LOCK.acquire(timeout=self._lock_timeout_seconds):
-            raise TimeoutError("publication lock timed out")
+            raise PublicationLockTimeout()
         try:
             root_fd = self._root_fd()
             try:
                 fd = os.open(
-                    ".blob_publish.lock",
+                    _PUBLICATION_LOCK_NAME,
                     os.O_CREAT | os.O_RDWR | _NOFOLLOW | _CLOEXEC | _NONBLOCK,
                     0o600,
                     dir_fd=root_fd,
@@ -1200,17 +1288,24 @@ class WorkspaceFilesystem:
                         raise FilesystemBoundaryError("publication lock is not regular")
                     while True:
                         try:
-                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
                             break
                         except BlockingIOError:
                             remaining = deadline - time.monotonic()
                             if remaining <= 0:
-                                raise TimeoutError("publication lock timed out") from None
+                                raise PublicationLockTimeout() from None
                             time.sleep(min(remaining, 0.01))
+                        except OSError as exc:
+                            if exc.errno in _LOCK_UNSUPPORTED_ERRNOS:
+                                raise FilesystemBoundaryError(
+                                    "publication lock is unsupported on this filesystem",
+                                    error_code="lock_unsupported",
+                                ) from exc
+                            raise
                     try:
                         yield
                     finally:
-                        fcntl.flock(fd, fcntl.LOCK_UN)
+                        _fcntl.flock(fd, _fcntl.LOCK_UN)
                 finally:
                     os.close(fd)
             finally:
@@ -1384,7 +1479,7 @@ class WorkspaceFilesystem:
                             os.rmdir(candidate_dir, dir_fd=dst_fd)
                     finally:
                         os.close(source_fd)
-        except TimeoutError:
+        except FilesystemBoundaryError:
             raise
         except OSError as exc:
             raise FilesystemBoundaryError("link failed inside the workspace") from exc
@@ -1511,6 +1606,7 @@ class WorkspaceFilesystem:
 
 __all__ = [
     "ContentLimitExceeded",
+    "PublicationLockTimeout",
     "FilesystemBoundaryError",
     "WorkspaceFilesystem",
 ]
